@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -45,6 +46,16 @@ func TestMode(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	if _, err := ParseMode("zz"); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestLoadRejectsFormat(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "m.json")
+	if err := os.WriteFile(f, []byte(`{"format":2,"entries":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(f); err == nil {
 		t.Fatal("want error")
 	}
 }

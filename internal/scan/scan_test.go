@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -74,6 +75,32 @@ func TestScanHashCache(t *testing.T) {
 	}
 	if r1.Entries[0].Hash != r2.Entries[0].Hash {
 		t.Fatal("hash differs")
+	}
+	// prova que o cache é usado: um hash sentinela com mesmo size/mtime deve voltar
+	raw, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]cacheEntry
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	ce, ok := c["a.txt"]
+	if !ok {
+		t.Fatal("a.txt not cached")
+	}
+	ce.Hash = "sentinel"
+	c["a.txt"] = ce
+	raw, _ = json.Marshal(c)
+	if err := os.WriteFile(cache, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := run(t, root, nil, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.Entries[0].Hash != "sentinel" {
+		t.Fatalf("cache not used: %s", rs.Entries[0].Hash)
 	}
 	if err := os.WriteFile(p, []byte("bbbb"), 0o644); err != nil {
 		t.Fatal(err)

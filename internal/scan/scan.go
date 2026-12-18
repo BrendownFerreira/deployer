@@ -57,6 +57,7 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 			return nil
 		}
 		if !d.IsDir() && !d.Type().IsRegular() {
+			res.Warnings = append(res.Warnings, "ignorado (não é arquivo regular): "+rel)
 			return nil
 		}
 		low := strings.ToLower(rel)

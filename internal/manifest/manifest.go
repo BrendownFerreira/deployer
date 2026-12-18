@@ -61,7 +61,11 @@ func (m *Manifest) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o600)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func Load(path string) (*Manifest, error) {
@@ -72,6 +76,9 @@ func Load(path string) (*Manifest, error) {
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifesto %s: %w", path, err)
+	}
+	if m.Format != 1 {
+		return nil, fmt.Errorf("manifesto %s: formato %d não suportado", path, m.Format)
 	}
 	return &m, nil
 }
