@@ -1,0 +1,251 @@
+// Package config carrega e valida o deployer.json.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/BrendownFerreira/deployer/schema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// ErrConfig é embrulhado por todo erro de Load/Target (vira código de saída 2).
+var ErrConfig = errors.New("config")
+
+type ModePair struct {
+	File string `json:"file"`
+	Dir  string `json:"dir"`
+}
+
+type RuleValue struct{ Both, File, Dir string }
+
+type Rule struct {
+	Pattern string
+	Value   RuleValue
+}
+
+type Permissions struct {
+	Preset   string
+	Defaults *ModePair
+	Rules    []Rule // na ordem do arquivo
+}
+
+type Target struct {
+	Name          string `json:"-"`
+	Type          string `json:"type"`
+	Host          string `json:"host"`
+	User          string `json:"user"`
+	Path          string `json:"path"`
+	Key           string `json:"key"`
+	PassphraseEnv string `json:"passphrase_env"`
+	PasswordEnv   string `json:"password_env"`
+	TLS           string `json:"tls"`
+	StateDir      string `json:"state_dir"`
+	Port          int    `json:"port"`
+	Keep          int    `json:"keep"`
+	Concurrency   int    `json:"concurrency"`
+	Exclude       []string
+	Permissions   *Permissions
+}
+
+type Config struct {
+	Dir         string `json:"-"`
+	Source      string `json:"source"`
+	Exclude     []string
+	Permissions *Permissions
+	Targets     map[string]*Target
+}
+
+func (v *RuleValue) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, &v.Both)
+	}
+	var o ModePair
+	if err := json.Unmarshal(b, &o); err != nil {
+		return err
+	}
+	v.File, v.Dir = o.File, o.Dir
+	return nil
+}
+
+func (p *Permissions) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Preset   string          `json:"preset"`
+		Defaults *ModePair       `json:"defaults"`
+		Rules    json.RawMessage `json:"rules"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	p.Preset, p.Defaults, p.Rules = raw.Preset, raw.Defaults, nil
+	if len(raw.Rules) == 0 {
+		return nil
+	}
+	// Decoder.Token preserva a ordem das chaves, que um map perderia.
+	dec := json.NewDecoder(bytes.NewReader(raw.Rules))
+	if _, err := dec.Token(); err != nil { // '{'
+		return err
+	}
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var v RuleValue
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		p.Rules = append(p.Rules, Rule{Pattern: k.(string), Value: v})
+	}
+	return nil
+}
+
+var (
+	schemaOnce sync.Once
+	compiled   *jsonschema.Schema
+	schemaErr  error
+)
+
+func compileSchema() (*jsonschema.Schema, error) {
+	schemaOnce.Do(func() {
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema.JSON))
+		if err != nil {
+			schemaErr = err
+			return
+		}
+		c := jsonschema.NewCompiler()
+		if schemaErr = c.AddResource("deployer.schema.json", doc); schemaErr != nil {
+			return
+		}
+		compiled, schemaErr = c.Compile("deployer.schema.json")
+	})
+	return compiled, schemaErr
+}
+
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	sch, err := compileSchema()
+	if err != nil {
+		return nil, fmt.Errorf("%w: schema embutido inválido: %v", ErrConfig, err)
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
+	}
+	if err := sch.Validate(inst); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
+	}
+	c := &Config{}
+	if err := json.Unmarshal(data, c); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	c.Dir = filepath.Dir(abs)
+	switch {
+	case c.Source == "":
+		c.Source = c.Dir
+	case !filepath.IsAbs(c.Source):
+		c.Source = filepath.Join(c.Dir, c.Source)
+	}
+	for name, t := range c.Targets {
+		t.Name = name
+		applyDefaults(t)
+		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
+			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
+			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
+			if t.Path != "" && overlaps(c.Source, t.Path) {
+				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
+			}
+		}
+	}
+	return c, nil
+}
+
+// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
+// macOS o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
+func overlaps(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		a, b = strings.ToLower(a), strings.ToLower(b)
+	}
+	under := func(child, parent string) bool {
+		return strings.HasPrefix(child, strings.TrimSuffix(parent, string(filepath.Separator))+string(filepath.Separator))
+	}
+	return a == b || under(a, b) || under(b, a)
+}
+
+// resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
+func (c *Config) resolve(p string) string {
+	switch {
+	case p == "" || filepath.IsAbs(p):
+		return p
+	case strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`):
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	return filepath.Join(c.Dir, p)
+}
+
+func applyDefaults(t *Target) {
+	if t.Keep == 0 {
+		t.Keep = 5
+	}
+	if t.Port == 0 {
+		switch t.Type {
+		case "sftp":
+			t.Port = 22
+		case "ftp":
+			t.Port = 21
+			if t.TLS == "implicit" {
+				t.Port = 990 // porta registrada do FTPS implícito
+			}
+		}
+	}
+	if t.Concurrency == 0 {
+		t.Concurrency = 8
+		if t.Type == "ftp" {
+			t.Concurrency = 4
+		}
+	}
+	if t.Type == "ftp" && t.TLS == "" {
+		t.TLS = "explicit"
+	}
+}
+
+func (c *Config) Target(name string) (*Target, error) {
+	if t, ok := c.Targets[name]; ok {
+		return t, nil
+	}
+	names := make([]string, 0, len(c.Targets))
+	for n := range c.Targets {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return nil, fmt.Errorf("%w: alvo %q não existe (alvos: %s)", ErrConfig, name, strings.Join(names, ", "))
+}
+
+// Excludes devolve os padrões da raiz seguidos dos do alvo.
+func (c *Config) Excludes(t *Target) []string {
+	out := append([]string{}, c.Exclude...)
+	if t != nil {
+		out = append(out, t.Exclude...)
+	}
+	return out
+}

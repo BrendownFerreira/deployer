@@ -1,0 +1,242 @@
+// Package contract é a suíte que todo transporte precisa passar.
+// Fica fora de _test.go para que os pacotes sftp e ftp a reutilizem.
+package contract
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"strings"
+	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/transport"
+)
+
+// Opts ajusta a suíte para servidores que não cumprem tudo (ex.: o handler em memória do sftp).
+type Opts struct{ SkipChmod bool }
+
+// Run executa a suíte. Cada subteste recebe um transporte novo e uma raiz de teste
+// existente e vazia, ambos de newT. O contrato é exercitado só pela interface.
+func Run(t *testing.T, newT func(t *testing.T) (transport.Transport, string)) {
+	RunWith(t, newT, Opts{})
+}
+
+// RunWith é Run com ajustes. Run continua exigindo tudo.
+func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string), o Opts) {
+	cases := []struct {
+		name string
+		fn   func(t *testing.T, tr transport.Transport, root string)
+	}{
+		{"WriteReadRoundTrip", writeReadRoundTrip},
+		{"WriteIsAtomicName", writeIsAtomicName},
+		{"WriteOverwrites", writeOverwrites},
+		{"MkdirNested", mkdirNested},
+		{"RemoveFileAndEmptyDir", removeFileAndEmptyDir},
+		{"RemoveNonEmptyDirFails", removeNonEmptyDirFails},
+		{"StatNotExist", statNotExist},
+		{"ListRecursiveRelPaths", listRecursiveRelPaths},
+		{"ListPrunesExcludedDirs", listPrunesExcludedDirs},
+		{"ListMissingRootEmpty", listMissingRootEmpty},
+		{"ChmodWhenSupported", chmodWhenSupported},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if o.SkipChmod && c.name == "ChmodWhenSupported" {
+				t.Skip("servidor não persiste modo")
+			}
+			tr, root := newT(t)
+			t.Cleanup(func() { tr.Close() })
+			c.fn(t, tr, root)
+		})
+	}
+}
+
+var ctx = context.Background()
+
+func put(t *testing.T, tr transport.Transport, p, content string) {
+	t.Helper()
+	if err := tr.Write(ctx, p, strings.NewReader(content), 0); err != nil {
+		t.Fatalf("Write(%s): %v", p, err)
+	}
+}
+
+func get(t *testing.T, tr transport.Transport, p string) string {
+	t.Helper()
+	rc, err := tr.Read(ctx, p)
+	if err != nil {
+		t.Fatalf("Read(%s): %v", p, err)
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func list(t *testing.T, tr transport.Transport, root string, prune func(string, bool) bool) map[string]transport.Info {
+	t.Helper()
+	infos, err := tr.List(ctx, root, prune)
+	if err != nil {
+		t.Fatalf("List(%s): %v", root, err)
+	}
+	m := make(map[string]transport.Info, len(infos))
+	for _, i := range infos {
+		m[i.Path] = i
+	}
+	return m
+}
+
+func writeReadRoundTrip(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "a.txt")
+	put(t, tr, p, "olá")
+	if got := get(t, tr, p); got != "olá" {
+		t.Fatalf("got %q", got)
+	}
+	i, err := tr.Stat(ctx, p)
+	if err != nil || i.Dir || i.Size != int64(len("olá")) {
+		t.Fatalf("Stat = %+v, %v", i, err)
+	}
+}
+
+func writeIsAtomicName(t *testing.T, tr transport.Transport, root string) {
+	put(t, tr, transport.Join(root, "a.txt"), "x")
+	for p := range list(t, tr, root, nil) {
+		if strings.HasSuffix(p, ".deployer-tmp") {
+			t.Fatalf("sobrou temporário %s", p)
+		}
+	}
+}
+
+func writeOverwrites(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "a.txt")
+	put(t, tr, p, "primeiro, mais longo")
+	put(t, tr, p, "2")
+	if got := get(t, tr, p); got != "2" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func mkdirNested(t *testing.T, tr transport.Transport, root string) {
+	d := transport.Join(root, "a/b/c")
+	if err := tr.Mkdir(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Mkdir(ctx, d); err != nil { // repetir não é erro
+		t.Fatalf("Mkdir repetido: %v", err)
+	}
+	if i, err := tr.Stat(ctx, d); err != nil || !i.Dir {
+		t.Fatalf("Stat = %+v, %v", i, err)
+	}
+}
+
+func removeFileAndEmptyDir(t *testing.T, tr transport.Transport, root string) {
+	f, d := transport.Join(root, "f"), transport.Join(root, "d")
+	put(t, tr, f, "x")
+	if err := tr.Mkdir(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{f, d} {
+		if err := tr.Remove(ctx, p); err != nil {
+			t.Fatalf("Remove(%s): %v", p, err)
+		}
+		if _, err := tr.Stat(ctx, p); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Stat após Remove(%s) = %v", p, err)
+		}
+	}
+}
+
+func removeNonEmptyDirFails(t *testing.T, tr transport.Transport, root string) {
+	d := transport.Join(root, "d")
+	if err := tr.Mkdir(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	put(t, tr, transport.Join(d, "f"), "x")
+	if err := tr.Remove(ctx, d); err == nil {
+		t.Fatal("Remove de pasta não vazia deveria falhar")
+	}
+	if _, err := tr.Stat(ctx, transport.Join(d, "f")); err != nil {
+		t.Fatalf("conteúdo não deveria sumir: %v", err)
+	}
+}
+
+func statNotExist(t *testing.T, tr transport.Transport, root string) {
+	if _, err := tr.Stat(ctx, transport.Join(root, "nada")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func seedTree(t *testing.T, tr transport.Transport, root string) {
+	put(t, tr, transport.Join(root, "a"), "a")
+	if err := tr.Mkdir(ctx, transport.Join(root, "d")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, tr, transport.Join(root, "d/b"), "b")
+}
+
+func listRecursiveRelPaths(t *testing.T, tr transport.Transport, root string) {
+	seedTree(t, tr, root)
+	got := list(t, tr, root, nil)
+	if len(got) != 3 {
+		t.Fatalf("got %v", got)
+	}
+	if i, ok := got["a"]; !ok || i.Dir {
+		t.Fatalf("a = %+v", i)
+	}
+	if i, ok := got["d"]; !ok || !i.Dir {
+		t.Fatalf("d = %+v", i)
+	}
+	if i, ok := got["d/b"]; !ok || i.Dir || i.Size != 1 {
+		t.Fatalf("d/b = %+v", i)
+	}
+}
+
+func listPrunesExcludedDirs(t *testing.T, tr transport.Transport, root string) {
+	seedTree(t, tr, root)
+	var visitedBelow bool
+	got := list(t, tr, root, func(rel string, dir bool) bool {
+		if strings.HasPrefix(rel, "d/") {
+			visitedBelow = true
+		}
+		return dir && rel == "d"
+	})
+	if _, ok := got["d"]; ok {
+		t.Fatal("d deveria ser podada")
+	}
+	if _, ok := got["d/b"]; ok {
+		t.Fatal("d/b não deveria aparecer")
+	}
+	if visitedBelow {
+		t.Fatal("o transporte desceu numa pasta podada")
+	}
+	if _, ok := got["a"]; !ok || len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func listMissingRootEmpty(t *testing.T, tr transport.Transport, root string) {
+	infos, err := tr.List(ctx, transport.Join(root, "nao/existe"), nil)
+	if err != nil || len(infos) != 0 {
+		t.Fatalf("got %v, %v", infos, err)
+	}
+}
+
+func chmodWhenSupported(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "f")
+	put(t, tr, p, "x")
+	err := tr.Chmod(ctx, p, 0o640)
+	if !tr.Caps().Chmod {
+		if !errors.Is(err, transport.ErrUnsupported) {
+			t.Fatalf("sem suporte deveria dar ErrUnsupported, deu %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := tr.Stat(ctx, p)
+	if err != nil || !i.HasMode || i.Mode != 0o640 {
+		t.Fatalf("Stat = %+v, %v", i, err)
+	}
+}

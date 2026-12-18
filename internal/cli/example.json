@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "source": ".",
+  "exclude": [
+    ".git/",
+    "node_modules/",
+    ".env",
+    "storage/logs/*",
+    "storage/framework/cache/*",
+    "storage/framework/sessions/*",
+    "storage/framework/views/*",
+    "public/storage"
+  ],
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "203.0.113.10",
+      "port": 22,
+      "user": "deploy",
+      "path": "/var/www/app",
+      "key": "~/.ssh/deploy_ed25519",
+      "passphrase_env": "DEPLOY_KEY_PASS"
+    },
+    "hostinger": {
+      "type": "ftp",
+      "host": "ftp.example.com",
+      "user": "u123",
+      "password_env": "HOSTINGER_FTP_PASS",
+      "tls": "explicit",
+      "path": "/public_html"
+    },
+    "nas": {
+      "type": "local",
+      "path": "//nas/sites/app"
+    }
+  }
+}

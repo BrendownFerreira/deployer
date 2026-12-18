@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "source": ".",
+  "exclude": [
+    ".git/",
+    "node_modules/",
+    ".env",
+    ".env.*",
+    "*.log",
+    "coverage/"
+  ],
+  "targets": {
+    "staging": {
+      "type": "sftp",
+      "host": "staging.example.com",
+      "user": "deploy",
+      "path": "/srv/app",
+      "password_env": "STAGING_SSH_PASS",
+      "exclude": ["uploads/"]
+    },
+    "prod": {
+      "type": "sftp",
+      "host": "203.0.113.10",
+      "port": 2222,
+      "user": "deploy",
+      "path": "/srv/app",
+      "key": "~/.ssh/deploy_ed25519",
+      "passphrase_env": "DEPLOY_KEY_PASS",
+      "keep": 10,
+      "concurrency": 16,
+      "exclude": ["uploads/"],
+      "permissions": {
+        "rules": { "bin/*": "+x" }
+      }
+    }
+  }
+}

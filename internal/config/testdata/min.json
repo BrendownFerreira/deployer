@@ -1,0 +1,4 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "targets": { "prod": { "type": "sftp", "host": "h", "user": "u", "path": "/var/www" } }
+}

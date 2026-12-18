@@ -1,0 +1,248 @@
+// Package plan decide o que um deploy envia, apaga, altera ou apenas reporta.
+// É uma função pura sobre a varredura local, o manifesto anterior e a listagem remota (design §7.3 e §7.4).
+package plan
+
+import (
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+)
+
+type Input struct {
+	Local  []manifest.Entry
+	Prev   *manifest.Manifest        // nil = primeiro deploy
+	Remote map[string]transport.Info // listagem já podada pelo exclude
+	Caps   transport.Caps
+	Mirror bool
+}
+
+type Chmod struct {
+	Path string
+	Mode uint32
+	Dir  bool
+}
+
+type Plan struct {
+	FirstDeploy          bool
+	Mkdir                []string // da mais rasa para a mais funda
+	Upload               []string
+	Chmod                []Chmod
+	Delete               []string // arquivos e symlinks
+	RemoveDir            []string // da mais funda para a mais rasa
+	Drift                []string
+	Foreign              []string
+	UntrackedOverwritten []string
+}
+
+// Empty diz se não há nada a executar (Foreign e FirstDeploy são só informativos).
+func (p Plan) Empty() bool {
+	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete)+len(p.RemoveDir) == 0
+}
+
+func depth(p string) int { return strings.Count(p, "/") }
+
+// ancestors chama f para cada pasta acima de p.
+func ancestors(p string, f func(string)) {
+	for i := strings.LastIndexByte(p, '/'); i > 0; i = strings.LastIndexByte(p[:i], '/') {
+		f(p[:i])
+	}
+}
+
+func Build(in Input) Plan {
+	p := Plan{FirstDeploy: in.Prev == nil}
+	var prevIdx map[string]*manifest.Entry
+	if in.Prev != nil {
+		prevIdx = in.Prev.Index()
+	}
+	prev := func(path string) (manifest.Entry, bool) {
+		pe, ok := prevIdx[path]
+		if !ok {
+			return manifest.Entry{}, false
+		}
+		return *pe, true
+	}
+	local := make(map[string]struct{}, len(in.Local))
+	var dirCands []string // pastas a remover, antes de checar se ficam vazias
+
+	// drop trata um item do destino que não deve continuar lá: só o que o deployer
+	// enviou (owned) ou o que o --mirror manda apagar sai; o resto é só reportado.
+	drop := func(r transport.Info, owned bool) {
+		switch {
+		case !owned && !in.Mirror:
+			p.Foreign = append(p.Foreign, r.Path)
+		case r.Dir:
+			dirCands = append(dirCands, r.Path)
+		default:
+			p.Delete = append(p.Delete, r.Path)
+		}
+	}
+	// owned: o manifesto anterior tem o caminho com o mesmo tipo do destino. Symlink nunca é "nosso".
+	owned := func(r transport.Info) bool {
+		pe, ok := prev(r.Path)
+		return ok && !r.Symlink && (pe.Kind == manifest.Dir) == r.Dir
+	}
+
+	// Symlink no destino onde a origem tem pasta: nada é escrito nela nem abaixo (cairia fora da raiz).
+	// O symlink é divergência e estrangeiro; só o --mirror o apaga, e a pasta nasce no push seguinte.
+	var blocked []string
+	for _, e := range in.Local {
+		if r, ok := in.Remote[e.Path]; ok && e.Kind == manifest.Dir && r.Symlink {
+			blocked = append(blocked, e.Path)
+			p.Drift = append(p.Drift, e.Path)
+			p.Foreign = append(p.Foreign, e.Path)
+			if in.Mirror {
+				p.Delete = append(p.Delete, e.Path)
+			}
+		}
+	}
+	underLink := func(path string) bool {
+		for _, b := range blocked {
+			if path == b || strings.HasPrefix(path, b+"/") {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, e := range in.Local {
+		local[e.Path] = struct{}{}
+		if underLink(e.Path) {
+			continue
+		}
+		r, inRemote := in.Remote[e.Path]
+		pe, inPrev := prev(e.Path)
+		if e.Kind == manifest.Dir {
+			sameKind := inRemote && r.Dir
+			if !inRemote || !sameKind {
+				p.Mkdir = append(p.Mkdir, e.Path)
+			}
+			if inRemote && !sameKind {
+				drop(r, owned(r))
+			}
+			if !inRemote || sameKind { // sobre arquivo estrangeiro não há o que chmodar
+				planChmod(&p, in.Caps, e, r, sameKind, pe, inPrev && pe.Kind == manifest.Dir)
+			}
+			continue
+		}
+		inPrev = inPrev && pe.Kind == manifest.File
+		switch {
+		case inRemote && r.Symlink: // nunca chmod: seguiria o link
+			p.Upload = append(p.Upload, e.Path)
+			p.Drift = append(p.Drift, e.Path)
+		case inRemote && r.Dir:
+			p.Upload = append(p.Upload, e.Path) // vai falhar alto no envio; nada é apagado sem mirror
+			drop(r, owned(r))
+		case !inPrev:
+			p.Upload = append(p.Upload, e.Path)
+			if inRemote {
+				p.UntrackedOverwritten = append(p.UntrackedOverwritten, e.Path)
+			}
+		case pe.Hash != e.Hash:
+			p.Upload = append(p.Upload, e.Path)
+		case !inRemote || !statMatches(in.Caps, r, pe):
+			p.Upload = append(p.Upload, e.Path)
+			p.Drift = append(p.Drift, e.Path)
+		default: // não vai ser enviado: só o modo pode ter mudado
+			planChmod(&p, in.Caps, e, r, true, pe, true)
+		}
+	}
+
+	// Um item do destino que só difere de um local nas maiúsculas fica: num destino que ignora
+	// maiúsculas é o mesmo arquivo, e o Delete (que roda depois do Upload) levaria o recém-enviado.
+	folded := make(map[string]struct{}, len(local))
+	for path := range local {
+		folded[strings.ToLower(path)] = struct{}{}
+	}
+	for path, r := range in.Remote {
+		if _, ok := local[path]; ok {
+			continue
+		}
+		if _, ok := folded[strings.ToLower(path)]; !ok {
+			drop(r, owned(r))
+		}
+	}
+
+	// Uma pasta só sai se ficar vazia: conteúdo que sobrevive (estrangeiro sem mirror) a segura.
+	cand := make(map[string]struct{}, len(dirCands))
+	for _, d := range dirCands {
+		cand[d] = struct{}{}
+	}
+	gone := make(map[string]struct{}, len(p.Delete))
+	for _, d := range p.Delete {
+		gone[d] = struct{}{}
+	}
+	nonEmpty := map[string]struct{}{}
+	mark := func(d string) { nonEmpty[d] = struct{}{} }
+	for path := range in.Remote {
+		_, c := cand[path]
+		_, g := gone[path]
+		if !c && !g {
+			ancestors(path, mark)
+		}
+	}
+	sortDeep(dirCands, true)
+	for _, d := range dirCands {
+		if _, keep := nonEmpty[d]; keep {
+			continue
+		}
+		p.RemoveDir = append(p.RemoveDir, d)
+	}
+
+	sortDeep(p.Mkdir, false)
+	sort.Slice(p.Chmod, func(i, j int) bool { return p.Chmod[i].Path < p.Chmod[j].Path })
+	for _, l := range [][]string{p.Upload, p.Delete, p.Drift, p.Foreign, p.UntrackedOverwritten} {
+		slices.Sort(l)
+	}
+	return p
+}
+
+// sortDeep ordena por profundidade (desc = mais funda primeiro) e, em empate, por nome.
+func sortDeep(l []string, desc bool) {
+	sort.Slice(l, func(i, j int) bool {
+		di, dj := depth(l[i]), depth(l[j])
+		if di != dj {
+			return (di < dj) != desc
+		}
+		return l[i] < l[j]
+	})
+}
+
+// statMatches compara o destino com o que ele reportou logo após o envio anterior.
+func statMatches(c transport.Caps, r transport.Info, pe manifest.Entry) bool {
+	if r.Size != pe.RSize {
+		return false
+	}
+	if c.MTime && r.HasMTime && !pe.RMTime.IsZero() {
+		return r.MTime.Equal(pe.RMTime)
+	}
+	return true
+}
+
+// planChmod só cuida de itens que não serão enviados (o modo do arquivo enviado vai no Write).
+// Vale para pastas (Mkdir cria sem modo) e arquivos inalterados. sameKind diz que r é o mesmo tipo da entrada local.
+func planChmod(p *Plan, c transport.Caps, e manifest.Entry, r transport.Info, sameKind bool, pe manifest.Entry, inPrev bool) {
+	if !c.Chmod {
+		return
+	}
+	want, err := manifest.ParseMode(e.Mode)
+	if err != nil { // o scanner só emite modos válidos; sem modo desejado não há o que aplicar
+		return
+	}
+	prevMode, perr := manifest.ParseMode(pe.Mode)
+	prevDiffers := !inPrev || perr != nil || prevMode != want
+	chmod := Chmod{Path: e.Path, Mode: want, Dir: e.Kind == manifest.Dir}
+	switch {
+	case sameKind && r.HasMode && r.Mode != want:
+		p.Chmod = append(p.Chmod, chmod)
+		// remoto ainda no modo antigo depois de a regra mudar não é divergência
+		if !(inPrev && perr == nil && prevDiffers && r.Mode == prevMode) {
+			p.Drift = append(p.Drift, e.Path)
+		}
+	case sameKind && r.HasMode: // já está no modo desejado
+	case prevDiffers:
+		p.Chmod = append(p.Chmod, chmod)
+	}
+}

@@ -55,7 +55,7 @@ Fica na raiz do projeto de origem. Exemplo:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "source": ".",
   "exclude": [
     ".git/",
@@ -100,7 +100,7 @@ Fica na raiz do projeto de origem. Exemplo:
 | `source` | raiz | não (padrão `.`) | Pasta de origem, relativa ao `deployer.json` |
 | `exclude` | raiz e alvo | não | Padrões no estilo gitignore. O alvo **soma** aos da raiz |
 | `targets.<nome>.type` | alvo | sim | `sftp`, `ftp` ou `local` |
-| `host`, `port`, `user` | sftp/ftp | host e user sim | Porta padrão 22 (sftp) / 21 (ftp) |
+| `host`, `port`, `user` | sftp/ftp | host e user sim | Porta padrão 22 (sftp) / 21 (ftp) / 990 (ftp com `tls: implicit`) |
 | `path` | alvo | sim | Pasta do projeto no destino |
 | `key` | sftp | não | Caminho da chave privada (`~` expandido) |
 | `passphrase_env` | sftp | não | Nome da variável de ambiente com a passphrase da chave |
@@ -142,7 +142,7 @@ O schema é estrito: campo desconhecido é erro, o que pega erro de digitação.
 
 - **Valores.** Notação relativa, como no `chmod` (`g+w`, `+x`, `o-r`): é aplicada sobre o valor que vem antes. Notação octal (`"0640"`): fixa o valor. Objeto `{ "dir": ..., "file": ... }`: valores diferentes para pastas e arquivos. Uma string vale para os dois tipos. O `x` relativo em pastas não muda nada, porque pasta já tem `x` pelo padrão.
 - **Ordem.** A ordem de cálculo é `defaults`, depois o preset, depois as `rules` na ordem em que foram escritas (a raiz antes do alvo). Valor relativo soma, valor octal redefine. O resultado é previsível só lendo o arquivo.
-- **Presets embutidos.** Na v1 existe só o `laravel`: `g+w` em `storage/**` e em `bootstrap/cache/**`, e `+x` em `artisan`. A estrutura aceita outros presets depois. Um preset é só uma lista de `rules` com nome; as `rules` do usuário vêm depois e podem sobrepor qualquer coisa.
+- **Presets embutidos.** Na v1 existe só o `laravel`: `g+w` nas pastas `storage/` e `bootstrap/cache/` e em todo o conteúdo delas, e `+x` em `artisan`. Como no gitignore, `pasta/**` casa só o conteúdo, não a própria pasta. A estrutura aceita outros presets depois. Um preset é só uma lista de `rules` com nome; as `rules` do usuário vêm depois e podem sobrepor qualquer coisa.
 - **Garantia contínua.** O manifesto grava o modo de cada entrada. Quando uma regra muda, o `plan` mostra a ação **chmod** (ex.: "chmod 48 arquivos — regra `storage/** g+w`") mesmo sem arquivo alterado. Se alguém mudar uma permissão no servidor, aparece como divergência e é corrigida no `push`.
 - **Arquivos excluídos nunca são tocados.** Isso inclui os logs e caches que o próprio servidor cria.
 - **`deployer explain <caminho>`** mostra se o caminho é excluído e por qual padrão, e o modo final com a cadeia de regras que o produziu.
@@ -285,10 +285,10 @@ O arquivo `lock` no estado (§6.1) contém a máquina, o PID e o horário. Um se
 
 ### 7.8 Aviso de versão nova
 
-- No máximo uma vez a cada 24 h, o deployer consulta a última release em `https://api.github.com/repos/Br3n0k/deployer/releases/latest`. O resultado fica em cache em `<pasta de cache do usuário>/deployer/update.json`.
+- No máximo uma vez a cada 24 h, o deployer consulta a última release em `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest`. O resultado fica em cache em `<pasta de cache do usuário>/deployer/update.json`.
 - A consulta roda em paralelo ao comando, com timeout de 2 s. **Nunca atrasa nem derruba o deploy:** se não terminou a tempo ou falhou, ela é ignorada em silêncio e tenta de novo na próxima execução.
 - Se existe versão maior (semver), ao final da saída:
-  - Texto, em stderr: `deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/Br3n0k/deployer/releases/tag/v1.4.0`
+  - Texto, em stderr: `deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0`
   - `--json`: um campo `"update": { "current": "1.2.0", "latest": "1.4.0", "url": "..." }`, para um agente detectar e avisar o usuário.
 - Desligar: variável `DEPLOYER_NO_UPDATE_CHECK=1`. A consulta também é pulada quando `CI` está definida e em builds sem versão (`dev`).
 - Privacidade: a única informação enviada é a própria requisição ao GitHub. Nada do projeto ou do destino sai da máquina. O README documenta isso.
@@ -354,8 +354,8 @@ A interface de transporte é pequena: `Stat`, `List` (recursivo, com função de
 - Formato exato do texto da saída humana.
 - Barra de progresso.
 
-## 12. Em aberto (decisão do dono)
+## 12. Decisões do dono (respondidas em 2026-12-18)
 
-- Idioma do README e das docs (português, inglês ou ambos).
-- Licença (ex.: MIT).
-- Canais extras de instalação além do GitHub Releases (Scoop, Homebrew tap, script `install.sh`/`install.ps1`).
+- Idioma do README e das docs: **só inglês**. As mensagens do binário e a skill continuam em português.
+- Licença: **GPL-3.0**.
+- Canais de instalação além do download pelo GitHub Releases: **só `go install`** (`go install github.com/BrendownFerreira/deployer/cmd/deployer@latest`). Sem Scoop, Homebrew ou script de instalação.

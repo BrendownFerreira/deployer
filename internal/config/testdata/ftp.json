@@ -1,0 +1,1 @@
+{ "targets": { "f": { "type": "ftp", "host": "h", "user": "u", "path": "/public_html" } } }

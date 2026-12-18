@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "source": "dist",
+  "exclude": [
+    "*.map",
+    ".DS_Store",
+    "Thumbs.db"
+  ],
+  "targets": {
+    "site": {
+      "type": "ftp",
+      "host": "ftp.example.com",
+      "user": "u123",
+      "password_env": "SITE_FTP_PASS",
+      "tls": "explicit",
+      "path": "/public_html",
+      "state_dir": "/deployer-state"
+    },
+    "preview": {
+      "type": "local",
+      "path": "../preview-site"
+    }
+  }
+}
