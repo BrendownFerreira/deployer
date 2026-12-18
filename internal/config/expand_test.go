@@ -77,3 +77,10 @@ func TestUndefinedInSourceFailsLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExpandSyntaxErrorHidesValue(t *testing.T) {
+	_, err := loadErr(t, `{"targets":{"p":{"type":"local","path":"d","files":{".env":"/MARCADOR-SECRETO/${1X}.env"}}}}`)
+	if !errors.Is(err, ErrConfig) || strings.Contains(err.Error(), "MARCADOR-SECRETO") || !strings.Contains(err.Error(), `files[".env"]`) {
+		t.Fatalf("err = %v", err)
+	}
+}

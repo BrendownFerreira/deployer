@@ -30,15 +30,15 @@ func expand(s string, lookup func(string) (string, bool)) (out string, used []st
 		case '{':
 			end := strings.IndexByte(s[i+2:], '}')
 			if end < 0 {
-				return "", nil, fmt.Errorf("${...} inválido em %q", s)
+				return "", nil, errors.New("${...} inválido")
 			}
 			name := s[i+2 : i+2+end]
 			if name == "" || !isNameStart(name[0]) {
-				return "", nil, fmt.Errorf("${...} inválido em %q", s)
+				return "", nil, errors.New("${...} inválido")
 			}
 			for j := 1; j < len(name); j++ {
 				if !isNameStart(name[j]) && (name[j] < '0' || name[j] > '9') {
-					return "", nil, fmt.Errorf("${...} inválido em %q", s)
+					return "", nil, errors.New("${...} inválido")
 				}
 			}
 			v, ok := lookup(name)
@@ -60,39 +60,40 @@ func expand(s string, lookup func(string) (string, bool)) (out string, used []st
 func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 	var syntax error
 	var undef errUndefined
-	one := func(s string) (string, []string) {
+	one := func(field, s string) (string, []string) {
 		out, used, err := expand(s, lookup)
 		switch {
 		case errors.As(err, &undef):
 			if t.err == nil {
 				t.err = err
 			}
-		case err != nil && syntax == nil:
-			syntax = err
+		case err != nil && syntax == nil: // só o nome do campo: o valor pode ser um caminho ou segredo
+			syntax = fmt.Errorf("%s: %w", field, err)
 		}
 		return out, used
 	}
-	for _, p := range []*string{&t.Host, &t.User, &t.Path, &t.Key, &t.StateDir, &t.PassphraseEnv, &t.PasswordEnv} {
-		*p, _ = one(*p)
+	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
+		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
+		*p, _ = one(n, *p)
 	}
 	for i := range t.Exclude {
-		t.Exclude[i], _ = one(t.Exclude[i])
+		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i])
 	}
 	for k, v := range t.Files {
-		t.Files[k], _ = one(v)
+		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v)
 	}
-	list := func(in []string) []string {
+	list := func(name string, in []string) []string {
 		out := make([]string, len(in))
 		for i, cmd := range in {
 			var used []string
-			out[i], used = one(cmd)
+			out[i], used = one(fmt.Sprintf("%s[%d]", name, i), cmd)
 			t.HookSecrets = append(t.HookSecrets, used...)
 		}
 		return out
 	}
 	t.Run = Hooks{
-		Local:  HookList{Before: list(t.Hooks.Local.Before), After: list(t.Hooks.Local.After)},
-		Remote: HookList{Before: list(t.Hooks.Remote.Before), After: list(t.Hooks.Remote.After)},
+		Local:  HookList{Before: list("hooks.local.before", t.Hooks.Local.Before), After: list("hooks.local.after", t.Hooks.Local.After)},
+		Remote: HookList{Before: list("hooks.remote.before", t.Hooks.Remote.Before), After: list("hooks.remote.after", t.Hooks.Remote.After)},
 	}
 	return syntax
 }

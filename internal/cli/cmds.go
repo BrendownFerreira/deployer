@@ -110,7 +110,7 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 	}
 	if tg != nil && len(tg.Files) > 0 {
 		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
-			if _, err := os.Lstat(filepath.Join(cfg.Source, filepath.FromSlash(dest))); err == nil && !m.Excluded(dest, false) {
+			if st, err := os.Lstat(filepath.Join(cfg.Source, filepath.FromSlash(dest))); err == nil && !m.Excluded(dest, st.IsDir()) {
 				return nil, nil, fmt.Errorf("%w: %q está em source e em files; exclua-o ou tire de files", config.ErrConfig, dest)
 			}
 			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura

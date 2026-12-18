@@ -164,7 +164,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 	warn(sc.Warnings...)
-	fsrc, err := addFiles(cfg, tg, r, &sc)
+	fsrc, fdirs, err := addFiles(cfg, tg, r, &sc)
 	if err != nil {
 		return err
 	}
@@ -248,6 +248,20 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			remote[dest] = i
 		case !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("stat de %s: %w", dest, err)
+		}
+	}
+	for _, d := range fdirs { // pasta que a origem não tem (em geral excluída): existente vale como está, sem mkdir nem chmod
+		switch i, err := t.Stat(ctx, transport.Join(tg.Path, d)); {
+		case err == nil && i.Dir:
+			i.Path = d
+			remote[d] = i
+			for k := range sc.Entries {
+				if sc.Entries[k].Path == d {
+					sc.Entries[k].Mode = ""
+				}
+			}
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("stat de %s: %w", d, err)
 		}
 	}
 	if len(orphans) > 0 {
@@ -416,10 +430,10 @@ func (g stateGuard) filter(p *plan.Plan) {
 }
 
 // addFiles põe as entradas de tg.Files (e as pastas de destino que a origem não tem) em sc e devolve
-// destino -> origem absoluta. Nenhum erro carrega o caminho da origem nem o conteúdo (segredos).
-func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.Result) (map[string]string, error) {
+// destino -> origem absoluta e as pastas acrescentadas. Nenhum erro carrega o caminho da origem nem o conteúdo (segredos).
+func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.Result) (files map[string]string, dirs []string, err error) {
 	if len(tg.Files) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	out := make(map[string]string, len(tg.Files))
 	have := make(map[string]bool, len(sc.Entries))
@@ -430,11 +444,11 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 		src := cfg.Resolve(tg.Files[dest])
 		st, err := os.Stat(src)
 		if err != nil || !st.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+			return nil, nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
 		}
 		h, err := scan.HashFile(src)
 		if err != nil {
-			return nil, fmt.Errorf("arquivo de files para %q: não foi possível ler", dest)
+			return nil, nil, fmt.Errorf("arquivo de files para %q: não foi possível ler", dest)
 		}
 		out[dest] = src
 		sc.Entries = append(sc.Entries, manifest.Entry{Path: dest, Kind: manifest.File, Size: st.Size(), Hash: h,
@@ -442,9 +456,10 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 		for d := path.Dir(dest); d != "."; d = path.Dir(d) {
 			if !have[d] {
 				have[d] = true
+				dirs = append(dirs, d)
 				sc.Entries = append(sc.Entries, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: manifest.ModeString(r.Mode(d, true))})
 			}
 		}
 	}
-	return out, nil
+	return out, dirs, nil
 }

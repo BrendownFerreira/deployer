@@ -139,3 +139,57 @@ func TestFilesNestedDestCreatesDirs(t *testing.T) {
 		t.Fatalf("destino = %q, %v", b, err)
 	}
 }
+
+func planKeys(t *testing.T, f fx, keys ...string) map[string][]any {
+	t.Helper()
+	_, out, _ := run(t, false, "plan", "local", "--json", "-c", f.cfg)
+	p := jsonOf(t, out)["plan"].(map[string]any)
+	res := map[string][]any{}
+	for _, k := range keys {
+		res[k], _ = p[k].([]any)
+	}
+	return res
+}
+
+func TestFilesInExcludedFolderPlansNothingTwice(t *testing.T) {
+	ext := filepath.Join(t.TempDir(), "k.env")
+	write(t, ext, secretMark)
+	f := setup(t, func(c map[string]any, tg map[string]any) {
+		c["exclude"] = []string{"data/"}
+		tg["files"] = map[string]any{"data/.env": ext}
+	})
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("push: %d %s", code, errs)
+	}
+	for k, v := range planKeys(t, f, "mkdir", "upload", "chmod") {
+		if len(v) != 0 {
+			t.Fatalf("%s = %v, quer vazio", k, v)
+		}
+	}
+}
+
+func TestFilesRemovedKeepsParentFolders(t *testing.T) {
+	ext := filepath.Join(t.TempDir(), "k.env")
+	write(t, ext, secretMark)
+	f := setup(t, func(_ map[string]any, tg map[string]any) { tg["files"] = map[string]any{"cfg/sub/.env": ext} })
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("push: %d %s", code, errs)
+	}
+	write(t, f.cfg, `{"targets":{"local":{"type":"local","path":"`+f.dst+`","state_dir":"`+f.stateDir+`"}}}`)
+	if v := planKeys(t, f, "remove_dir")["remove_dir"]; len(v) != 0 {
+		t.Fatalf("remove_dir = %v", v)
+	}
+}
+
+func TestFilesTextModeNeverPrintsSource(t *testing.T) {
+	f, ext := filesFx(t)
+	code, out, errs := run(t, false, "push", "local", "--yes", "-v", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("push: %d %s", code, errs)
+	}
+	for _, s := range []string{out, errs} {
+		if strings.Contains(s, ext) || strings.Contains(s, "origem-privada") || strings.Contains(s, secretMark) {
+			t.Fatalf("vazou: %s", s)
+		}
+	}
+}
