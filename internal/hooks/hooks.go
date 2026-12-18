@@ -8,6 +8,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
 )
@@ -44,6 +46,7 @@ func Local(dir string) Exec {
 	return func(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
 		c := shellCmd(ctx, cmd)
 		c.Dir, c.Stdout, c.Stderr = dir, stdout, stderr
+		c.WaitDelay = 2 * time.Second
 		err := c.Run()
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -64,14 +67,31 @@ func Remote(r transport.Runner, root string) Exec {
 }
 
 // tail guarda só os últimos maxOutput bytes escritos.
-type tail struct{ b []byte }
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
 
 func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.b = append(t.b, p...)
 	if len(t.b) > maxOutput {
 		t.b = append(t.b[:0], t.b[len(t.b)-maxOutput:]...)
 	}
 	return len(p), nil
+}
+
+// lockedWriter serializa as escritas de stdout e stderr, que um Exec pode fazer de goroutines distintas.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // RunPhase roda run em ordem e para no primeiro código != 0. shown é a forma crua (Command e linha mostrada).
@@ -84,7 +104,7 @@ func RunPhase(ctx context.Context, ex Exec, where, phase string, shown, run []st
 	var res []Result
 	for i, cmd := range run {
 		r := Result{Where: where, Phase: phase, Command: shown[i]}
-		var w io.Writer = out
+		var w io.Writer = &lockedWriter{w: out}
 		var t tail
 		if capture {
 			w = &t

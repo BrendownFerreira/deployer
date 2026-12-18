@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestQuote(t *testing.T) {
@@ -82,5 +85,42 @@ func TestRunPhaseCanceled(t *testing.T) {
 	res, err := RunPhase(ctx, ex, "local", "before", []string{"x"}, []string{"x"}, io.Discard, true)
 	if !errors.Is(err, context.Canceled) || len(res) != 1 || res[0].ExitCode != nil {
 		t.Fatalf("err %v res %+v", err, res)
+	}
+}
+
+func TestLocalCancelKillsChildren(t *testing.T) {
+	cmd := "sleep 30"
+	if runtime.GOOS == "windows" {
+		cmd = "ping -n 30 127.0.0.1 >nul"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := RunPhase(ctx, Local(t.TempDir()), "local", "before", []string{cmd}, []string{cmd}, io.Discard, true)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 4*time.Second {
+		t.Fatalf("err %v após %v", err, time.Since(start))
+	}
+}
+
+func TestRunPhaseConcurrentWriters(t *testing.T) {
+	ex := func(_ context.Context, _ string, o, e io.Writer) (int, error) {
+		var wg sync.WaitGroup
+		for _, w := range []io.Writer{o, e} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 200 {
+					w.Write([]byte("x"))
+				}
+			}()
+		}
+		wg.Wait()
+		return 0, nil
+	}
+	for _, capture := range []bool{true, false} {
+		var buf bytes.Buffer
+		if _, err := RunPhase(context.Background(), ex, "local", "before", []string{"x"}, []string{"x"}, &buf, capture); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
