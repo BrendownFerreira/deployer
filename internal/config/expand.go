@@ -104,3 +104,10 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 	}
 	return syntax
 }
+
+// VarNames devolve os nomes das variáveis ${NOME} de s, na ordem; "$$" não conta.
+func VarNames(s string) ([]string, error) {
+	var names []string
+	_, _, err := expand(s, func(n string) (string, bool) { names = append(names, n); return "", true })
+	return names, err
+}
