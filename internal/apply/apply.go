@@ -58,6 +58,7 @@ type runner struct {
 	failedDirs  []string
 	madeDirs    map[string]bool
 	upStat      map[string]transport.Info // upload feito: stat do destino (zero se o Stat falhou)
+	modeLost    map[string]bool           // upload feito sem o modo: o chmod do transporte caiu no Write
 	gone        map[string]bool           // Delete/RemoveDir concluídos
 	chmodWarned bool
 }
@@ -65,7 +66,7 @@ type runner struct {
 // Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Delete → RemoveDir.
 // Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
 func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
-	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, gone: map[string]bool{}}
+	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}}
 	r.run(ctx)
 	slices.Sort(r.res.Uploaded)
 	slices.Sort(r.res.Chmodded)
@@ -258,6 +259,9 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 	}
 	r.mu.Lock()
 	r.upStat[p] = info
+	// Sem chmod agora (o FTP desliga o SITE CHMOD no meio de um Write e segue sem ele, inclusive
+	// para os envios seguintes), o modo pedido não foi aplicado e o manifesto não pode afirmá-lo.
+	r.modeLost[p] = e.Mode != "" && !r.T.Caps().Chmod
 	r.res.Uploaded = append(r.res.Uploaded, p)
 	r.mu.Unlock()
 }
@@ -317,7 +321,7 @@ func (r *runner) manifest() *manifest.Manifest {
 				ne.RSize, ne.RMTime = rm.Size, mtime(rm)
 			}
 		}
-		if chmodPending[e.Path] && ne.Kind == e.Kind {
+		if (chmodPending[e.Path] || r.modeLost[e.Path]) && ne.Kind == e.Kind {
 			// Vale o modo do Prev; sem ele, "" não é parseável e o plano agenda o chmod de novo
 			// (sem HasMode no destino, o manifesto é a única memória do modo aplicado).
 			ne.Mode = ""

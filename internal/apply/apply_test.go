@@ -28,12 +28,17 @@ type flaky struct {
 	chmods                           atomic.Int32
 	failStat                         bool
 	noHasMode                        bool // simula FTP: Caps.Chmod true, mas a listagem não traz o modo
+	degradeOnWrite                   bool // simula o SITE CHMOD que cai durante o Write: Caps.Chmod vira false
+	chmodOff                         atomic.Bool
 }
 
 func (f *flaky) Caps() transport.Caps {
 	c := f.Transport.Caps()
 	if f.noHasMode {
 		c.Chmod = true
+	}
+	if f.chmodOff.Load() {
+		c.Chmod = false
 	}
 	return c
 }
@@ -67,6 +72,9 @@ func (f *flaky) Write(ctx context.Context, p string, r io.Reader, mode uint32) e
 		}
 	}
 	time.Sleep(f.delay)
+	if f.degradeOnWrite {
+		f.chmodOff.Store(true)
+	}
 	if f.failWrite[filepath.Base(p)] {
 		return errBoom
 	}
@@ -462,5 +470,36 @@ func TestStatFailureAfterUploadWarns(t *testing.T) {
 	}
 	if e := m.Index()["a.txt"]; e == nil || e.RSize != 0 {
 		t.Fatalf("entrada = %+v", e)
+	}
+}
+
+// I5: o chmod do Write degradou (FTP sem SITE CHMOD) e o envio seguiu sem modo. O manifesto não pode
+// afirmar o modo desejado, senão o destino, que não informa modos, nunca recebe o chmod de novo.
+func TestChmodDegradedDuringWriteIsNotRecorded(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"a.txt": "A", "b.txt": "B"})
+	for i := range loc {
+		loc[i].Mode = "0600"
+	}
+	dst := root(t)
+	_, m0, _ := push(t, &flaky{Transport: local_(), noHasMode: true}, dst, src, loc[:1], nil, 1, false)
+	if modes(m0)["a.txt"] != "0600" {
+		t.Fatalf("modos = %v", modes(m0))
+	}
+	// a.txt muda de conteúdo e de modo (está no Prev); b.txt é novo. O chmod cai no primeiro Write.
+	src2, loc2 := fixture(t, map[string]string{"a.txt": "A2", "b.txt": "B"})
+	for i := range loc2 {
+		loc2[i].Mode = "0640"
+	}
+	res, m1, _ := push(t, &flaky{Transport: local_(), noHasMode: true, degradeOnWrite: true}, dst, src2, loc2, m0, 1, false)
+	if len(res.Uploaded) != 2 || len(res.Failed) != 0 {
+		t.Fatalf("res = %+v", res)
+	}
+	if md := modes(m1); md["a.txt"] != "0600" || md["b.txt"] != "" {
+		t.Fatalf("modos gravados = %v, quer a.txt=0600 (o do Prev) e b.txt vazio", md)
+	}
+	// próxima sessão, com chmod funcionando: agenda o chmod dos dois e nada mais.
+	_, _, pl := push(t, &flaky{Transport: local_(), noHasMode: true}, dst, src2, loc2, m1, 1, false)
+	if len(pl.Chmod) != 2 || len(pl.Upload)+len(pl.Delete) != 0 {
+		t.Fatalf("plano seguinte = %+v", pl)
 	}
 }
