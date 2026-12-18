@@ -84,3 +84,13 @@ func TestExpandSyntaxErrorHidesValue(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestVarNames(t *testing.T) {
+	got, err := VarNames("${A}-$${B}-${C_1}")
+	if err != nil || !slices.Equal(got, []string{"A", "C_1"}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := VarNames("${1X}"); err == nil {
+		t.Fatal("sintaxe inválida aceita")
+	}
+}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/trust"
 )
 
 //go:embed example.json
@@ -84,7 +86,9 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 				continue
 			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config); err != nil {
-				err = fmt.Errorf("alvo %q: %w", n, err)
+				if !strings.Contains(err.Error(), fmt.Sprintf("alvo %q", n)) { // patternErr já nomeia o alvo
+					err = fmt.Errorf("alvo %q: %w", n, err)
+				}
 				break
 			}
 		}
@@ -106,7 +110,7 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 	}
 	m, err := match.New(pats)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+		return nil, nil, patternErr(cfg, tg, pats, err)
 	}
 	if tg != nil && len(tg.Files) > 0 {
 		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
@@ -116,7 +120,7 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura
 		}
 		if m, err = match.New(pats); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+			return nil, nil, patternErr(cfg, tg, pats, err)
 		}
 	}
 	var tperm *config.Permissions
@@ -128,6 +132,21 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
 	}
 	return m, r, nil
+}
+
+// patternErr devolve o erro do match; se o padrão ruim veio de um exclude do alvo com ${}, cita só o campo.
+func patternErr(cfg *config.Config, tg *config.Target, pats []string, err error) error {
+	if tg != nil {
+		for i, p := range pats {
+			j := i - len(cfg.Exclude)
+			if j >= 0 && j < len(tg.ExcludeVar) && tg.ExcludeVar[j] {
+				if _, e := match.New([]string{p}); e != nil {
+					return fmt.Errorf("%w: alvo %q: exclude[%d] inválido", config.ErrConfig, tg.Name, j)
+				}
+			}
+		}
+	}
+	return fmt.Errorf("%w: %v", config.ErrConfig, err)
 }
 
 func (a *app) cmdVersion(ctx context.Context, args []string) int {
@@ -166,6 +185,48 @@ func (a *app) cmdVersion(ctx context.Context, args []string) int {
 	return 0
 }
 
+// cmdTrust grava a confiança no config atual: rodar o comando é a decisão, sem pergunta.
+func (a *app) cmdTrust(args []string) int {
+	var o opts
+	f := a.newFlagSet("trust")
+	bindFlags("trust", f, &o)
+	if _, code, ok := a.parseCmd(f, args, 0); !ok {
+		return code
+	}
+	g := o.global
+	rep := newReport("trust", "")
+	cfg, err := config.Load(g.config)
+	if err != nil {
+		return a.finish(rep, g, err)
+	}
+	data, sum, dir, err := assessConfig(g.config, cfg)
+	if err != nil {
+		return a.finish(rep, g, err)
+	}
+	hash := trust.Hash(data)
+	cfgAbs, _ := filepath.Abs(g.config)
+	if sum.Sensitive {
+		if !g.json {
+			printTrust(a.out, g.config, sum)
+		}
+		if err := trust.Record(dir, g.config, hash); err != nil {
+			return a.finish(rep, g, fmt.Errorf("%w: não consegui gravar a confiança: %v", config.ErrConfig, err))
+		}
+	}
+	switch {
+	case g.json:
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(map[string]any{"format": 1, "command": "trust", "config": cfgAbs, "sha256": hash, "sensitive": sum.Sensitive})
+	case sum.Sensitive:
+		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
+	default:
+		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, ${VAR} nem source fora da pasta")
+	}
+	return 0
+}
+
 func (a *app) cmdExplain(args []string) int {
 	var o opts
 	f := a.newFlagSet("explain")
@@ -199,7 +260,7 @@ func (a *app) explain(g global, tname, arg string) error {
 	if err != nil {
 		return err
 	}
-	rel, isDir, err := relToSource(cfg.Source, arg)
+	rel, isDir, err := relToSource(cfg.Source, cfg.SourceVar, arg)
 	if err != nil {
 		return err
 	}
@@ -219,17 +280,23 @@ func (a *app) explain(g global, tname, arg string) error {
 }
 
 // relToSource converte o argumento (relativo à origem, ou absoluto dentro dela) em caminho "/" e diz se é pasta.
-func relToSource(src, arg string) (string, bool, error) {
+func relToSource(src string, srcVar bool, arg string) (string, bool, error) {
 	isDir := strings.HasSuffix(arg, "/") || strings.HasSuffix(arg, `\`)
 	p := arg
 	if filepath.IsAbs(p) {
 		var err error
 		if p, err = filepath.Rel(src, p); err != nil {
+			if srcVar { // o erro traz o caminho expandido
+				return "", false, fmt.Errorf("%w: %q fica fora da origem", config.ErrConfig, arg)
+			}
 			return "", false, err
 		}
 	}
 	rel := filepath.ToSlash(filepath.Clean(p))
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		if srcVar { // o valor de ${VAR} pode ser segredo
+			return "", false, fmt.Errorf("%q fica fora da origem", arg)
+		}
 		return "", false, fmt.Errorf("%q fica fora da origem %s", arg, src)
 	}
 	if fi, err := os.Stat(filepath.Join(src, filepath.FromSlash(rel))); err == nil && fi.IsDir() {

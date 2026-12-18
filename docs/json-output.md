@@ -15,6 +15,7 @@ Every command except `skill` accepts `--json`, but not all of them write the obj
 | `validate` | Always: on success and on failure. The object has no `plan` and no `result` (both `null`) |
 | `init` | Only when it fails (for example the file already exists). On success it prints `deployer.json criado` as text |
 | `explain <path>` | Only when it fails. On success it prints text |
+| `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the `-c` value as given), on failure the usual object with `error` |
 | `version --check` | Always; carries `update` and `version`. A failed check is a warning, not an error |
 | `version` (without `--check`) | Never: prints the version as text |
 | `skill install`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
@@ -101,6 +102,8 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 | 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a push in which some items failed | present, except when the only problem is failed items |
 | 2 | Configuration or usage error: invalid `deployer.json`, unknown target, bad flag, `--mirror` refused because the state folder's position is unknown | present |
 | 3 | The target is in use: another push holds its lock. The message says who and since when | present |
+
+A `plan` or `push` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see the README) first. `--yes` does not count.
 
 When a push finishes with failed items, the exit code is 1, `error` is absent, and `result.failed` lists each failure; each failure is also printed to stderr as `falha (<op>) <path>: <message>`. The saved state reflects only what succeeded, so running `push` again continues from there.
 

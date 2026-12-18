@@ -72,6 +72,36 @@ go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
 
 The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it, and `deployer version --check` only prints the warning `consulta da última versão falhou: versão "dev" não é comparável` ("version \"dev\" cannot be compared") and exits 0.
 
+### Beta releases
+
+Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.1`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
+
+A specific beta with `go install` (reports its version as `dev`, as above):
+
+```sh
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.1
+```
+
+The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
+
+```sh
+tag=$(curl -fsSL https://api.github.com/repos/BrendownFerreira/deployer/releases | grep -m1 -o '"tag_name": *"v[^"]*-[^"]*"' | grep -o 'v[^"]*')
+echo "$tag"
+curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt"
+curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/deployer_${tag#v}_linux_amd64.tar.gz"
+```
+
+**Windows (PowerShell)**
+
+```powershell
+$tag = (Invoke-RestMethod https://api.github.com/repos/BrendownFerreira/deployer/releases | Where-Object prerelease | Select-Object -First 1).tag_name
+$zip = "deployer_$($tag.TrimStart('v'))_windows_amd64.zip"
+Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/$zip" -OutFile $zip
+Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt" -OutFile checksums.txt
+```
+
+Then check the hash and expand the zip as in [Download a release](#download-a-release). A beta binary does not warn about newer betas; once the stable release with the same number (`v0.2.0`) is out, the update notice shows it. To go back to stable, install the latest release again; read the [CHANGELOG](CHANGELOG.md) notes first, since some changes (for example `files`) are unsafe to downgrade from.
+
 ## Quick start
 
 All commands run from the folder that holds `deployer.json` (use `-c <file>` for another path).
@@ -166,6 +196,23 @@ On an SFTP target a deploy rarely ends at the upload: the service must restart, 
 - **`${VAR}`**: text fields (host, paths, `files` origins, hook commands...) expand environment variables, so the file can be versioned without the server address or the secret's location. An undefined variable is a configuration error (exit 2), never an empty string. `$$` is a literal `$`; `$NAME` without braces is left to the shell. `validate` checks the syntax everywhere and, with `--target <name>`, also requires that target's variables.
 
 Hooks run arbitrary commands with the SSH user's rights. Read the commands in `plan` before every `push`, and do not add them to a config you do not trust. Values expanded inside hooks are shown as `***` in the command output.
+
+### Trust
+
+A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).
+
+- `plan` and `push` (also with `--dry-run`) ask `Confiar neste deployer.json? [s/N]` before connecting or running anything. The summary shows the raw text of the config (variables are not expanded) and, for `files`, the local origin, which is shown nowhere else. `--yes` does not count as trust.
+- Without a terminal, or with `--json`, they fail with exit 2, with an error that contains `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `).
+- `deployer trust [-c file] [--json]` records trust without asking: running it is the decision. On a config that is not sensitive it prints `nada a confiar` and records nothing. With `--json` it prints `{format, command, config, sha256, sensitive}`.
+- Trust is kept in `trust.json` in the state folder, per absolute path, with the sha256 of the whole file (CRLF normalized). Any edit asks again.
+- In CI, run `deployer trust` only in pipelines that run code you already reviewed (after the merge), never in pipelines triggered by pull requests from others: there the config is the author's, and `trust` would approve it.
+- `validate` and `explain` never ask. Treat a third-party `deployer.json` like a script: read it before you trust it.
+- Upgrading from v0.1.0: configs that use these features, and every config with a `local` target, ask for trust once.
+
+What trust does not cover:
+- A plain `host` (no `${}`) still receives the project files: check where you push.
+- Scripts that a trusted hook calls can change without a new prompt.
+- `files` origins are checked by path, not by content.
 
 ## How it works
 

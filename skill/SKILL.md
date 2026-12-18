@@ -25,6 +25,8 @@ Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os n
 
 Se o alvo tiver `hooks` ou `files`, o `plan` os traz em `plan.hooks` (comandos como escritos no arquivo) e `plan.files`. Rode `plan` e leia `plan.hooks` antes do `push`: os comandos rodam no servidor, muitas vezes como root, e `push --yes` os executa sem outra pergunta. Mostre-os ao usuário junto com o resto. O `plan` nunca executa hook; o hook local de antes do envio (o build) só roda no `push`, então o plano pode não refletir o build. Leia também `result.hooks` (comandos que rodaram, com código de saída e saída). Nunca adicione `hooks` nem `files` ao `deployer.json` sem o usuário pedir, e nunca use `--no-hooks` sem pedido do usuário. Nunca escreva um segredo num comando de hook: use `${VAR}` e peça ao usuário para definir a variável.
 
+Se `plan` ou `push` falhar com `deployer.json não confiável`, o config tem hooks, `files`, variáveis, `password_env`, algum alvo do tipo local ou `source` fora da pasta e o usuário ainda não confiou nele. Nunca rode `deployer trust` por iniciativa própria, nem use `--yes` esperando que ele resolva. Leia o `deployer.json`, mostre ao usuário os hooks, os `files` com a origem, as variáveis, o `password_env`, o caminho de cada alvo local e o `source`, e peça que ele rode o comando ou autorize por escrito que você o rode.
+
 Nunca use `--mirror` (apaga também o que o deployer não enviou) nem `--accept-new-host` (aceita a chave de um servidor SFTP desconhecido) sem pedido explícito do usuário. Se o push falhar por host desconhecido, explique e pergunte.
 
 ## 4. Códigos de saída

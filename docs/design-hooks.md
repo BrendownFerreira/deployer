@@ -158,6 +158,7 @@ A mensagem diz a fase, o comando e o código de saída. Hook não é motivo de e
 - **Presença no destino**: como o destino sai da listagem, o deployer consulta cada destino de `files` com um `Stat` para saber se existe e se bate com o manifesto.
 - **Destino que já existe e o deployer nunca enviou** (um `.env` posto à mão): é sobrescrito com aviso, como os arquivos de `source` em `untracked_overwritten` hoje. O `plan` avisa, a pergunta do `push` mostra, e com `--yes` segue direto. *(Decisão do dono, 2026-12-18: "Sobrescreve com aviso". Alternativas descartadas: recusar sem flag; renomear para backup e sobrescrever.)*
 - **Nunca na saída**: o caminho de destino aparece no plano e no resultado; o caminho local de origem e o conteúdo, não. Erros de leitura da origem dizem "arquivo de files para `<destino>`" sem o caminho local, que pode revelar onde ficam os segredos.
+- A origem local aparece em um só lugar: o resumo de confiança que `plan` e `push` mostram antes de pedir a confiança no config ([design-trust.md](design-trust.md)). Fora dele, nunca.
 - O manifesto marca essas entradas como `files` para que a varredura de `source` não as trate como removidas da origem.
 
 ### 5.6 `--json` (format continua 1; campos novos são adições)

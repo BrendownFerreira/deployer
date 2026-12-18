@@ -86,6 +86,7 @@ func TestFilesNeverDeletedEvenWithMirror(t *testing.T) {
 		t.Fatalf("push: %d %s", code, errs)
 	}
 	write(t, f.cfg, `{"targets":{"local":{"type":"local","path":"`+f.dst+`","state_dir":"`+f.stateDir+`"}}}`)
+	trustCfg(t, f.cfg)
 	if code, _, errs := run(t, false, "push", "local", "--yes", "--mirror", "-c", f.cfg); code != 0 {
 		t.Fatalf("push --mirror: %d %s", code, errs)
 	}
@@ -176,6 +177,7 @@ func TestFilesRemovedKeepsParentFolders(t *testing.T) {
 		t.Fatalf("push: %d %s", code, errs)
 	}
 	write(t, f.cfg, `{"targets":{"local":{"type":"local","path":"`+f.dst+`","state_dir":"`+f.stateDir+`"}}}`)
+	trustCfg(t, f.cfg)
 	if v := planKeys(t, f, "remove_dir")["remove_dir"]; len(v) != 0 {
 		t.Fatalf("remove_dir = %v", v)
 	}

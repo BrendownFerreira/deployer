@@ -18,9 +18,11 @@ import (
 
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/plan"
 	"github.com/BrendownFerreira/deployer/internal/state"
 	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/trust"
 	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
@@ -46,6 +48,7 @@ func setup(t *testing.T, mutate func(cfg map[string]any, target map[string]any))
 	b, _ := json.Marshal(cfg)
 	f.cfg = filepath.Join(f.src, "deployer.json")
 	write(t, f.cfg, string(b))
+	trustCfg(t, f.cfg)
 	return f
 }
 
@@ -280,6 +283,7 @@ func reconf(t *testing.T, f fx, mutate func(target map[string]any)) fx {
 	mutate(cfg["targets"].(map[string]any)["local"].(map[string]any))
 	b, _ = json.Marshal(cfg)
 	write(t, f.cfg, string(b))
+	trustCfg(t, f.cfg)
 	return f
 }
 
@@ -696,6 +700,7 @@ func TestConfigFileInsideSourceIsNotUploaded(t *testing.T) {
 	b, _ = json.Marshal(cfg)
 	other := filepath.Join(f.src, "conf", "prod [1].json")
 	write(t, other, string(b))
+	trustCfg(t, other)
 	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", other); code != 0 {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
@@ -735,5 +740,26 @@ func TestValidateTargetVars(t *testing.T) {
 	}
 	if code, _, _ := run(t, false, "validate", "--target", "nope", "-c", f.cfg); code != 2 {
 		t.Fatalf("alvo inexistente: %d", code)
+	}
+}
+
+// trustCfg confia no config gravado por um teste (quase todo config do setup é sensível: path local fora da pasta).
+func trustCfg(t *testing.T, path string) {
+	t.Helper()
+	cfg, err := config.Load(path)
+	if err != nil {
+		return
+	}
+	b, _ := os.ReadFile(path)
+	s, err := trust.Assess(cfg, b)
+	if err != nil || !s.Sensitive {
+		return
+	}
+	dir, err := paths.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trust.Record(dir, path, trust.Hash(b)); err != nil {
+		t.Fatal(err)
 	}
 }

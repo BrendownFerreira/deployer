@@ -30,6 +30,8 @@ checksum:
   name_template: checksums.txt
 
 release:
+  # tag com sufixo (v0.2.0-beta.1) sai como pré-release e não vira a "latest"
+  prerelease: auto
   extra_files:
     - glob: build/SKILL.md
     - glob: schema/deployer.schema.json

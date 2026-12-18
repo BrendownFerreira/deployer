@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/trust"
 	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
@@ -271,5 +273,36 @@ func waitUpdate(ch <-chan *update.Info) *update.Info {
 		return i
 	case <-time.After(2 * time.Second):
 		return nil
+	}
+}
+
+// printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
+func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
+	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
+	for _, t := range s.Targets {
+		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
+		if t.LocalPath != "" {
+			fmt.Fprintf(w, "  path local: %s\n", esc(t.LocalPath))
+		}
+		for _, h := range []struct {
+			n string
+			l []string
+		}{{"hooks.local.before", t.Hooks.Local.Before}, {"hooks.local.after", t.Hooks.Local.After}, {"hooks.remote.before", t.Hooks.Remote.Before}, {"hooks.remote.after", t.Hooks.Remote.After}} {
+			for _, c := range h.l {
+				fmt.Fprintf(w, "  %s: %s\n", h.n, esc(c))
+			}
+		}
+		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
+			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
+		}
+		for _, v := range t.Vars {
+			fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))
+		}
+	}
+	if s.SourceOutside != "" {
+		fmt.Fprintf(w, "source fora da pasta do config: %s\n", esc(s.SourceOutside))
+	}
+	for _, v := range s.Vars {
+		fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))
 	}
 }

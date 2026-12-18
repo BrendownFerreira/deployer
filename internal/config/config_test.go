@@ -256,3 +256,15 @@ func TestEmptyAfterExpansionIsError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestLoadRejectsDuplicateKeys(t *testing.T) {
+	for want, body := range map[string]string{
+		"chave duplicada: targets":         `{"targets":{"a":{"type":"local","path":"/x"}},"targets":{"b":{"type":"local","path":"/y"}}}`,
+		"chave duplicada: targets.a.files": `{"targets":{"a":{"type":"local","path":"/x","files":{".env":"e"},"files":{}}}}`,
+	} {
+		_, err := Load(write(t, body))
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
