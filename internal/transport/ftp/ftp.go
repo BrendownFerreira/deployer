@@ -70,11 +70,10 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 			return nil, fmt.Errorf("ftp: variável de ambiente %s (password_env) vazia ou ausente", tg.PasswordEnv)
 		}
 	}
-	port := tg.Port
-	if port == 0 {
-		port = 21
+	if tg.Port == 0 {
+		return nil, errors.New("ftp: porta não definida")
 	}
-	addr := net.JoinHostPort(tg.Host, strconv.Itoa(port))
+	addr := net.JoinHostPort(tg.Host, strconv.Itoa(tg.Port))
 	var tlsCfg *tls.Config
 	if mode != "none" {
 		tlsCfg = &tls.Config{
@@ -399,8 +398,12 @@ func (c *client) removeTemp(tmp string) {
 func (c *client) siteChmod(ctx context.Context, p string, mode uint32, inWrite bool) error {
 	err := c.site.chmod(ctx, p, mode)
 	var de *siteDialError
-	if errors.As(err, &de) && ctx.Err() == nil {
-		// sem a sessão extra (ex.: 421 limite de conexões) o chmod degrada em vez de falhar o envio
+	if errors.As(err, &de) {
+		var dte *textproto.Error
+		if ctx.Err() != nil || !errors.As(de.err, &dte) || dte.Code < 400 || dte.Code >= 500 {
+			return err // TLS, login recusado, rede: falha em vez de perder o modo em silêncio
+		}
+		// o servidor respondeu 4xx à sessão extra (ex.: 421, limite de conexões): o chmod degrada em vez de falhar o envio
 		if c.chmodOff.CompareAndSwap(false, true) {
 			c.warn("SITE CHMOD indisponível (a sessão de controle extra não abriu): as permissões não serão aplicadas neste alvo")
 		}

@@ -53,12 +53,16 @@ func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config) func(context
 		if err != nil {
 			return fail(err)
 		}
-		if code != 230 && code != 331 {
-			return fail(errors.New("usuário recusado"))
+		if code != 230 && code != 331 { // o código segue junto: 4xx é limite temporário, 5xx recusa
+			return fail(&textproto.Error{Code: code, Msg: "usuário recusado"})
 		}
 		if code == 331 {
 			if _, _, err := cmd(tp, 2, "PASS %s", pass); err != nil {
-				return fail(errors.New("senha recusada"))
+				var te *textproto.Error
+				if errors.As(err, &te) {
+					err = &textproto.Error{Code: te.Code, Msg: "senha recusada"}
+				}
+				return fail(err)
 			}
 		}
 		nc.SetDeadline(time.Time{})

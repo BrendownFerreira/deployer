@@ -2,12 +2,15 @@ package ftp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -500,9 +503,75 @@ func TestSiteSessionUnavailableOnDirectChmod(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.(*client).site.dial = func(context.Context) (*textproto.Conn, error) {
-		return nil, errors.New("recusado")
+		return nil, &textproto.Error{Code: 421, Msg: "too many connections"}
 	}
 	if err := tr.Chmod(bg, root+"/a", 0o600); !errors.Is(err, transport.ErrUnsupported) || tr.Caps().Chmod {
 		t.Fatalf("Chmod = %v, caps %+v", err, tr.Caps())
+	}
+}
+
+// Só uma resposta 4xx (limite temporário) degrada o chmod; falha de TLS, login recusado (5xx)
+// ou rede deixam o envio falhar, para que um modo restritivo nunca se perca em silêncio.
+func TestSiteSessionFailuresDoNotFailOpen(t *testing.T) {
+	cases := map[string]struct {
+		mode string
+		dial func(s *testSrv) func(context.Context) (*textproto.Conn, error)
+	}{
+		"certificado inválido": {"explicit", func(s *testSrv) func(context.Context) (*textproto.Conn, error) {
+			// sem a CA de teste: o certificado do servidor não é confiável
+			return newSiteDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)), "explicit", testUser, testPass,
+				&tls.Config{ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
+		}},
+		"login recusado 530": {"none", func(s *testSrv) func(context.Context) (*textproto.Conn, error) {
+			return newSiteDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)), "none", testUser, "senha-errada", nil)
+		}},
+		"erro de rede": {"none", func(*testSrv) func(context.Context) (*textproto.Conn, error) {
+			return func(context.Context) (*textproto.Conn, error) { return nil, errors.New("connection refused") }
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := startServer(t, srvCfg{mode: c.mode})
+			root, _ := s.root(t)
+			tr := dial(t, s, c.mode)
+			tr.(*client).site.dial = c.dial(s)
+			if err := tr.Write(bg, root+"/a", strings.NewReader("x"), 0o600); err == nil {
+				t.Fatal("Write com modo deveria falhar")
+			}
+			if !tr.Caps().Chmod {
+				t.Fatal("Caps.Chmod não deveria desligar")
+			}
+			if err := tr.Chmod(bg, root+"/a", 0o600); err == nil || errors.Is(err, transport.ErrUnsupported) {
+				t.Fatalf("Chmod = %v", err)
+			}
+			if hasWarning(tr, "SITE CHMOD") {
+				t.Fatalf("warnings = %v", warnings(tr))
+			}
+		})
+	}
+}
+
+func TestSiteSession4xxOnLoginDegrades(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	root, _ := s.root(t)
+	tr := dial(t, s, "none")
+	tr.(*client).site.dial = func(context.Context) (*textproto.Conn, error) {
+		return nil, &textproto.Error{Code: 450, Msg: "limite temporário"}
+	}
+	if err := tr.Write(bg, root+"/a", strings.NewReader("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if tr.Caps().Chmod {
+		t.Fatal("Caps.Chmod deveria desligar")
+	}
+}
+
+func TestDialRequiresPort(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	tg := target(s, "none")
+	tg.Port = 0
+	if tr, err := Dial(bg, tg, opts(s)); err == nil {
+		tr.Close()
+		t.Fatal("Dial sem porta deveria falhar")
 	}
 }
