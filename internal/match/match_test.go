@@ -21,6 +21,8 @@ func TestExcluded(t *testing.T) {
 		{[]string{"cache/", "!cache/x"}, "cache/x", false, true},
 		{[]string{"/.env"}, "sub/.env", false, false},
 		{[]string{".env"}, "sub/.env", false, true},
+		{[]string{"a/**"}, "a", true, false},
+		{[]string{"a/**"}, "a/x", false, true},
 		{nil, "deployer.json", false, true},
 		{nil, ".git/HEAD", false, true},
 		{nil, "sub/deployer.json", false, false},
@@ -48,7 +50,15 @@ func TestRule(t *testing.T) {
 
 func TestNewInvalid(t *testing.T) {
 	_, err := New([]string{"a/[b"})
-	if err == nil || !strings.Contains(err.Error(), "a/[b") {
+	if err == nil || !strings.Contains(err.Error(), `#0 "a/[b"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNewEmpty(t *testing.T) {
+	for _, p := range []string{"", "!", "/"} {
+		if _, err := New([]string{p}); err == nil {
+			t.Errorf("%q: want error", p)
+		}
 	}
 }
