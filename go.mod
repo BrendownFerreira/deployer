@@ -13,6 +13,7 @@ require (
 	github.com/zeebo/xxh3 v1.2.1
 	golang.org/x/crypto v0.62.0
 	golang.org/x/mod v0.44.0
+	golang.org/x/term v0.49.0
 )
 
 require (

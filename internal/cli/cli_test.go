@@ -670,3 +670,18 @@ func TestConfigFileInsideSourceIsNotUploaded(t *testing.T) {
 		t.Fatalf("a.txt não subiu: %v", err)
 	}
 }
+
+// C2: stdin vindo de NUL (Windows) ou /dev/null é dispositivo de caractere, mas não é terminal.
+func TestStdinFromNullDeviceIsNotTTY(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	old := os.Stdin
+	os.Stdin = null
+	defer func() { os.Stdin = old }()
+	if stdinIsTTY() {
+		t.Fatalf("stdin de %s foi tratado como terminal", os.DevNull)
+	}
+}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/Br3n0k/deployer/internal/update"
 	"github.com/Br3n0k/deployer/skill"
 )
@@ -41,10 +43,8 @@ func (e Env) withDefaults() Env {
 	return e
 }
 
-func stdinIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+// stdinIsTTY usa o console de verdade: NUL e /dev/null também são dispositivos de caractere.
+func stdinIsTTY() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	dir, _ := skill.DefaultDir() // sem home, o erro vira "" e o aviso de skill fica desligado
