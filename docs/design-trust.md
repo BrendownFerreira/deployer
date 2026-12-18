@@ -41,7 +41,7 @@ O config é **sensível** quando tem ao menos uma destas peças, em qualquer alv
 - `${` em `source` ou num campo de alvo;
 - `source` que, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json`;
 - `password_env` preenchido (manda o valor dessa variável como senha ao `host`; `passphrase_env` não conta);
-- alvo `local` cujo `path`, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json` (grava e, com `--mirror`, apaga nesta máquina). `state_dir` não conta.
+- qualquer alvo `local`, mesmo com `path` dentro da pasta (grava e, com `--mirror`, apaga nesta máquina; um `path` como `.git/hooks` com `permissions` 755 vira código executado no próximo `git commit`). `state_dir` não conta.
 
 O `Load` rejeita chave repetida em qualquer objeto (`chave duplicada: targets.x.files`), para que o arquivo lido pela avaliação e o config carregado nunca divirjam.
 
@@ -63,7 +63,7 @@ No começo de `plan` e `push` (inclusive `--dry-run`), depois de ler o config e 
 | Config não sensível | segue |
 | Sensível e confiado (hash igual) | segue |
 | Sensível, não confiado, terminal e sem `--json` | mostra o resumo (§4.4) e pergunta `Confiar neste deployer.json? [s/N]`; `s` grava e segue, qualquer outra resposta sai com exit 2 |
-| Sensível, não confiado, sem terminal ou com `--json` | exit 2, erro `deployer.json não confiável: revise-o e rode deployer trust -c "<caminho>"` |
+| Sensível, não confiado, sem terminal ou com `--json` | exit 2, erro que *contém* `deployer.json não confiável: revise-o e rode deployer trust -c "<caminho>"` (a mensagem completa começa com `config: `) |
 
 O `--yes` não muda nenhuma linha da tabela.
 
@@ -81,7 +81,7 @@ A origem de `files` aparece aqui de propósito: é o texto do próprio config, e
 ### 4.5 O comando `deployer trust`
 
 - `deployer trust [-c deployer.json]` mostra o resumo e grava o hash, sem perguntar: rodar o comando já é a decisão.
-- `--json`: `{ "format": 1, "config": "<caminho>", "sha256": "<hash>", "sensitive": true|false }`.
+- `--json`: `{ "format": 1, "command": "trust", "config": "<caminho absoluto>", "sha256": "<hash>", "sensitive": true|false }`.
 - Config não sensível: diz que não há o que confiar e sai com 0, sem gravar.
 - Exit 2 para config inválido.
 
@@ -91,7 +91,7 @@ A skill diz: nunca rodar `deployer trust` por iniciativa própria. Diante do err
 
 ### 4.7 CI
 
-O runner começa sem pasta de estado: o pipeline roda `deployer trust` antes do `push`. O config está no repositório revisado, então a confiança é a do próprio pipeline.
+O runner começa sem pasta de estado: o pipeline roda `deployer trust` antes do `push`, apenas em pipelines que rodam código já revisado (depois do merge), nunca nos disparados por pull request de terceiros: ali o config é do autor e o `trust` o aprovaria.
 
 ## 5. Testes
 

@@ -14,8 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--json`: `plan.files`, `plan.hooks` and `result.hooks` (always a list). Output of hook commands keeps the last 64 KiB, with expanded `${VAR}` values replaced by `***`.
 - `deploys.log` lines carry `hooks` and `hooks_ok`; `ok` also requires `hooks_ok`.
 - Example config `docs/examples/node-hooks.json`, and a rule in the agent guide: read `plan.hooks` before `push`, never add hooks or `files` unasked.
-
-- `deployer trust [-c file] [--json]`: records trust in the current `deployer.json`. `plan` and `push` ask `Confiar neste deployer.json? [s/N]` first when the config is sensitive (hooks, `files`, `${VAR}` in `source` or target fields, `password_env`, `source` or a `local` path outside the config folder); without a terminal or with `--json` they fail with exit 2. Trust is stored per path with the sha256 of the file in `trust.json` in the state folder. See `docs/design-trust.md`.
+- `deployer trust [-c file] [--json]`: records trust in the current `deployer.json`. `plan` and `push` ask `Confiar neste deployer.json? [s/N]` first when the config is sensitive (hooks, `files`, `${VAR}` in `source` or target fields, `password_env`, `source` outside the config folder, or any `local` target); without a terminal or with `--json` they fail with exit 2. Trust is stored per path with the sha256 of the file in `trust.json` in the state folder. Every `local` target asks for trust once. See `docs/design-trust.md`.
 
 ### Changed
 

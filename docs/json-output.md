@@ -103,7 +103,7 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 | 2 | Configuration or usage error: invalid `deployer.json`, unknown target, bad flag, `--mirror` refused because the state folder's position is unknown | present |
 | 3 | The target is in use: another push holds its lock. The message says who and since when | present |
 
-A `plan` or `push` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` set to `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"`. Run `deployer trust` (see the README) first. `--yes` does not count.
+A `plan` or `push` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see the README) first. `--yes` does not count.
 
 When a push finishes with failed items, the exit code is 1, `error` is absent, and `result.failed` lists each failure; each failure is also printed to stderr as `falha (<op>) <path>: <message>`. The saved state reflects only what succeeded, so running `push` again continues from there.
 
