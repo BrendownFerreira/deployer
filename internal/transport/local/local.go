@@ -36,7 +36,7 @@ func (l *local) info(rel string, fi fs.FileInfo) transport.Info {
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
 	if l.caps.Chmod {
-		i.Mode, i.HasMode = uint32(fi.Mode().Perm()), true
+		i.Mode, i.HasMode = transport.UnixMode(fi.Mode()), true
 	}
 	return i
 }
@@ -110,7 +110,7 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 	if l.caps.Chmod {
 		perm := fs.FileMode(0o644) // mode 0 = padrão
 		if mode != 0 {
-			perm = fs.FileMode(mode)
+			perm = transport.FileMode(mode)
 		}
 		if err = f.Chmod(perm); err != nil {
 			f.Close()
@@ -127,7 +127,7 @@ func (l *local) Chmod(_ context.Context, p string, mode uint32) error {
 	if !l.caps.Chmod {
 		return transport.ErrUnsupported
 	}
-	return os.Chmod(filepath.FromSlash(p), fs.FileMode(mode))
+	return os.Chmod(filepath.FromSlash(p), transport.FileMode(mode))
 }
 
 func (l *local) Mkdir(_ context.Context, p string) error {

@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"io/fs"
@@ -10,8 +11,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	psftp "github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -349,4 +353,144 @@ func TestKnownKeyTypeDiffersFromPreferred(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Close()
+}
+
+func keyTarget(t *testing.T, s *testServer, priv ed25519.PrivateKey) *config.Target {
+	tg := target(s)
+	tg.Key = filepath.Join(t.TempDir(), "k")
+	writeKey(t, tg.Key, priv, "")
+	return tg
+}
+
+// Regressão: o x/crypto só tenta um método por nome; uma chave recusada não pode
+// esconder as seguintes (env, agente, padrão).
+func TestRefusedKeyDoesNotHideNextKeys(t *testing.T) {
+	good, goodPriv := newSigner(t)
+	_, badPriv := newSigner(t)
+	s := startServer(t, srvOpts{keys: []ssh.PublicKey{good.PublicKey()}})
+
+	t.Run("env", func(t *testing.T) {
+		kp := filepath.Join(t.TempDir(), "good")
+		writeKey(t, kp, goodPriv, "")
+		op, _ := env(t, s, map[string]string{"DEPLOYER_SSH_KEY": kp})
+		tr, err := Dial(bg, keyTarget(t, s, badPriv), op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.Close()
+	})
+	t.Run("padrao", func(t *testing.T) {
+		op, _ := env(t, s, nil)
+		writeKey(t, filepath.Join(op.HomeDir, ".ssh", "id_ed25519"), goodPriv, "")
+		tr, err := Dial(bg, keyTarget(t, s, badPriv), op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.Close()
+	})
+	t.Run("senha depois das chaves", func(t *testing.T) {
+		s := startServer(t, srvOpts{password: "pw", keys: []ssh.PublicKey{good.PublicKey()}})
+		op, _ := env(t, s, map[string]string{"PW": "pw"})
+		tg := keyTarget(t, s, badPriv)
+		tg.PasswordEnv = "PW"
+		tr, err := Dial(bg, tg, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.Close()
+	})
+}
+
+func TestChangedKeyOfOtherTypeKeepsMismatchError(t *testing.T) {
+	// O servidor só tem ECDSA; o known_hosts guarda uma ed25519 para ele. O retry com ed25519
+	// falha em "no common algorithm", mas o usuário precisa ver que a chave não confere.
+	s := startServer(t, srvOpts{password: "pw", ecdsaOnly: true})
+	old, _ := newSigner(t)
+	op, _ := env(t, s, map[string]string{"PW": "pw"})
+	if err := os.WriteFile(op.KnownHostsPath, []byte(knownhosts.Line([]string{s.addr}, old.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tg := target(s)
+	tg.PasswordEnv = "PW"
+	_, err := Dial(bg, tg, op)
+	var ke *knownhosts.KeyError
+	if !errors.As(err, &ke) || len(ke.Want) == 0 || !strings.Contains(err.Error(), "key mismatch") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWriteTempIsPrivateUntilContentIsIn(t *testing.T) {
+	type call struct {
+		method, path string
+		mode         uint32
+		hasMode      bool
+	}
+	var mu sync.Mutex
+	var calls []call
+	hook := func(r *psftp.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		c := call{method: r.Method, path: r.Filepath}
+		if r.AttrFlags().Permissions {
+			c.mode, c.hasMode = r.Attributes().Mode&0o7777, true
+		}
+		calls = append(calls, c)
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  uint32
+		final uint32
+	}{{"mode explicito", 0o640, 0o640}, {"mode 0 restaura o padrão do servidor", 0, 0o644}} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = nil
+			tr, _ := passwordTransport(t, srvOpts{onCmd: hook})
+			defer tr.Close()
+			if err := tr.Write(bg, "/a", strings.NewReader("x"), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			// esperado: Setstat 0600 no temporário, Setstat final no temporário, rename
+			var modes []uint32
+			for _, c := range calls {
+				if c.method == "Setstat" && c.hasMode {
+					if !strings.HasSuffix(c.path, ".deployer-tmp") {
+						t.Fatalf("chmod fora do temporário: %+v", c)
+					}
+					modes = append(modes, c.mode)
+				}
+			}
+			if len(modes) != 2 || modes[0] != 0o600 || modes[1] != tc.final {
+				t.Fatalf("modos aplicados = %o, calls = %+v", modes, calls)
+			}
+			if last := calls[len(calls)-1]; last.method != "PosixRename" && last.method != "Rename" {
+				t.Fatalf("o último passo deveria ser o rename: %+v", calls)
+			}
+		})
+	}
+}
+
+func TestDialCancelledDuringHandshake(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() { // aceita e fica calado: o handshake nunca termina
+		c, err := ln.Accept()
+		if err == nil {
+			defer c.Close()
+			io.Copy(io.Discard, c)
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	h, _ := newSigner(t)
+	s := &testServer{port: port, addr: ln.Addr().String(), host: h.PublicKey()}
+	op, _ := env(t, s, nil)
+	ctx, cancel := context.WithCancel(bg)
+	time.AfterFunc(200*time.Millisecond, cancel)
+	_, err = Dial(ctx, target(s), op)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
 }

@@ -20,10 +20,12 @@ import (
 // srvOpts configura o servidor SFTP de teste. realFS != "" serve esse diretório de verdade;
 // vazio usa o InMemHandler.
 type srvOpts struct {
-	password string
-	keys     []ssh.PublicKey
-	realFS   string
-	ecdsa    bool // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
+	password  string
+	keys      []ssh.PublicKey
+	realFS    string
+	ecdsa     bool                   // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
+	ecdsaOnly bool                   // só chave de host ECDSA
+	onCmd     func(r *psftp.Request) // observa pedidos de escrita/atributos (InMem)
 }
 
 type testServer struct {
@@ -70,6 +72,10 @@ func startServer(t *testing.T, o srvOpts) *testServer {
 	t.Helper()
 	hostSigner, _ := newSigner(t)
 	cfg := &ssh.ServerConfig{}
+	if o.ecdsaOnly {
+		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		hostSigner, _ = ssh.NewSignerFromKey(k)
+	}
 	cfg.AddHostKey(hostSigner)
 	if o.ecdsa {
 		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -99,6 +105,9 @@ func startServer(t *testing.T, o srvOpts) *testServer {
 		t.Fatal(err)
 	}
 	handlers := psftp.InMemHandler()
+	if o.onCmd != nil {
+		handlers.FileCmd = hookCmd{handlers.FileCmd, o.onCmd}
+	}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -160,4 +169,20 @@ func knownHostsFor(t *testing.T, s *testServer) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// hookCmd observa cada pedido de alteração antes de repassá-lo ao handler em memória.
+type hookCmd struct {
+	psftp.FileCmder
+	on func(*psftp.Request)
+}
+
+func (h hookCmd) Filecmd(r *psftp.Request) error {
+	h.on(r)
+	return h.FileCmder.Filecmd(r)
+}
+
+func (h hookCmd) PosixRename(r *psftp.Request) error {
+	h.on(r)
+	return h.FileCmder.(psftp.PosixRenameFileCmder).PosixRename(r)
 }

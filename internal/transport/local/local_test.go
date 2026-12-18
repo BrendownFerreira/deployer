@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -35,5 +36,32 @@ func TestWriteIgnoresPlantedSymlink(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "novo" {
 		t.Fatalf("destino = %q", b)
+	}
+}
+
+func TestModeKeepsSpecialBits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sem bits de modo no Windows")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	tr := New(1)
+	for _, m := range []uint32{0o2775, 0o1777, 0o4755} {
+		p := filepath.ToSlash(filepath.Join(dir, "f"))
+		if err := tr.Write(ctx, p, strings.NewReader("x"), m); err != nil {
+			t.Fatal(err)
+		}
+		if i, err := tr.Stat(ctx, p); err != nil || i.Mode != m {
+			t.Fatalf("Write %o: Stat = %o, %v", m, i.Mode, err)
+		}
+		if err := tr.Chmod(ctx, p, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.Chmod(ctx, p, m); err != nil {
+			t.Fatal(err)
+		}
+		if i, err := tr.Stat(ctx, p); err != nil || i.Mode != m {
+			t.Fatalf("Chmod %o: Stat = %o, %v", m, i.Mode, err)
+		}
 	}
 }

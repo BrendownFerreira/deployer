@@ -83,7 +83,11 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 	if algos := hk.retryAlgos(); err != nil && algos != nil {
 		// known_hosts tem outro tipo de chave para este host: pede esse tipo e verifica de novo.
 		cfg.HostKeyAlgorithms = algos
-		cl, err = connect(ctx, addr, cfg)
+		first := err
+		if cl, err = connect(ctx, addr, cfg); err != nil {
+			// não perde o motivo original ("chave não confere"); o erro do retry é só detalhe.
+			err = fmt.Errorf("%w (nova tentativa com a chave conhecida: %v)", first, err)
+		}
 	}
 	if err != nil {
 		closeAll()
@@ -115,7 +119,7 @@ func connect(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 	conn.SetDeadline(dl)
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	if !stop() && err == nil { // ctx cancelado no meio
+	if !stop() { // ctx cancelado no meio: devolve o motivo, não "use of closed network connection"
 		err = ctx.Err()
 	}
 	if err != nil {
@@ -156,40 +160,11 @@ func mapErr(err error) error {
 	return err
 }
 
-// Os bits setuid/setgid/sticky viajam como os.FileMode no cliente sftp.
-func unixMode(m fs.FileMode) uint32 {
-	u := uint32(m.Perm())
-	if m&fs.ModeSetuid != 0 {
-		u |= 0o4000
-	}
-	if m&fs.ModeSetgid != 0 {
-		u |= 0o2000
-	}
-	if m&fs.ModeSticky != 0 {
-		u |= 0o1000
-	}
-	return u
-}
-
-func fileMode(u uint32) fs.FileMode {
-	m := fs.FileMode(u & 0o777)
-	if u&0o4000 != 0 {
-		m |= fs.ModeSetuid
-	}
-	if u&0o2000 != 0 {
-		m |= fs.ModeSetgid
-	}
-	if u&0o1000 != 0 {
-		m |= fs.ModeSticky
-	}
-	return m
-}
-
 func info(rel string, fi fs.FileInfo) transport.Info {
 	return transport.Info{
 		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0,
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
-		Mode: unixMode(fi.Mode()), HasMode: true,
+		Mode: transport.UnixMode(fi.Mode()), HasMode: true,
 	}
 }
 
@@ -275,13 +250,24 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 			s.c.Remove(tmp)
 		}
 	}()
+	// Durante o envio o temporário fica 0600; o modo final só entra depois do conteúdo.
+	// Mode 0 = padrão do servidor: lê o modo que ele deu e o restaura no fim.
+	final := transport.FileMode(mode)
+	if mode == 0 {
+		fi, serr := f.Stat()
+		if err = serr; err != nil {
+			return err
+		}
+		final = fi.Mode()
+	}
+	if err = f.Chmod(0o600); err != nil {
+		return err
+	}
 	if _, err = io.Copy(f, ctxReader{ctx, r}); err != nil {
 		return err
 	}
-	if mode != 0 {
-		if err = f.Chmod(fileMode(mode)); err != nil {
-			return err
-		}
+	if err = f.Chmod(final); err != nil {
+		return err
 	}
 	closed = true
 	if err = f.Close(); err != nil {
@@ -306,7 +292,7 @@ func (s *client) rename(from, to string) error {
 }
 
 func (s *client) Chmod(_ context.Context, p string, mode uint32) error {
-	return mapErr(s.c.Chmod(p, fileMode(mode)))
+	return mapErr(s.c.Chmod(p, transport.FileMode(mode)))
 }
 
 func (s *client) Mkdir(_ context.Context, p string) error { return s.c.MkdirAll(p) }

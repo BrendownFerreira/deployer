@@ -16,9 +16,13 @@ import (
 
 var defaultKeyNames = []string{"id_ed25519", "id_ecdsa", "id_rsa"}
 
-// buildAuth monta a lista de métodos na ordem do design §5.3. Os closers (conexão do agente)
+// buildAuth monta os métodos na ordem do design §5.3. O x/crypto só tenta um método por nome e todo
+// ssh.PublicKeys se chama "publickey"; por isso as chaves (explícitas, agente, padrão) vão num único
+// PublicKeysCallback, que as oferece em ordem, e a senha vem depois. Os closers (conexão do agente)
 // devem ser fechados junto com o cliente. Nenhuma mensagem de erro ou aviso contém segredo.
 func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers []io.Closer, err error) {
+	var explicit, defaults []ssh.Signer
+	var ag agent.Agent
 	// 1 e 2: chaves pedidas explicitamente. Falha ao ler ou decifrar é erro; passphrase ausente é aviso.
 	for _, p := range []string{tg.Key, o.Getenv("DEPLOYER_SSH_KEY")} {
 		if p == "" {
@@ -33,14 +37,14 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 		case perr != nil:
 			return nil, nil, perr
 		default:
-			methods = append(methods, ssh.PublicKeys(s))
+			explicit = append(explicit, s)
 		}
 	}
 	// 3: agente do sistema
 	if !o.NoAgent {
 		if c := dialAgent(o.Getenv); c != nil {
 			closers = append(closers, c)
-			methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(c).Signers))
+			ag = agent.NewClient(c)
 		}
 	}
 	// 4: chaves padrão que não pedem passphrase
@@ -51,9 +55,20 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 				continue
 			}
 			if s, perr := loadKey(p, ""); perr == nil {
-				methods = append(methods, ssh.PublicKeys(s))
+				defaults = append(defaults, s)
 			}
 		}
+	}
+	if len(explicit)+len(defaults) > 0 || ag != nil {
+		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			out := append([]ssh.Signer(nil), explicit...)
+			if ag != nil {
+				if s, aerr := ag.Signers(); aerr == nil { // agente vazio ou com erro não bloqueia o resto
+					out = append(out, s...)
+				}
+			}
+			return append(out, defaults...), nil
+		}))
 	}
 	// 5: senha
 	if tg.PasswordEnv != "" {
