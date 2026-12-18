@@ -48,12 +48,9 @@ func (a *app) cmdSkill(args []string) int {
 		root = skill.ProjectDir()
 	case root == "":
 		root = a.env.SkillDir
-		if root == "" {
-			var err error
-			if root, err = skill.DefaultDir(); err != nil {
-				fmt.Fprintln(a.err, "erro: "+esc(err.Error()))
-				return 1
-			}
+		if root == "" { // só Main resolve a pasta do usuário; MainEnv nunca cai na home por conta própria
+			fmt.Fprintln(a.err, "skill install: informe --dir <raiz> ou --project (sem pasta de skills padrão)")
+			return 2
 		}
 	}
 	p, err := skill.Install(root, buildinfo.Version)

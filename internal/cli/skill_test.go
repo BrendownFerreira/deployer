@@ -2,14 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Br3n0k/deployer/internal/apply"
 	"github.com/Br3n0k/deployer/internal/buildinfo"
+	"github.com/Br3n0k/deployer/internal/plan"
+	"github.com/Br3n0k/deployer/internal/update"
+	"github.com/Br3n0k/deployer/schema"
 	"github.com/Br3n0k/deployer/skill"
 )
 
@@ -182,5 +188,162 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 	}
 	if slices.Contains(c["plan"], "--mirror") {
 		t.Error("plan não tem --mirror")
+	}
+}
+
+// keyPaths lista os caminhos de chaves ("plan.delete") do JSON de um relatório.
+func keyPaths(t *testing.T, v any) map[string]bool {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for k, v := range m {
+			p := prefix + k
+			out[p] = true
+			if sub, ok := v.(map[string]any); ok {
+				walk(p+".", sub)
+			}
+		}
+	}
+	walk("", m)
+	return out
+}
+
+func resolves(paths map[string]bool, name string) bool {
+	if paths[name] {
+		return true
+	}
+	for p := range paths {
+		if strings.HasSuffix(p, "."+name) {
+			return true
+		}
+	}
+	return false
+}
+
+// identSpans devolve os trechos entre crases do SKILL.md que são só identificador (ou caminho com pontos).
+func identSpans() []string {
+	re := regexp.MustCompile("`([a-z_]+(?:\\.[a-z_]+)*)`")
+	var out []string
+	for _, m := range re.FindAllStringSubmatch(string(skill.Render("1.0.0")), -1) {
+		if m[1] != "deployer.json" { // nome de arquivo, não campo
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// schemaKeys junta toda chave "properties" do schema do deployer.json.
+func schemaKeys(t *testing.T) map[string]bool {
+	t.Helper()
+	var doc any
+	if err := json.Unmarshal(schema.JSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if props, ok := x["properties"].(map[string]any); ok {
+				for k := range props {
+					keys[k] = true
+				}
+			}
+			for _, c := range x {
+				walk(c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+	return keys
+}
+
+// TestSkillJSONContract: todo campo que a skill apresenta (JSON ou configuração) existe de verdade.
+func TestSkillJSONContract(t *testing.T) {
+	rep := newReport("plan", "x")
+	rep.Plan = toJSONPlan(plan.Plan{})
+	rep.Result = newResult(apply.Result{})
+	rep.Update = &update.Info{}
+	rep.Error = "e"
+	paths := keyPaths(t, rep)
+	cfgKeys := schemaKeys(t)
+
+	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
+		"untracked_overwritten", "foreign", "result.failed", "current", "latest", "url"}
+	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions"}
+	known := map[string]bool{"deployer": true, "push": true, "validate": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
+	for _, n := range required {
+		known[n] = true
+		if !resolves(paths, n) {
+			t.Errorf("%q não é chave do JSON do relatório", n)
+		}
+	}
+	for _, n := range cfgRequired {
+		known[n] = true
+		if !cfgKeys[n] {
+			t.Errorf("%q não é chave do schema do deployer.json", n)
+		}
+	}
+	cited := identSpans()
+	for _, n := range required {
+		if !slices.Contains(cited, n) {
+			t.Errorf("a skill deveria citar `%s`", n)
+		}
+	}
+	for _, n := range cfgRequired {
+		if !slices.Contains(cited, n) {
+			t.Errorf("a skill deveria citar `%s`", n)
+		}
+	}
+	for _, n := range cited { // citação nova que ninguém conferiu é desvio em potencial
+		if !known[n] {
+			t.Errorf("a skill cita `%s`, que não está na lista conferida do teste", n)
+		}
+	}
+}
+
+func TestEveryCommandIsDispatched(t *testing.T) {
+	for name := range Commands() {
+		args := append(strings.Fields(name), "-h")
+		code, _, errs := runEnv(skillEnv(t.TempDir()), args...)
+		if strings.Contains(errs, "comando desconhecido") || code != 0 {
+			t.Errorf("%s -h: código %d, stderr %q", name, code, errs)
+		}
+	}
+}
+
+func TestInitJSONErrorHasFormat(t *testing.T) {
+	f := setup(t, nil) // f.cfg já existe
+	code, out, _ := runEnv(skillEnv(""), "init", "--json", "-c", f.cfg)
+	m := jsonOf(t, out)
+	if code != 1 || m["format"] != float64(1) || m["error"] == "" || m["error"] == nil {
+		t.Fatalf("code=%d json=%v", code, m)
+	}
+}
+
+func TestSkillInstallNeedsDirWhenNoSkillDir(t *testing.T) {
+	home := t.TempDir()
+	for _, k := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(k, home)
+	}
+	code, _, errs := runEnv(skillEnv(""), "skill", "install")
+	if code != 2 || !strings.Contains(errs, "--dir") {
+		t.Fatalf("code=%d stderr=%q", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
+		t.Fatal("gravou na home sem --dir")
 	}
 }

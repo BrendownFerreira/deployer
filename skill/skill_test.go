@@ -115,11 +115,10 @@ func TestSkillMentionsRealCommands(t *testing.T) {
 		}
 	}
 	cmdRe := regexp.MustCompile(`deployer ([a-z]+)(?: (install|show))?`)
-	flagRe := regexp.MustCompile(`--[a-z]+(?:-[a-z]+)*`)
 	seen := 0
 	for _, m := range codeSpan.FindAllStringSubmatch(string(skill.Render("1.0.0")), -1) {
 		span := m[1]
-		for _, f := range flagRe.FindAllString(span, -1) {
+		for _, f := range flagsIn(span) {
 			if !all[f] {
 				t.Errorf("flag %s citada na skill não existe em nenhum comando (trecho %q)", f, span)
 			}
@@ -135,7 +134,7 @@ func TestSkillMentionsRealCommands(t *testing.T) {
 				t.Errorf("comando %q citado na skill não existe (trecho %q)", name, span)
 				continue
 			}
-			for _, f := range flagRe.FindAllString(span, -1) {
+			for _, f := range flagsIn(span) {
 				if !slices.Contains(fl, f) {
 					t.Errorf("flag %s não existe em %q (trecho %q)", f, name, span)
 				}
@@ -161,10 +160,21 @@ func TestSkillCoversDesign(t *testing.T) {
 	for _, want := range []string{
 		"password_env", "deployer plan <alvo> --json", "deployer push <alvo> --yes --json",
 		"--mirror", "--accept-new-host", "--force-unlock", "deployer explain", "update",
-		"0", "1", "2", "3", "name: deployer", "description: ",
+		"| 0 |", "| 1 |", "| 2 |", "| 3 |", "name: deployer", "description: ",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a skill não cita %q", want)
 		}
 	}
+}
+
+var shortOrLong = regexp.MustCompile(`(?:^|[^-\w])-[a-zA-Z]\b|--[a-z]+(?:-[a-z]+)*`)
+
+// flagsIn devolve as flags curtas (-c) e longas (--config) de um trecho.
+func flagsIn(span string) []string {
+	var out []string
+	for _, m := range shortOrLong.FindAllString(span, -1) {
+		out = append(out, m[strings.Index(m, "-"):])
+	}
+	return out
 }

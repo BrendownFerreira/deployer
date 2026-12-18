@@ -6,7 +6,7 @@ deployer-version: dev
 
 # deployer
 
-O `deployer` espelha uma pasta local em um destino (SFTP, FTP ou pasta local). Tudo é configurado em `deployer.json`. Com `--json`, cada comando escreve um único objeto em stdout: `plan`, `result`, `warnings`, `update` e, em caso de erro, `error`.
+O `deployer` espelha uma pasta local em um destino (SFTP, FTP ou pasta local). Tudo é configurado em `deployer.json`; outro arquivo se indica com `-c/--config`. Com `--json`, só `plan`, `push` e `validate` escrevem um único objeto em stdout, com `plan`, `result`, `warnings`, `update` e, em caso de erro, `error`. Os outros comandos escrevem texto.
 
 ## 1. Configuração
 
@@ -14,12 +14,12 @@ Procure `deployer.json` na raiz do projeto. Se não existir, rode `deployer init
 
 ## 2. Validar
 
-Rode `deployer validate` antes de qualquer outra coisa. Se falhar (código 2), corrija o `deployer.json` e valide de novo.
+Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os nomes dos alvos: use um deles como `<alvo>`. Se falhar (código 2), corrija o `deployer.json` e valide de novo.
 
 ## 3. Planejar, mostrar, enviar
 
 1. Rode sempre `deployer plan <alvo> --json` primeiro. O plano não altera nada.
-2. Mostre ao usuário, antes de qualquer envio: `delete` (arquivos que serão apagados), `drift` (divergências: alterados no destino por fora do deployer, serão sobrescritos) e `untracked_overwritten` (arquivos do destino que o deployer não conhecia e serão sobrescritos). Os itens de `foreign` não são tocados, a menos que se use `--mirror`.
+2. Mostre ao usuário, antes de qualquer envio: `delete` (arquivos que serão apagados), `remove_dir` (pastas que serão removidas; com `--mirror` inclui pastas vazias que não são do deployer), `drift` (arquivos alterados ou ausentes no destino por fora do deployer, que serão sobrescritos ou reenviados) e `untracked_overwritten` (arquivos do destino que o deployer não conhecia e serão sobrescritos). Os itens de `foreign` não são tocados, a menos que se use `--mirror`. Repasse também o que vier em `warnings`.
 3. Só depois, e com o usuário de acordo, rode `deployer push <alvo> --yes --json`. Sem `--yes` o push não roda em modo não interativo.
 4. Leia `result.failed`: se não estiver vazio, relate cada falha ao usuário.
 
@@ -30,7 +30,7 @@ Nunca use `--mirror` (apaga também o que o deployer não enviou) nem `--accept-
 | Código | Significa | O que fazer |
 |---|---|---|
 | 0 | Sucesso | Resuma o resultado ao usuário. |
-| 1 | Erro (rede, login, envio com falhas) | Leia `error` e `result.failed`. Não repita às cegas; corrija a causa. Depois de falha parcial, um novo `deployer push <alvo> --yes --json` continua de onde parou. |
+| 1 | Erro (rede, login, envio com falhas) | Leia `error` e `result.failed`. Não repita às cegas: corrija a causa, rode `deployer plan <alvo> --json` de novo e mostre o plano ao usuário antes de um novo push. O push continua de onde parou. |
 | 2 | Erro de configuração ou de uso | Rode `deployer validate`, corrija o `deployer.json` ou o comando. |
 | 3 | Alvo em uso (lock ocupado) | Outro push está rodando no alvo; a mensagem diz quem. Avise o usuário e aguarde. Nunca use `--force-unlock` sem perguntar ao usuário. |
 
