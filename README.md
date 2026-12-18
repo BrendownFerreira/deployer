@@ -85,7 +85,7 @@ go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.1
 The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
 
 ```sh
-tag=$(curl -fsSL https://api.github.com/repos/BrendownFerreira/deployer/releases | grep -m1 -o '"tag_name": *"v[^"]*-[^"]*"' | grep -o 'v[^"]*')
+tag=$(curl -fsSL https://api.github.com/repos/BrendownFerreira/deployer/releases | grep -o '"tag_name": *"v[^"]*-[^"]*"' | head -n 1 | grep -o 'v[^"]*')
 echo "$tag"
 curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt"
 curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/deployer_${tag#v}_linux_amd64.tar.gz"
