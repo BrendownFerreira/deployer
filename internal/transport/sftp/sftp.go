@@ -1,0 +1,314 @@
+// Package sftp é o transporte SFTP: cadeia de autenticação do design §5.3 e known_hosts obrigatório.
+package sftp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/Br3n0k/deployer/internal/config"
+	"github.com/Br3n0k/deployer/internal/transport"
+)
+
+// Options ajusta o Dial. Os zeros são os padrões de produção; os campos existem para teste e para flags.
+type Options struct {
+	AcceptNewHost  bool                // grava hosts desconhecidos no known_hosts (nunca ignora a verificação)
+	KnownHostsPath string              // padrão <HomeDir>/.ssh/known_hosts
+	Getenv         func(string) string // padrão os.Getenv
+	HomeDir        string              // padrão os.UserHomeDir(); de onde vêm as chaves padrão
+	NoAgent        bool                // não consulta o agente SSH
+	Warn           func(string)        // avisos sem segredo; padrão stderr
+}
+
+const (
+	dialTimeout  = 15 * time.Second
+	posixRenameX = "posix-rename@openssh.com"
+)
+
+// Dial conecta, verifica a chave do host, autentica e abre o subsistema sftp.
+func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transport, error) {
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	if o.Warn == nil {
+		o.Warn = func(m string) { fmt.Fprintln(os.Stderr, "aviso:", m) }
+	}
+	if o.HomeDir == "" {
+		o.HomeDir, _ = os.UserHomeDir()
+	}
+	if o.KnownHostsPath == "" {
+		if o.HomeDir == "" {
+			return nil, errors.New("sftp: sem pasta de usuário para localizar o known_hosts")
+		}
+		o.KnownHostsPath = filepath.Join(o.HomeDir, ".ssh", "known_hosts")
+	}
+	if tg.Host == "" || tg.User == "" {
+		return nil, errors.New("sftp: host e user são obrigatórios")
+	}
+	methods, closers, err := buildAuth(tg, o)
+	if err != nil {
+		return nil, err
+	}
+	closeAll := func() {
+		for _, c := range closers {
+			c.Close()
+		}
+	}
+	hk, err := newHostKeyChecker(o.KnownHostsPath, o.AcceptNewHost)
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	port := tg.Port
+	if port == 0 {
+		port = 22
+	}
+	addr := net.JoinHostPort(tg.Host, strconv.Itoa(port))
+	cfg := &ssh.ClientConfig{User: tg.User, Auth: methods, HostKeyCallback: hk.callback}
+
+	cl, err := connect(ctx, addr, cfg)
+	if algos := hk.retryAlgos(); err != nil && algos != nil {
+		// known_hosts tem outro tipo de chave para este host: pede esse tipo e verifica de novo.
+		cfg.HostKeyAlgorithms = algos
+		cl, err = connect(ctx, addr, cfg)
+	}
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	sc, err := sftp.NewClient(cl)
+	if err != nil {
+		cl.Close()
+		closeAll()
+		return nil, fmt.Errorf("sftp: abrindo subsistema: %w", err)
+	}
+	_, posix := sc.HasExtension(posixRenameX)
+	return &client{
+		c: sc, ssh: cl, closers: closers, posixRename: posix,
+		caps: transport.Caps{MTime: true, Chmod: true, Parallel: max(tg.Concurrency, 1)},
+	}, nil
+}
+
+// connect faz TCP + handshake respeitando ctx e um prazo; o prazo sai depois do handshake.
+func connect(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	dl := time.Now().Add(2 * dialTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
+	}
+	conn.SetDeadline(dl)
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	if !stop() && err == nil { // ctx cancelado no meio
+		err = ctx.Err()
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	conn.SetDeadline(time.Time{})
+	return ssh.NewClient(sc, chans, reqs), nil
+}
+
+type client struct {
+	c           *sftp.Client
+	ssh         *ssh.Client
+	closers     []io.Closer
+	posixRename bool
+	caps        transport.Caps
+}
+
+func (s *client) Caps() transport.Caps { return s.caps }
+
+func (s *client) Home(context.Context) (string, error) { return s.c.RealPath(".") }
+
+func (s *client) Close() error {
+	err := s.c.Close()
+	s.ssh.Close()
+	for _, c := range s.closers {
+		c.Close()
+	}
+	return err
+}
+
+// mapErr troca "no such file" do protocolo por fs.ErrNotExist.
+func mapErr(err error) error {
+	var se *sftp.StatusError
+	if errors.As(err, &se) && se.FxCode() == sftp.ErrSSHFxNoSuchFile && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
+	return err
+}
+
+// Os bits setuid/setgid/sticky viajam como os.FileMode no cliente sftp.
+func unixMode(m fs.FileMode) uint32 {
+	u := uint32(m.Perm())
+	if m&fs.ModeSetuid != 0 {
+		u |= 0o4000
+	}
+	if m&fs.ModeSetgid != 0 {
+		u |= 0o2000
+	}
+	if m&fs.ModeSticky != 0 {
+		u |= 0o1000
+	}
+	return u
+}
+
+func fileMode(u uint32) fs.FileMode {
+	m := fs.FileMode(u & 0o777)
+	if u&0o4000 != 0 {
+		m |= fs.ModeSetuid
+	}
+	if u&0o2000 != 0 {
+		m |= fs.ModeSetgid
+	}
+	if u&0o1000 != 0 {
+		m |= fs.ModeSticky
+	}
+	return m
+}
+
+func info(rel string, fi fs.FileInfo) transport.Info {
+	return transport.Info{
+		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0,
+		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
+		Mode: unixMode(fi.Mode()), HasMode: true,
+	}
+}
+
+func (s *client) List(ctx context.Context, root string, prune func(string, bool) bool) ([]transport.Info, error) {
+	var out []transport.Info
+	var walk func(dir, rel string) error
+	walk = func(dir, rel string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := s.c.ReadDir(dir)
+		if err != nil {
+			if rel == "" && errors.Is(mapErr(err), fs.ErrNotExist) {
+				return nil // raiz ausente: vazio
+			}
+			return mapErr(err)
+		}
+		for _, fi := range entries {
+			r := path.Join(rel, fi.Name())
+			if prune != nil && prune(r, fi.IsDir()) {
+				continue
+			}
+			out = append(out, info(r, fi))
+			if fi.IsDir() {
+				if err := walk(path.Join(dir, fi.Name()), r); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return out, walk(root, "")
+}
+
+func (s *client) Stat(_ context.Context, p string) (transport.Info, error) {
+	fi, err := s.c.Lstat(p)
+	if err != nil {
+		return transport.Info{}, mapErr(err)
+	}
+	return info(p, fi), nil
+}
+
+func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := s.c.Open(p)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return f, nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(b)
+}
+
+func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) (err error) {
+	var rnd [8]byte
+	if _, err = rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
+	// O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
+	f, err := s.c.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		return mapErr(err)
+	}
+	closed := false
+	defer func() {
+		if err != nil {
+			if !closed {
+				f.Close()
+			}
+			s.c.Remove(tmp)
+		}
+	}()
+	if _, err = io.Copy(f, ctxReader{ctx, r}); err != nil {
+		return err
+	}
+	if mode != 0 {
+		if err = f.Chmod(fileMode(mode)); err != nil {
+			return err
+		}
+	}
+	closed = true
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return s.rename(tmp, p)
+}
+
+func (s *client) rename(from, to string) error {
+	if s.posixRename {
+		return s.c.PosixRename(from, to)
+	}
+	if fi, err := s.c.Lstat(to); err == nil {
+		if fi.IsDir() {
+			return fmt.Errorf("%s é uma pasta", to)
+		}
+		if err := s.c.Remove(to); err != nil { // janela não atômica, só sem posix-rename
+			return err
+		}
+	}
+	return s.c.Rename(from, to)
+}
+
+func (s *client) Chmod(_ context.Context, p string, mode uint32) error {
+	return mapErr(s.c.Chmod(p, fileMode(mode)))
+}
+
+func (s *client) Mkdir(_ context.Context, p string) error { return s.c.MkdirAll(p) }
+
+func (s *client) Remove(_ context.Context, p string) error { return mapErr(s.c.Remove(p)) }

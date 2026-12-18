@@ -13,9 +13,17 @@ import (
 	"github.com/Br3n0k/deployer/internal/transport"
 )
 
+// Opts ajusta a suíte para servidores que não cumprem tudo (ex.: o handler em memória do sftp).
+type Opts struct{ SkipChmod bool }
+
 // Run executa a suíte. Cada subteste recebe um transporte novo e uma raiz de teste
 // existente e vazia, ambos de newT. O contrato é exercitado só pela interface.
 func Run(t *testing.T, newT func(t *testing.T) (transport.Transport, string)) {
+	RunWith(t, newT, Opts{})
+}
+
+// RunWith é Run com ajustes. Run continua exigindo tudo.
+func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string), o Opts) {
 	cases := []struct {
 		name string
 		fn   func(t *testing.T, tr transport.Transport, root string)
@@ -34,6 +42,9 @@ func Run(t *testing.T, newT func(t *testing.T) (transport.Transport, string)) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			if o.SkipChmod && c.name == "ChmodWhenSupported" {
+				t.Skip("servidor não persiste modo")
+			}
 			tr, root := newT(t)
 			t.Cleanup(func() { tr.Close() })
 			c.fn(t, tr, root)
