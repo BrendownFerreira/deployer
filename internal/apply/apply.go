@@ -79,6 +79,12 @@ func (r *runner) fail(path, op string, err error) {
 	r.mu.Unlock()
 }
 
+func (r *runner) hasFailed(path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.ContainsFunc(r.res.Failed, func(f Failure) bool { return f.Path == path })
+}
+
 func (r *runner) warn(format string, a ...any) {
 	r.mu.Lock()
 	r.res.Warnings = append(r.res.Warnings, fmt.Sprintf(format, a...))
@@ -155,7 +161,10 @@ func (r *runner) run(ctx context.Context) {
 			continue
 		}
 		if by, ok := r.blocked(c.Path); ok {
-			r.fail(c.Path, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+			// o mkdir ou o envio deste caminho já foi registrado como falha: não repete.
+			if !r.hasFailed(c.Path) {
+				r.fail(c.Path, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+			}
 			continue
 		}
 		r.progress(opChmod, c.Path)

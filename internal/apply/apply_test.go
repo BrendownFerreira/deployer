@@ -287,7 +287,7 @@ func TestFailedRemoveDirIsWarningAndKeepsEntry(t *testing.T) {
 func TestMkdirFailureSkipsChildren(t *testing.T) {
 	src, loc := fixture(t, map[string]string{"a.txt": "A", "d/b.txt": "B", "d/e/c.txt": "C"})
 	dst := root(t)
-	tr := &flaky{Transport: local_(), failMkdir: map[string]bool{"d": true}}
+	tr := &flaky{Transport: local_(), noHasMode: true, failMkdir: map[string]bool{"d": true}} // chmod ligado em todo SO: no Unix o local já tem
 	res, m, _ := push(t, tr, dst, src, loc, nil, 2, false)
 	failed := map[string]string{}
 	for _, f := range res.Failed {
@@ -377,7 +377,7 @@ func TestConcurrencyBound(t *testing.T) {
 func TestRootMkdirFailureSkipsEverything(t *testing.T) {
 	src, loc := fixture(t, map[string]string{"a.txt": "A", "d/b.txt": "B"})
 	dst := root(t)
-	tr := &flaky{Transport: local_(), failMkdir: map[string]bool{"site": true}}
+	tr := &flaky{Transport: local_(), noHasMode: true, failMkdir: map[string]bool{"site": true}} // chmod ligado em todo SO
 	res, m, _ := push(t, tr, dst, src, loc, nil, 2, false)
 	if len(res.Uploaded) != 0 || len(res.Failed) != 4 || len(m.Entries) != 0 {
 		t.Fatalf("res = %+v entries = %v", res, paths(m))
