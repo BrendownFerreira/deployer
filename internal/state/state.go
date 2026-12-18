@@ -40,9 +40,9 @@ type Location struct {
 	Warning string
 }
 
-// TargetID identifica o alvo: 12 primeiros hex do sha256 de type, host, port e path.
+// TargetID identifica o alvo: 12 primeiros hex do sha256 de type, host, port, path e user.
 func TargetID(t *config.Target) string {
-	sum := sha256.Sum256([]byte(t.Type + "\x00" + t.Host + "\x00" + strconv.Itoa(t.Port) + "\x00" + t.Path))
+	sum := sha256.Sum256([]byte(t.Type + "\x00" + t.Host + "\x00" + strconv.Itoa(t.Port) + "\x00" + t.Path + "\x00" + t.User))
 	return hex.EncodeToString(sum[:])[:12]
 }
 
@@ -104,18 +104,22 @@ func readAll(ctx context.Context, l Location, name string) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
-// Latest devolve o manifesto mais recente, ou nil, nil quando não há nenhum.
-func Latest(ctx context.Context, l Location) (*manifest.Manifest, error) {
+// Latest devolve o manifesto mais recente, ou nil quando não há nenhum. Um manifesto ilegível
+// vira aviso e conta como ausente (primeiro deploy), em vez de travar plan e push para sempre.
+func Latest(ctx context.Context, l Location) (m *manifest.Manifest, warning string, err error) {
 	names, err := manifests(ctx, l)
 	if err != nil || len(names) == 0 {
-		return nil, err
+		return nil, "", err
 	}
 	last := names[len(names)-1]
 	b, err := readAll(ctx, l, last)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return manifest.Decode(b, transport.Join(l.Dir, last))
+	if m, err = manifest.Decode(b, transport.Join(l.Dir, last)); err != nil {
+		return nil, err.Error() + "; tratado como primeiro deploy", nil
+	}
+	return m, "", nil
 }
 
 // Save grava um manifesto novo e apaga os mais antigos além de keep.
@@ -134,14 +138,16 @@ func Save(ctx context.Context, l Location, m *manifest.Manifest, keep int) error
 	if err != nil {
 		return err
 	}
-	// O nome tem resolução de 1 s; se já existe um igual ou mais novo, avança 1 s
-	// para manter o nome único e a ordem lexicográfica igual à cronológica.
+	// O nome tem resolução de 1 s; se já existe um igual ou mais novo, o novo fica 1 s depois
+	// do último, para manter o nome único e a ordem lexicográfica igual à cronológica.
 	at := time.Now().UTC().Truncate(time.Second)
-	name := manPrefix + at.Format(manStamp) + manSuffix
-	for len(names) > 0 && name <= names[len(names)-1] {
-		at = at.Add(time.Second)
-		name = manPrefix + at.Format(manStamp) + manSuffix
+	if len(names) > 0 {
+		last := names[len(names)-1]
+		if lt, _ := time.Parse(manStamp, last[len(manPrefix):len(last)-len(manSuffix)]); !lt.Before(at) {
+			at = lt.Add(time.Second)
+		}
 	}
+	name := manPrefix + at.Format(manStamp) + manSuffix
 	if err := l.T.Write(ctx, transport.Join(l.Dir, name), bytes.NewReader(b), 0o600); err != nil {
 		return err
 	}

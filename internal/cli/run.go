@@ -219,9 +219,12 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 
-	prev, err := state.Latest(ctx, loc)
+	prev, prevWarn, err := state.Latest(ctx, loc)
 	if err != nil {
 		return err
+	}
+	if prevWarn != "" {
+		warn(prevWarn)
 	}
 	infos, err := t.List(ctx, tg.Path, guard.prune(m))
 	if err != nil {

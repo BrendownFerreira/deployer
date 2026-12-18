@@ -58,7 +58,7 @@ func TestSaveRotates(t *testing.T) {
 	if got := names(t, l, "manifest-"); len(got) != 5 {
 		t.Fatalf("arquivos = %v", got)
 	}
-	m, err := Latest(ctx, l)
+	m, _, err := Latest(ctx, l)
 	if err != nil || m == nil || m.Origin != "7" || m.Format != 1 {
 		t.Fatalf("Latest = %+v, %v", m, err)
 	}
@@ -95,7 +95,7 @@ func TestStrayManifestNameIgnored(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if m, err := Latest(c, l); err != nil || m == nil || m.Origin != "3" {
+	if m, _, err := Latest(c, l); err != nil || m == nil || m.Origin != "3" {
 		t.Fatalf("Latest = %+v, %v", m, err)
 	}
 	b, err := os.ReadFile(filepath.Join(filepath.FromSlash(l.Dir), "manifest-backup.json"))
@@ -105,7 +105,7 @@ func TestStrayManifestNameIgnored(t *testing.T) {
 }
 
 func TestLatestEmpty(t *testing.T) {
-	if m, err := Latest(ctx, newLoc(t)); m != nil || err != nil {
+	if m, _, err := Latest(ctx, newLoc(t)); m != nil || err != nil {
 		t.Fatalf("got %+v, %v", m, err)
 	}
 }
@@ -228,8 +228,65 @@ func TestLocateStateDirAndSFTP(t *testing.T) {
 
 func TestTargetIDStable(t *testing.T) {
 	tg := &config.Target{Type: "sftp", Host: "example.com", Port: 22, Path: "/var/www"}
-	const want = "bf8a1b328e9a"
+	const want = "7a668ead2db4"
 	if got := TargetID(tg); got != want {
 		t.Fatalf("TargetID = %q, want %q", got, want)
+	}
+}
+
+// Duas contas FTP no mesmo host e pasta são sites diferentes: um estado compartilhado
+// faria o push de uma apagar os arquivos da outra.
+func TestTargetIDIncludesUser(t *testing.T) {
+	a := &config.Target{Type: "ftp", Host: "example.com", Port: 21, Path: "/public_html", User: "site1"}
+	b := *a
+	b.User = "site2"
+	if TargetID(a) == TargetID(&b) {
+		t.Fatalf("mesmo id %s para usuários diferentes", TargetID(a))
+	}
+}
+
+// Um manifesto com nome no futuro distante não pode fazer o Save avançar segundo a segundo até ele.
+func TestSaveAfterFarFutureName(t *testing.T) {
+	l := newLoc(t)
+	if err := l.T.Mkdir(ctx, l.Dir); err != nil {
+		t.Fatal(err)
+	}
+	future := "manifest-99990101T000000Z.json"
+	if err := l.T.Write(ctx, transport.Join(l.Dir, future), strings.NewReader(`{"format":1,"entries":[]}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Save(ctx, l, &manifest.Manifest{Origin: "novo"}, 5) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Save não terminou em 5 s")
+	}
+	got := names(t, l, "manifest-")
+	if len(got) != 2 || got[1] != "manifest-99990101T000001Z.json" {
+		t.Fatalf("manifestos = %v", got)
+	}
+	if m, _, err := Latest(ctx, l); err != nil || m == nil || m.Origin != "novo" {
+		t.Fatalf("Latest = %+v, %v", m, err)
+	}
+}
+
+// Um manifesto mais recente corrompido não pode travar plan e push para sempre: vira aviso e
+// o plano trata o alvo como primeiro deploy (que não apaga nada sem --mirror).
+func TestLatestCorruptIsWarning(t *testing.T) {
+	l := newLoc(t)
+	if err := Save(ctx, l, &manifest.Manifest{Origin: "ok"}, 5); err != nil {
+		t.Fatal(err)
+	}
+	bad := "manifest-99990101T000000Z.json"
+	if err := l.T.Write(ctx, transport.Join(l.Dir, bad), strings.NewReader("{truncado"), 0); err != nil {
+		t.Fatal(err)
+	}
+	m, warn, err := Latest(ctx, l)
+	if err != nil || m != nil || !strings.Contains(warn, bad) {
+		t.Fatalf("Latest = %+v, %q, %v", m, warn, err)
 	}
 }
