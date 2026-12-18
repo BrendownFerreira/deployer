@@ -8,7 +8,9 @@ import (
 
 type errUndefined struct{ name string }
 
-func (e errUndefined) Error() string { return fmt.Sprintf("variável de ambiente %s não definida", e.name) }
+func (e errUndefined) Error() string {
+	return fmt.Sprintf("variável de ambiente %s não definida", e.name)
+}
 
 func isNameStart(c byte) bool { return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
 
