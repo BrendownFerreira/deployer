@@ -344,3 +344,19 @@ func TestUnparsableModeNoChmod(t *testing.T) {
 		t.Errorf("Chmod = %+v", p.Chmod)
 	}
 }
+
+// Renomear mudando só maiúsculas (Foo.txt -> foo.txt): num destino que ignora maiúsculas os dois
+// nomes são o mesmo arquivo, e apagar o antigo depois do envio apagaria o novo. Vale para pastas.
+func TestCaseOnlyRenameIsNotDeleted(t *testing.T) {
+	for _, mirror := range []bool{false, true} {
+		p := Build(Input{
+			Local:  []manifest.Entry{lf("foo.txt", "h"), ld("assets"), lf("assets/x.css", "h")},
+			Prev:   prev(pf("Foo.txt", "h"), ld("Assets"), pf("Assets/x.css", "h")),
+			Remote: rem(rf("Foo.txt"), rd("Assets"), rf("Assets/x.css")),
+			Caps:   caps, Mirror: mirror,
+		})
+		eq(t, "Upload", p.Upload, []string{"assets/x.css", "foo.txt"})
+		eq(t, "Delete", p.Delete, nil)
+		eq(t, "RemoveDir", p.RemoveDir, nil)
+	}
+}

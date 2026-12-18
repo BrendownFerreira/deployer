@@ -593,3 +593,36 @@ func TestHangingUpdateIsBoundedAndHarmless(t *testing.T) {
 		t.Fatalf("code %d update %v (presente=%v)", code, v, present)
 	}
 }
+
+// I2: renomear mudando só maiúsculas não pode apagar o arquivo recém-enviado num destino que
+// ignora maiúsculas (NTFS, APFS). Vale também para pastas.
+func TestCaseOnlyRenameKeepsFile(t *testing.T) {
+	f := setup(t, nil)
+	write(t, filepath.Join(f.src, "Foo.txt"), "v1")
+	write(t, filepath.Join(f.src, "Assets", "x.css"), "css")
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	for _, mv := range [][2]string{{"Foo.txt", "foo.txt"}, {"Assets", "assets"}} {
+		if err := os.Rename(filepath.Join(f.src, mv[0]), filepath.Join(f.src, mv[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(f.src, "foo.txt"), "v2")
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	for p, want := range map[string]string{"foo.txt": "v2", "assets/x.css": "css"} {
+		if b, err := os.ReadFile(filepath.Join(f.dst, p)); err != nil || string(b) != want {
+			t.Fatalf("%s no destino: %q, %v", p, b, err)
+		}
+	}
+	code, out, errs := run(t, false, "push", "local", "--mirror", "--dry-run", "--json", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	m := jsonOf(t, out)
+	if del, rd := planList(t, m, "delete"), planList(t, m, "remove_dir"); len(del)+len(rd) != 0 {
+		t.Fatalf("plano seguinte apaga: delete=%v remove_dir=%v", del, rd)
+	}
+}

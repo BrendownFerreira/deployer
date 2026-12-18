@@ -150,8 +150,17 @@ func Build(in Input) Plan {
 		}
 	}
 
+	// Um item do destino que só difere de um local nas maiúsculas fica: num destino que ignora
+	// maiúsculas é o mesmo arquivo, e o Delete (que roda depois do Upload) levaria o recém-enviado.
+	folded := make(map[string]struct{}, len(local))
+	for path := range local {
+		folded[strings.ToLower(path)] = struct{}{}
+	}
 	for path, r := range in.Remote {
-		if _, ok := local[path]; !ok {
+		if _, ok := local[path]; ok {
+			continue
+		}
+		if _, ok := folded[strings.ToLower(path)]; !ok {
 			drop(r, owned(r))
 		}
 	}
