@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -128,6 +129,8 @@ func fixture(t *testing.T, files map[string]string) (string, []manifest.Entry) {
 	for d := range dirs {
 		out = append(out, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: "0755"})
 	}
+	// ordem fixa: testes que fatiam a lista (loc[:1]) não podem depender da ordem do map.
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return src, out
 }
 
