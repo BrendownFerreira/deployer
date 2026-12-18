@@ -41,7 +41,7 @@ func (e *Error) Error() string {
 // Quote põe s entre aspas simples POSIX.
 func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Local executa no shell da máquina (sh -c; cmd /C no Windows), em dir.
+// Local executa no shell da máquina (sh -c; cmd /S /C no Windows), em dir.
 func Local(dir string) Exec {
 	return func(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
 		c := shellCmd(ctx, cmd)

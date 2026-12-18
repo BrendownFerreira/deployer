@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Notes
 
-- Downgrading to v0.1.0 after using `files` is unsafe: v0.1.0 ignores the `files` flag in the manifest, so a `push --mirror` could delete those destinations.
+- Downgrading to v0.1.0 after using `files` is unsafe: v0.1.0 ignores the `files` flag in the manifest, so any `push` with v0.1.0 deletes those destinations (with or without `--mirror`).
 - Target fields now expand `${VAR}`, and `$$` is the escape for a literal `$`. A target `exclude` such as `*.$$$` now means `*.$$` (the root `exclude` is not expanded).
 
 ## [0.1.0] - 2026-12-18
