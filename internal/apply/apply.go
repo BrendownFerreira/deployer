@@ -1,0 +1,335 @@
+// Package apply executa um plan.Plan num transporte e monta o manifesto novo, que pode ser parcial
+// (design §7.2 e §7.5). Run nunca devolve erro: tudo vai em Result e quem chama decide o código de saída.
+package apply
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Br3n0k/deployer/internal/manifest"
+	"github.com/Br3n0k/deployer/internal/plan"
+	"github.com/Br3n0k/deployer/internal/transport"
+)
+
+// Operações de Failure.Op e de Progress. "skip" é um item que nem foi tentado porque a pasta dele não foi criada.
+const (
+	opMkdir  = "mkdir"
+	opUpload = "upload"
+	opChmod  = "chmod"
+	opDelete = "delete"
+	opRmdir  = "rmdir"
+	opSkip   = "skip"
+)
+
+type Failure struct{ Path, Op, Err string }
+
+type Result struct {
+	Uploaded, Deleted, Chmodded []string // Deleted inclui as pastas removidas
+	Failed                      []Failure
+	Warnings                    []string
+}
+
+type Params struct {
+	T           transport.Transport
+	Root        string // tg.Path
+	Src         string // origem absoluta
+	Plan        plan.Plan
+	Local       []manifest.Entry // com Mode já resolvido por perm
+	Prev        *manifest.Manifest
+	Remote      map[string]transport.Info
+	Concurrency int
+	// Progress é chamado quando cada operação começa. Run serializa as chamadas:
+	// quem passa a função não precisa de lock, mas ela não deve bloquear.
+	Progress func(op, path string)
+}
+
+type runner struct {
+	Params
+	mu          sync.Mutex // protege tudo abaixo e serializa Progress
+	res         Result
+	rootFailed  bool
+	failedDirs  []string
+	madeDirs    map[string]bool
+	upStat      map[string]transport.Info // upload feito: stat do destino (zero se o Stat falhou)
+	gone        map[string]bool           // Delete/RemoveDir concluídos
+	chmodWarned bool
+}
+
+// Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Delete → RemoveDir.
+// Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
+func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
+	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, gone: map[string]bool{}}
+	r.run(ctx)
+	slices.Sort(r.res.Uploaded)
+	slices.Sort(r.res.Chmodded)
+	return r.res, r.manifest()
+}
+
+func (r *runner) fail(path, op string, err error) {
+	r.mu.Lock()
+	r.res.Failed = append(r.res.Failed, Failure{Path: path, Op: op, Err: err.Error()})
+	r.mu.Unlock()
+}
+
+func (r *runner) warn(format string, a ...any) {
+	r.mu.Lock()
+	r.res.Warnings = append(r.res.Warnings, fmt.Sprintf(format, a...))
+	r.mu.Unlock()
+}
+
+func (r *runner) progress(op, path string) {
+	if r.Progress != nil {
+		r.mu.Lock()
+		r.Progress(op, path)
+		r.mu.Unlock()
+	}
+}
+
+func (r *runner) remote(p string) string { return transport.Join(r.Root, p) }
+
+// blocked diz se p está numa pasta que não foi criada (ou se a raiz falhou).
+func (r *runner) blocked(p string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rootFailed {
+		return r.Root, true
+	}
+	for _, d := range r.failedDirs {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// cancelled registra a falha de um item que não chegou a começar por causa do ctx.
+func (r *runner) cancelled(ctx context.Context, path, op string) bool {
+	if err := ctx.Err(); err != nil {
+		r.fail(path, op, err)
+		return true
+	}
+	return false
+}
+
+func (r *runner) run(ctx context.Context) {
+	r.progress(opMkdir, "")
+	if err := r.T.Mkdir(ctx, r.Root); err != nil {
+		r.mu.Lock()
+		r.rootFailed = true
+		r.mu.Unlock()
+		r.fail("", opMkdir, err)
+	}
+	for _, d := range r.Plan.Mkdir {
+		if r.cancelled(ctx, d, opMkdir) {
+			continue
+		}
+		if by, ok := r.blocked(d); ok {
+			r.fail(d, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+			continue
+		}
+		r.progress(opMkdir, d)
+		if err := r.T.Mkdir(ctx, r.remote(d)); err != nil {
+			r.mu.Lock()
+			r.failedDirs = append(r.failedDirs, d)
+			r.mu.Unlock()
+			r.fail(d, opMkdir, err)
+			continue
+		}
+		r.madeDirs[d] = true
+	}
+
+	r.upload(ctx)
+
+	for _, c := range r.Plan.Chmod {
+		if r.cancelled(ctx, c.Path, opChmod) {
+			continue
+		}
+		if by, ok := r.blocked(c.Path); ok {
+			r.fail(c.Path, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+			continue
+		}
+		r.progress(opChmod, c.Path)
+		switch err := r.T.Chmod(ctx, r.remote(c.Path), c.Mode); {
+		case err == nil:
+			r.res.Chmodded = append(r.res.Chmodded, c.Path)
+		case errors.Is(err, transport.ErrUnsupported):
+			if !r.chmodWarned {
+				r.chmodWarned = true
+				r.warn("o destino não aplica permissões (chmod): modos não aplicados")
+			}
+		default:
+			r.fail(c.Path, opChmod, err)
+		}
+	}
+
+	for _, d := range r.Plan.Delete {
+		r.remove(ctx, d, opDelete)
+	}
+	for _, d := range r.Plan.RemoveDir {
+		r.remove(ctx, d, opRmdir)
+	}
+}
+
+// remove apaga um item. Se a raiz não existe, nada é apagado; falha de RemoveDir é aviso, não falha.
+func (r *runner) remove(ctx context.Context, path, op string) {
+	if r.cancelled(ctx, path, op) {
+		return
+	}
+	if by, ok := r.blocked(path); ok && by == r.Root {
+		r.fail(path, opSkip, errors.New("raiz do destino não foi criada"))
+		return
+	}
+	r.progress(op, path)
+	if err := r.T.Remove(ctx, r.remote(path)); err != nil {
+		if op == opRmdir {
+			r.warn("pasta %s não removida: %v", path, err)
+		} else {
+			r.fail(path, op, err)
+		}
+		return
+	}
+	r.gone[path] = true
+	r.res.Deleted = append(r.res.Deleted, path)
+}
+
+func (r *runner) upload(ctx context.Context) {
+	idx := make(map[string]manifest.Entry, len(r.Local))
+	for _, e := range r.Local {
+		idx[e.Path] = e
+	}
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	for range min(max(r.Concurrency, 1), max(len(r.Plan.Upload), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range jobs {
+				r.uploadOne(ctx, p, idx[p])
+			}
+		}()
+	}
+	for _, p := range r.Plan.Upload {
+		jobs <- p
+	}
+	close(jobs)
+	wg.Wait()
+}
+
+func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
+	if r.cancelled(ctx, p, opUpload) {
+		return
+	}
+	if by, ok := r.blocked(p); ok {
+		r.fail(p, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+		return
+	}
+	var mode uint32 // 0 = padrão do servidor, também quando o destino não aplica modos
+	if r.T.Caps().Chmod && e.Mode != "" {
+		m, err := manifest.ParseMode(e.Mode)
+		if err != nil {
+			r.fail(p, opUpload, err)
+			return
+		}
+		mode = m
+	}
+	r.progress(opUpload, p)
+	f, err := os.Open(filepath.Join(r.Src, filepath.FromSlash(p)))
+	if err != nil {
+		r.fail(p, opUpload, err)
+		return
+	}
+	defer f.Close()
+	if err := r.T.Write(ctx, r.remote(p), f, mode); err != nil {
+		r.fail(p, opUpload, err)
+		return
+	}
+	info, err := r.T.Stat(ctx, r.remote(p))
+	if err != nil {
+		r.warn("stat de %s após o envio falhou: %v", p, err)
+	}
+	r.mu.Lock()
+	r.upStat[p] = info
+	r.res.Uploaded = append(r.res.Uploaded, p)
+	r.mu.Unlock()
+}
+
+// manifest monta o manifesto só com o que sabemos estar no destino (design §7.5, falha parcial).
+func (r *runner) manifest() *manifest.Manifest {
+	prev := map[string]*manifest.Entry{}
+	if r.Prev != nil {
+		prev = r.Prev.Index()
+	}
+	var out []manifest.Entry
+	seen := make(map[string]bool, len(r.Local))
+	tried := map[string]bool{} // itens que o plano mandou enviar ou criar
+	for _, l := range [][]string{r.Plan.Upload, r.Plan.Mkdir} {
+		for _, p := range l {
+			tried[p] = true
+		}
+	}
+	for _, e := range r.Local {
+		seen[e.Path] = true
+		pe, inPrev := prev[e.Path]
+		var ne manifest.Entry
+		switch st, up := r.upStat[e.Path]; {
+		case up: // enviado: stat novo (zero se o Stat falhou; o próximo plano reenvia e marca divergência)
+			ne = e
+			ne.RSize, ne.RMTime = st.Size, mtime(st)
+		case e.Kind == manifest.Dir && r.madeDirs[e.Path]:
+			ne = e
+		case tried[e.Path]:
+			// envio ou Mkdir que falhou (ou foi pulado): só vale o que o Prev já sabia.
+			if !inPrev {
+				continue
+			}
+			ne = *pe
+		case inPrev: // não enviado: os dados do destino são os do Prev
+			ne = e
+			ne.RSize, ne.RMTime = pe.RSize, pe.RMTime
+		default: // sem Prev: vale o que o destino já tinha, se for do mesmo tipo
+			rm, ok := r.Remote[e.Path]
+			if !ok || rm.Symlink || rm.Dir != (e.Kind == manifest.Dir) {
+				continue
+			}
+			ne = e
+			if e.Kind == manifest.File {
+				ne.RSize, ne.RMTime = rm.Size, mtime(rm)
+			}
+		}
+		out = append(out, ne)
+	}
+	// Entradas do Prev que saíram da origem: ficam se o item continua no destino (apagar falhou
+	// ou não rodou, ou é pasta que o plano não removeu por ter conteúdo que sobrevive).
+	planned := map[string]bool{}
+	for _, l := range [][]string{r.Plan.Delete, r.Plan.RemoveDir} {
+		for _, p := range l {
+			planned[p] = true
+		}
+	}
+	if r.Prev != nil {
+		for _, pe := range r.Prev.Entries {
+			if seen[pe.Path] || r.gone[pe.Path] {
+				continue
+			}
+			if rm, ok := r.Remote[pe.Path]; planned[pe.Path] || (pe.Kind == manifest.Dir && ok && rm.Dir) {
+				out = append(out, pe)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b manifest.Entry) int { return strings.Compare(a.Path, b.Path) })
+	return &manifest.Manifest{Format: 1, Created: time.Now().UTC(), Entries: out}
+}
+
+func mtime(i transport.Info) time.Time {
+	if i.HasMTime {
+		return i.MTime
+	}
+	return time.Time{}
+}
