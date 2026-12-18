@@ -119,12 +119,14 @@ func (r *runner) cancelled(ctx context.Context, path, op string) bool {
 }
 
 func (r *runner) run(ctx context.Context) {
-	r.progress(opMkdir, "")
-	if err := r.T.Mkdir(ctx, r.Root); err != nil {
-		r.mu.Lock()
-		r.rootFailed = true
-		r.mu.Unlock()
-		r.fail("", opMkdir, err)
+	if !r.cancelled(ctx, r.Root, opMkdir) {
+		r.progress(opMkdir, r.Root)
+		if err := r.T.Mkdir(ctx, r.Root); err != nil {
+			r.mu.Lock()
+			r.rootFailed = true
+			r.mu.Unlock()
+			r.fail(r.Root, opMkdir, err)
+		}
 	}
 	for _, d := range r.Plan.Mkdir {
 		if r.cancelled(ctx, d, opMkdir) {
@@ -274,8 +276,20 @@ func (r *runner) manifest() *manifest.Manifest {
 			tried[p] = true
 		}
 	}
+	// Chmod planejado que não foi aplicado: o manifesto não pode afirmar o modo novo.
+	chmodPending := map[string]bool{}
+	done := map[string]bool{}
+	for _, p := range r.res.Chmodded {
+		done[p] = true
+	}
+	for _, c := range r.Plan.Chmod {
+		chmodPending[c.Path] = !done[c.Path]
+	}
 	for _, e := range r.Local {
 		seen[e.Path] = true
+		if r.gone[e.Path] { // o item foi apagado nesta execução: não há nada no destino
+			continue
+		}
 		pe, inPrev := prev[e.Path]
 		var ne manifest.Entry
 		switch st, up := r.upStat[e.Path]; {
@@ -301,6 +315,14 @@ func (r *runner) manifest() *manifest.Manifest {
 			ne = e
 			if e.Kind == manifest.File {
 				ne.RSize, ne.RMTime = rm.Size, mtime(rm)
+			}
+		}
+		if chmodPending[e.Path] && ne.Kind == e.Kind {
+			// Vale o modo do Prev; sem ele, "" não é parseável e o plano agenda o chmod de novo
+			// (sem HasMode no destino, o manifesto é a única memória do modo aplicado).
+			ne.Mode = ""
+			if inPrev && pe.Kind == e.Kind {
+				ne.Mode = pe.Mode
 			}
 		}
 		out = append(out, ne)

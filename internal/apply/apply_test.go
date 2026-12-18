@@ -26,6 +26,33 @@ type flaky struct {
 	cur, max                         atomic.Int32
 	delay                            time.Duration
 	chmods                           atomic.Int32
+	failStat                         bool
+	noHasMode                        bool // simula FTP: Caps.Chmod true, mas a listagem não traz o modo
+}
+
+func (f *flaky) Caps() transport.Caps {
+	c := f.Transport.Caps()
+	if f.noHasMode {
+		c.Chmod = true
+	}
+	return c
+}
+
+func (f *flaky) List(ctx context.Context, root string, prune func(string, bool) bool) ([]transport.Info, error) {
+	l, err := f.Transport.List(ctx, root, prune)
+	if f.noHasMode {
+		for i := range l {
+			l[i].HasMode, l[i].Mode = false, 0
+		}
+	}
+	return l, err
+}
+
+func (f *flaky) Stat(ctx context.Context, p string) (transport.Info, error) {
+	if f.failStat {
+		return transport.Info{}, errBoom
+	}
+	return f.Transport.Stat(ctx, p)
 }
 
 var errBoom = errors.New("boom")
@@ -64,6 +91,9 @@ func (f *flaky) Chmod(ctx context.Context, p string, mode uint32) error {
 	f.chmods.Add(1)
 	if f.chmodErr != nil {
 		return f.chmodErr
+	}
+	if f.noHasMode { // o FTP simulado aceita o chmod sem a ajuda do SO (no Windows o local recusa)
+		return nil
 	}
 	return f.Transport.Chmod(ctx, p, mode)
 }
@@ -190,6 +220,11 @@ func TestPartialFailureManifest(t *testing.T) {
 	if got := paths(m2); !slices.Equal(got, []string{"a.txt", "b.txt"}) {
 		t.Fatalf("entries = %v", got)
 	}
+	// terceiro push: a.txt (não enviado) herdou RSize/RMTime do Prev, então nada muda.
+	_, _, pl3 := push(t, tr.Transport, dst, src, loc, m2, 2, false)
+	if !pl3.Empty() {
+		t.Fatalf("plano do terceiro push devia ser vazio: %+v", pl3)
+	}
 }
 
 func TestFailedUploadKeepsPrevEntry(t *testing.T) {
@@ -291,6 +326,9 @@ func TestCancelledContextFailsRemaining(t *testing.T) {
 	if len(res.Failed) == 0 || len(res.Uploaded) != 0 {
 		t.Fatalf("res = %+v", res)
 	}
+	if res.Failed[0].Path != dst || res.Failed[0].Op != "mkdir" {
+		t.Fatalf("Mkdir(Root) não checou o ctx: %+v", res.Failed)
+	}
 	for _, f := range res.Failed {
 		if f.Err != context.Canceled.Error() {
 			t.Fatalf("failed = %+v", res.Failed)
@@ -332,5 +370,97 @@ func TestRootMkdirFailureSkipsEverything(t *testing.T) {
 	res, m, _ := push(t, tr, dst, src, loc, nil, 2, false)
 	if len(res.Uploaded) != 0 || len(res.Failed) != 4 || len(m.Entries) != 0 {
 		t.Fatalf("res = %+v entries = %v", res, paths(m))
+	}
+	if res.Failed[0].Path != dst || res.Failed[0].Op != "mkdir" {
+		t.Fatalf("falha da raiz = %+v", res.Failed[0])
+	}
+}
+
+func modes(m *manifest.Manifest) map[string]string {
+	o := map[string]string{}
+	for _, e := range m.Entries {
+		o[e.Path] = e.Mode
+	}
+	return o
+}
+
+func TestFailedChmodIsNotRecorded(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"a.txt": "A"})
+	dst := root(t)
+	tr := &flaky{Transport: local_(), noHasMode: true}
+	_, m1, _ := push(t, tr, dst, src, loc, nil, 1, false)
+
+	// push 2: a.txt muda de modo (arquivo inalterado) e nasce a pasta n; todo chmod falha.
+	src2, loc2 := fixture(t, map[string]string{"a.txt": "A", "n/x.txt": "X"})
+	for i := range loc2 {
+		if loc2[i].Path == "a.txt" {
+			loc2[i].Mode = "0600"
+		}
+	}
+	tr.chmodErr = errBoom
+	res, m2, pl2 := push(t, tr, dst, src2, loc2, m1, 1, false)
+	if len(pl2.Chmod) != 2 || len(res.Failed) != 2 {
+		t.Fatalf("plan = %+v res = %+v", pl2, res)
+	}
+	md := modes(m2)
+	if md["a.txt"] != "0644" || md["n"] == "0755" {
+		t.Fatalf("modos não aplicados foram gravados: %v", md)
+	}
+
+	// push 3, chmod normal: o plano agenda os dois de novo (o destino não informa o modo).
+	tr.chmodErr = nil
+	res3, m3, pl3 := push(t, tr, dst, src2, loc2, m2, 1, false)
+	if got := []string{pl3.Chmod[0].Path, pl3.Chmod[1].Path}; len(pl3.Chmod) != 2 || got[0] != "a.txt" || got[1] != "n" {
+		t.Fatalf("plano 3 = %+v", pl3)
+	}
+	if len(res3.Chmodded) != 2 || modes(m3)["a.txt"] != "0600" || modes(m3)["n"] != "0755" {
+		t.Fatalf("res = %+v modes = %v", res3, modes(m3))
+	}
+	_, _, pl4 := push(t, tr, dst, src2, loc2, m3, 1, false)
+	if len(pl4.Chmod) != 0 {
+		t.Fatalf("plano 4 = %+v", pl4)
+	}
+}
+
+func TestGoneEntryIsDropped(t *testing.T) {
+	// d era arquivo e vira pasta: Mkdir falha, o Delete do arquivo funciona. Não sobra nada em d.
+	src, loc := fixture(t, map[string]string{"d": "F"})
+	dst := root(t)
+	tr := local_()
+	_, m1, _ := push(t, tr, dst, src, loc, nil, 1, false)
+	src2, loc2 := fixture(t, map[string]string{"d/x.txt": "X"})
+	res, m2, _ := push(t, &flaky{Transport: tr, failMkdir: map[string]bool{"d": true}}, dst, src2, loc2, m1, 1, false)
+	if !slices.Equal(res.Deleted, []string{"d"}) || len(m2.Entries) != 0 {
+		t.Fatalf("res = %+v entries = %v", res, paths(m2))
+	}
+}
+
+func TestSurvivingDirStaysInManifest(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"d/b.txt": "B"})
+	dst := root(t)
+	tr := local_()
+	_, m1, _ := push(t, tr, dst, src, loc, nil, 1, false)
+	if err := os.WriteFile(filepath.Join(dst, "d", "foreign.txt"), []byte("F"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(filepath.Join(src, "d"))
+	res, m2, pl := push(t, tr, dst, src, nil, m1, 1, false)
+	if len(pl.RemoveDir) != 0 || len(res.Failed) != 0 || !slices.Equal(res.Deleted, []string{"d/b.txt"}) {
+		t.Fatalf("plan = %+v res = %+v", pl, res)
+	}
+	if got := paths(m2); !slices.Equal(got, []string{"d"}) {
+		t.Fatalf("entries = %v", got)
+	}
+}
+
+func TestStatFailureAfterUploadWarns(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"a.txt": "A"})
+	tr := &flaky{Transport: local_(), failStat: true}
+	res, m, _ := push(t, tr, root(t), src, loc, nil, 1, false)
+	if len(res.Failed) != 0 || len(res.Uploaded) != 1 || len(res.Warnings) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	if e := m.Index()["a.txt"]; e == nil || e.RSize != 0 {
+		t.Fatalf("entrada = %+v", e)
 	}
 }
