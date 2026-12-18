@@ -108,7 +108,7 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 	}
 	m, err := match.New(pats)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+		return nil, nil, patternErr(cfg, tg, pats, err)
 	}
 	if tg != nil && len(tg.Files) > 0 {
 		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
@@ -118,7 +118,7 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura
 		}
 		if m, err = match.New(pats); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+			return nil, nil, patternErr(cfg, tg, pats, err)
 		}
 	}
 	var tperm *config.Permissions
@@ -130,6 +130,21 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
 	}
 	return m, r, nil
+}
+
+// patternErr devolve o erro do match; se o padrão ruim veio de um exclude do alvo com ${}, cita só o campo.
+func patternErr(cfg *config.Config, tg *config.Target, pats []string, err error) error {
+	if tg != nil {
+		for i, p := range pats {
+			j := i - len(cfg.Exclude)
+			if j >= 0 && j < len(tg.ExcludeVar) && tg.ExcludeVar[j] {
+				if _, e := match.New([]string{p}); e != nil {
+					return fmt.Errorf("%w: alvo %q: exclude[%d] inválido", config.ErrConfig, tg.Name, j)
+				}
+			}
+		}
+	}
+	return fmt.Errorf("%w: %v", config.ErrConfig, err)
 }
 
 func (a *app) cmdVersion(ctx context.Context, args []string) int {
@@ -187,6 +202,7 @@ func (a *app) cmdTrust(args []string) int {
 		return a.finish(rep, g, err)
 	}
 	hash := trust.Hash(data)
+	cfgAbs, _ := filepath.Abs(g.config)
 	if sum.Sensitive {
 		if !g.json {
 			printTrust(a.out, g.config, sum)
@@ -200,7 +216,7 @@ func (a *app) cmdTrust(args []string) int {
 		enc := json.NewEncoder(a.out)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
-		_ = enc.Encode(map[string]any{"format": 1, "command": "trust", "config": g.config, "sha256": hash, "sensitive": sum.Sensitive})
+		_ = enc.Encode(map[string]any{"format": 1, "command": "trust", "config": cfgAbs, "sha256": hash, "sensitive": sum.Sensitive})
 	case sum.Sensitive:
 		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
 	default:

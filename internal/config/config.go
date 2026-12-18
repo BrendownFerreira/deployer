@@ -53,6 +53,7 @@ type Target struct {
 	Keep          int    `json:"keep"`
 	Concurrency   int    `json:"concurrency"`
 	Exclude       []string
+	ExcludeVar    []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
 	Permissions   *Permissions
 	Hooks         Hooks             `json:"hooks"`
 	Files         map[string]string `json:"files"`
@@ -179,6 +180,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	srcVar := strings.Contains(c.Source, "${")
 	if c.Source, _, err = expand(c.Source, os.LookupEnv); err != nil {
 		return nil, fmt.Errorf("%w: source: %v", ErrConfig, err)
 	}
@@ -190,6 +192,11 @@ func Load(path string) (*Config, error) {
 	}
 	for name, t := range c.Targets {
 		t.Name = name
+		pathVar := strings.Contains(t.Path, "${")
+		t.ExcludeVar = make([]bool, len(t.Exclude))
+		for i, e := range t.Exclude {
+			t.ExcludeVar[i] = strings.Contains(e, "${")
+		}
 		if err := expandTarget(t, os.LookupEnv); err != nil {
 			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
@@ -206,6 +213,9 @@ func Load(path string) (*Config, error) {
 			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
 			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
+					return nil, fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
+				}
 				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
 			}
 		}
