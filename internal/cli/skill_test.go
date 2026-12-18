@@ -284,7 +284,7 @@ func TestSkillJSONContract(t *testing.T) {
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
 		"untracked_overwritten", "foreign", "result.failed", "current", "latest", "url"}
 	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions"}
-	known := map[string]bool{"deployer": true, "push": true, "validate": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
+	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 	for _, n := range required {
 		known[n] = true
 		if !resolves(paths, n) {
@@ -345,5 +345,48 @@ func TestSkillInstallNeedsDirWhenNoSkillDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
 		t.Fatal("gravou na home sem --dir")
+	}
+}
+
+// TestSkillJSONScope: o que a skill diz sobre quais comandos escrevem o objeto --json vale no código.
+func TestSkillJSONScope(t *testing.T) {
+	f := setup(t, nil)
+	env := updEnv(t, "v1.4.0")
+	obj := func(args ...string) map[string]any {
+		t.Helper()
+		_, out, _ := runEnv(env, args...)
+		return jsonOf(t, out)
+	}
+	if m := obj("plan", "local", "--json", "-c", f.cfg); m["plan"] == nil || m["result"] != nil {
+		t.Errorf("plan: %v", m)
+	}
+	if m := obj("push", "local", "--yes", "--json", "-c", f.cfg); m["plan"] == nil || m["result"] == nil {
+		t.Errorf("push: %v", m)
+	}
+	if m := obj("validate", "--json", "-c", f.cfg); m["plan"] != nil || m["result"] != nil || m["format"] != float64(1) {
+		t.Errorf("validate: %v", m)
+	}
+	if m := obj("version", "--check", "--json"); m["update"] == nil {
+		t.Errorf("version --check: %v", m)
+	}
+	if m := obj("init", "--json", "-c", f.cfg); m["error"] == nil { // o arquivo já existe
+		t.Errorf("init com erro: %v", m)
+	}
+	if m := obj("explain", "--json", "-c", f.cfg, "../fora"); m["error"] == nil {
+		t.Errorf("explain com erro: %v", m)
+	}
+	// em sucesso, init e explain e version sem --check escrevem texto
+	other := filepath.Join(t.TempDir(), "novo.json")
+	for _, args := range [][]string{{"init", "--json", "-c", other}, {"explain", "--json", "-c", f.cfg, "a.txt"}, {"version", "--json"}} {
+		if code, out, _ := runEnv(env, args...); code != 0 || json.Valid([]byte(out)) {
+			t.Errorf("%v deveria escrever texto: code=%d out=%q", args, code, out)
+		}
+	}
+	// o texto da skill descreve exatamente isso
+	s := string(skill.Render("1.0.0"))
+	for _, want := range []string{"menos `skill`, aceita `--json`", "`init` e `explain` só escrevem o objeto quando falham", "`version --check` escreve `update`"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("a skill não diz %q", want)
+		}
 	}
 }
