@@ -22,16 +22,15 @@ import (
 var exampleJSON []byte
 
 func (a *app) cmdInit(args []string) int {
-	var g global
-	var force bool
+	var o opts
 	f := a.newFlagSet("init")
-	g.bind(f)
-	f.BoolVar(&force, "force", false, "sobrescreve um arquivo existente")
+	bindFlags("init", f, &o)
 	if _, code, ok := a.parseCmd(f, args, 0); !ok {
 		return code
 	}
+	g := o.global
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if force {
+	if o.force {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
 	fh, err := os.OpenFile(g.config, flags, 0o644)
@@ -44,21 +43,25 @@ func (a *app) cmdInit(args []string) int {
 			err = cerr
 		}
 	}
+	rep := newReport("init", "")
+	a.skillHint(rep, g.json)
 	if err != nil {
-		return a.finish(&report{Command: "init"}, g, err)
+		return a.finish(rep, g, err)
 	}
 	fmt.Fprintf(a.out, "%s criado\n", g.config)
 	return 0
 }
 
 func (a *app) cmdValidate(_ context.Context, args []string) int {
-	var g global
+	var o opts
 	f := a.newFlagSet("validate")
-	g.bind(f)
+	bindFlags("validate", f, &o)
 	if _, code, ok := a.parseCmd(f, args, 0); !ok {
 		return code
 	}
+	g := o.global
 	rep := newReport("validate", "")
+	a.skillHint(rep, g.json)
 	cfg, err := config.Load(g.config)
 	if err == nil && !g.json {
 		names := make([]string, 0, len(cfg.Targets))
@@ -72,15 +75,16 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 }
 
 func (a *app) cmdVersion(ctx context.Context, args []string) int {
-	var g global
-	var check bool
+	var o opts
 	f := a.newFlagSet("version")
-	g.bind(f)
-	f.BoolVar(&check, "check", false, "consulta a última release")
+	bindFlags("version", f, &o)
 	if _, code, ok := a.parseCmd(f, args, 0); !ok {
 		return code
 	}
-	if !check || a.env.Update == nil {
+	g := o.global
+	rep := newReport("version", "")
+	a.skillHint(rep, g.json)
+	if !o.check || a.env.Update == nil {
 		fmt.Fprintln(a.out, buildinfo.String())
 		return 0
 	}
@@ -88,7 +92,6 @@ func (a *app) cmdVersion(ctx context.Context, args []string) int {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	info, err := a.env.Update.Check(cctx, buildinfo.Version)
-	rep := newReport("version", "")
 	rep.Version, rep.Update = buildinfo.Version, info
 	if err != nil {
 		a.warn(rep, g.json, "consulta da última versão falhou: "+err.Error())
@@ -108,18 +111,19 @@ func (a *app) cmdVersion(ctx context.Context, args []string) int {
 }
 
 func (a *app) cmdExplain(args []string) int {
-	var g global
-	var tname string
+	var o opts
 	f := a.newFlagSet("explain")
-	g.bind(f)
-	f.StringVar(&tname, "target", "", "alvo cujas regras somam às da raiz")
+	bindFlags("explain", f, &o)
 	pos, code, ok := a.parseCmd(f, args, 1)
 	if !ok {
 		return code
 	}
+	g, tname := o.global, o.tname
+	rep := newReport("explain", tname)
+	a.skillHint(rep, g.json)
 	err := a.explain(g, tname, pos[0])
 	if err != nil {
-		return a.finish(newReport("explain", tname), g, err)
+		return a.finish(rep, g, err)
 	}
 	return 0
 }

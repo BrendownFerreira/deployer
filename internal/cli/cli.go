@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Br3n0k/deployer/internal/update"
+	"github.com/Br3n0k/deployer/skill"
 )
 
 // Env reúne o que os testes precisam trocar; campos nil recebem o valor real.
@@ -22,6 +23,9 @@ type Env struct {
 	Getenv func(string) string
 	Now    func() time.Time
 	Update *update.Checker // nil = sem aviso de versão (nenhum acesso à rede)
+	// SkillDir é a raiz de skills conferida pelo aviso de skill desatualizada e usada por
+	// `skill install` sem --dir. Vazio = sem aviso (nenhuma leitura da pasta do usuário).
+	SkillDir string
 }
 
 func (e Env) withDefaults() Env {
@@ -43,7 +47,8 @@ func stdinIsTTY() bool {
 }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return MainEnv(args, stdin, stdout, stderr, Env{Update: update.Default()})
+	dir, _ := skill.DefaultDir() // sem home, o erro vira "" e o aviso de skill fica desligado
+	return MainEnv(args, stdin, stdout, stderr, Env{Update: update.Default(), SkillDir: dir})
 }
 
 type app struct {
@@ -62,6 +67,8 @@ comandos:
   push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock)
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
+  skill install        instala a skill para agentes (--dir <raiz> ou --project)
+  skill show           imprime a skill
 
 opções globais: -c/--config <arquivo> (padrão deployer.json), --json, -v/--verbose
 códigos de saída: 0 ok, 1 erro, 2 configuração ou uso, 3 alvo em uso
@@ -90,6 +97,8 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return a.cmdExplain(rest)
 	case "version":
 		return a.cmdVersion(ctx, rest)
+	case "skill":
+		return a.cmdSkill(rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -113,6 +122,59 @@ func (g *global) bind(fs *flag.FlagSet) {
 	for _, n := range []string{"v", "verbose"} {
 		fs.BoolVar(&g.verbose, n, false, "saída detalhada")
 	}
+}
+
+// flagBinders é a única definição das flags de cada comando: os comandos e Commands usam a mesma.
+var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
+	"init": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.force, "force", false, "sobrescreve um arquivo existente")
+	},
+	"validate": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"plan":     func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"push": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de aplicar")
+		fs.BoolVar(&o.mirror, "mirror", false, "apaga também o que não é do deployer")
+		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
+		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
+		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
+	},
+	"explain": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.StringVar(&o.tname, "target", "", "alvo cujas regras somam às da raiz")
+	},
+	"version": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.check, "check", false, "consulta a última release")
+	},
+	"skill install": func(fs *flag.FlagSet, o *opts) {
+		fs.StringVar(&o.dir, "dir", "", "raiz de skills onde gravar (padrão: a do usuário)")
+		fs.BoolVar(&o.project, "project", false, "grava na pasta de skills do projeto atual")
+	},
+	"skill show": func(*flag.FlagSet, *opts) {},
+}
+
+func bindFlags(cmd string, fs *flag.FlagSet, o *opts) { flagBinders[cmd](fs, o) }
+
+// Commands lista cada comando e suas flags ("-c", "--json"), lidos das mesmas definições que os comandos usam.
+// O teste da skill confere com isto o que o SKILL.md cita.
+func Commands() map[string][]string {
+	out := make(map[string][]string, len(flagBinders))
+	for name, bind := range flagBinders {
+		fs := flag.NewFlagSet(name, flag.ContinueOnError)
+		bind(fs, &opts{})
+		flags := []string{}
+		fs.VisitAll(func(f *flag.Flag) {
+			if len(f.Name) == 1 {
+				flags = append(flags, "-"+f.Name)
+			} else {
+				flags = append(flags, "--"+f.Name)
+			}
+		})
+		out[name] = flags
+	}
+	return out
 }
 
 func (a *app) newFlagSet(name string) *flag.FlagSet {

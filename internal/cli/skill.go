@@ -1,0 +1,66 @@
+package cli
+
+import (
+	"fmt"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/Br3n0k/deployer/internal/buildinfo"
+	"github.com/Br3n0k/deployer/skill"
+)
+
+// skillHint avisa quando a skill instalada em Env.SkillDir é de uma versão mais antiga que o binário (design §7.9).
+// Não avisa em build sem semver (dev), sem skill instalada ou com versão ilegível; nunca muda o código de saída.
+func (a *app) skillHint(rep *report, jsonMode bool) {
+	cur := "v" + buildinfo.Version
+	if a.env.SkillDir == "" || !semver.IsValid(cur) {
+		return
+	}
+	v, ok := skill.InstalledVersion(a.env.SkillDir)
+	if !ok || !semver.IsValid("v"+v) || semver.Compare("v"+v, cur) >= 0 {
+		return
+	}
+	a.warn(rep, jsonMode, fmt.Sprintf("skill do deployer desatualizada (v%s); rode: deployer skill install", v))
+}
+
+func (a *app) cmdSkill(args []string) int {
+	if len(args) == 0 || (args[0] != "install" && args[0] != "show") {
+		fmt.Fprint(a.err, "uso: deployer skill install [--dir <raiz> | --project] | deployer skill show\n")
+		return 2
+	}
+	name := "skill " + args[0]
+	var o opts
+	f := a.newFlagSet(name)
+	bindFlags(name, f, &o)
+	if _, code, ok := a.parseCmd(f, args[1:], 0); !ok {
+		return code
+	}
+	if args[0] == "show" {
+		_, _ = a.out.Write(skill.Render(buildinfo.Version))
+		return 0
+	}
+	root := o.dir
+	switch {
+	case o.dir != "" && o.project:
+		fmt.Fprintln(a.err, "skill install: --dir e --project não combinam")
+		return 2
+	case o.project:
+		root = skill.ProjectDir()
+	case root == "":
+		root = a.env.SkillDir
+		if root == "" {
+			var err error
+			if root, err = skill.DefaultDir(); err != nil {
+				fmt.Fprintln(a.err, "erro: "+esc(err.Error()))
+				return 1
+			}
+		}
+	}
+	p, err := skill.Install(root, buildinfo.Version)
+	if err != nil {
+		fmt.Fprintln(a.err, "erro: "+esc(err.Error()))
+		return 1
+	}
+	fmt.Fprintln(a.out, esc(p))
+	return 0
+}

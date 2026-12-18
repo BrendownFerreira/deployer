@@ -1,0 +1,43 @@
+---
+name: deployer
+description: Use quando o usuário pedir para publicar, enviar ou sincronizar uma pasta do projeto com um servidor (SFTP, FTP ou pasta local) usando a CLI deployer.
+deployer-version: dev
+---
+
+# deployer
+
+O `deployer` espelha uma pasta local em um destino (SFTP, FTP ou pasta local). Tudo é configurado em `deployer.json`. Com `--json`, cada comando escreve um único objeto em stdout: `plan`, `result`, `warnings`, `update` e, em caso de erro, `error`.
+
+## 1. Configuração
+
+Procure `deployer.json` na raiz do projeto. Se não existir, rode `deployer init` e preencha o arquivo. Nunca escreva senha nem passphrase no arquivo: use `password_env` ou `passphrase_env` com o nome de uma variável de ambiente. Se o usuário passar a senha no chat, não a grave em lugar nenhum; peça para ele definir a variável.
+
+## 2. Validar
+
+Rode `deployer validate` antes de qualquer outra coisa. Se falhar (código 2), corrija o `deployer.json` e valide de novo.
+
+## 3. Planejar, mostrar, enviar
+
+1. Rode sempre `deployer plan <alvo> --json` primeiro. O plano não altera nada.
+2. Mostre ao usuário, antes de qualquer envio: `delete` (arquivos que serão apagados), `drift` (divergências: alterados no destino por fora do deployer, serão sobrescritos) e `untracked_overwritten` (arquivos do destino que o deployer não conhecia e serão sobrescritos). Os itens de `foreign` não são tocados, a menos que se use `--mirror`.
+3. Só depois, e com o usuário de acordo, rode `deployer push <alvo> --yes --json`. Sem `--yes` o push não roda em modo não interativo.
+4. Leia `result.failed`: se não estiver vazio, relate cada falha ao usuário.
+
+Nunca use `--mirror` (apaga também o que o deployer não enviou) nem `--accept-new-host` (aceita a chave de um servidor SFTP desconhecido) sem pedido explícito do usuário. Se o push falhar por host desconhecido, explique e pergunte.
+
+## 4. Códigos de saída
+
+| Código | Significa | O que fazer |
+|---|---|---|
+| 0 | Sucesso | Resuma o resultado ao usuário. |
+| 1 | Erro (rede, login, envio com falhas) | Leia `error` e `result.failed`. Não repita às cegas; corrija a causa. Depois de falha parcial, um novo `deployer push <alvo> --yes --json` continua de onde parou. |
+| 2 | Erro de configuração ou de uso | Rode `deployer validate`, corrija o `deployer.json` ou o comando. |
+| 3 | Alvo em uso (lock ocupado) | Outro push está rodando no alvo; a mensagem diz quem. Avise o usuário e aguarde. Nunca use `--force-unlock` sem perguntar ao usuário. |
+
+## 5. Entender uma exclusão ou permissão
+
+Antes de mudar `exclude` ou `permissions` no schema, rode `deployer explain <caminho>`. Ele mostra se o caminho está excluído, por qual regra, e a permissão final. Use `--target <alvo>` para incluir as regras de um alvo.
+
+## 6. Versão nova
+
+Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria. Depois de atualizar o binário, `deployer skill install` renova este arquivo.

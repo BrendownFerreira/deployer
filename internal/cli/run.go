@@ -37,10 +37,15 @@ const (
 // errFailed marca "houve falhas no push" (código 1): o detalhe já foi impresso e está em result.failed.
 var errFailed = errors.New("falhas durante o envio")
 
+// opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
 	cmd, target                                     string
 	yes, mirror, acceptNewHost, dryRun, forceUnlock bool
+	force, check                                    bool   // init --force, version --check
+	tname                                           string // explain --target
+	dir                                             string // skill install --dir
+	project                                         bool   // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -81,14 +86,7 @@ func lockedMsg(li state.LockInfo) string {
 func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	o := opts{cmd: cmd}
 	f := a.newFlagSet(cmd)
-	o.bind(f)
-	if cmd == "push" {
-		f.BoolVar(&o.yes, "yes", false, "não pergunta antes de aplicar")
-		f.BoolVar(&o.mirror, "mirror", false, "apaga também o que não é do deployer")
-		f.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
-		f.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
-		f.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
-	}
+	bindFlags(cmd, f, &o)
 	pos, code, ok := a.parseCmd(f, args, 1)
 	if !ok {
 		return code
@@ -98,6 +96,7 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 		o.cmd = "plan"
 	}
 	rep := newReport(o.cmd, o.target)
+	a.skillHint(rep, o.json)
 	// O aviso de versão roda em paralelo ao comando e nunca muda o código de saída (design §7.8).
 	uctx, cancel := context.WithCancel(ctx)
 	defer cancel()
