@@ -69,8 +69,18 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 			names = append(names, n)
 		}
 		sort.Strings(names)
+		if o.tname != "" {
+			_, err = cfg.Target(o.tname)
+		}
+		bad := cfg.TargetErrors() // regras de alvo com ${VAR} ausente não compilam; só o --target cobra
 		// o schema não pega glob inválido, defaults relativos nem regra negada: o plan pegaria
 		for _, n := range names {
+			if err != nil {
+				break
+			}
+			if bad[n] != nil {
+				continue
+			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config); err != nil {
 				err = fmt.Errorf("alvo %q: %w", n, err)
 				break

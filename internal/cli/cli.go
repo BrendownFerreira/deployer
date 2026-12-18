@@ -130,8 +130,11 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		o.bind(fs)
 		fs.BoolVar(&o.force, "force", false, "sobrescreve um arquivo existente")
 	},
-	"validate": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
-	"plan":     func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"validate": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.StringVar(&o.tname, "target", "", "alvo cujas variáveis de ambiente precisam existir")
+	},
+	"plan": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"push": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de aplicar")

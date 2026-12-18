@@ -721,3 +721,19 @@ func TestStdinFromNullDeviceIsNotTTY(t *testing.T) {
 		t.Fatalf("stdin de %s foi tratado como terminal", os.DevNull)
 	}
 }
+
+func TestValidateTargetVars(t *testing.T) {
+	f := setup(t, func(cfg, target map[string]any) {
+		target["path"] = "${DEP_VALIDATE_MISSING}"
+	})
+	if code, _, errs := run(t, false, "validate", "-c", f.cfg); code != 0 {
+		t.Fatalf("sem --target, variável ausente não é erro: %d %s", code, errs)
+	}
+	code, _, errs := run(t, false, "validate", "--target", "local", "-c", f.cfg)
+	if code != 2 || !strings.Contains(errs, "DEP_VALIDATE_MISSING") {
+		t.Fatalf("com --target: %d %s", code, errs)
+	}
+	if code, _, _ := run(t, false, "validate", "--target", "nope", "-c", f.cfg); code != 2 {
+		t.Fatalf("alvo inexistente: %d", code)
+	}
+}
