@@ -125,3 +125,53 @@ func TestInvalidValue(t *testing.T) {
 		t.Error("want error")
 	}
 }
+
+func TestStickyOther(t *testing.T) {
+	r := mustNew(t, &config.Permissions{Rules: []config.Rule{rule("d", "o+t")}}, nil)
+	if got := r.Mode("d", true); got != 0o1755 {
+		t.Errorf("got %04o", got)
+	}
+}
+
+func TestRejectNegation(t *testing.T) {
+	if _, err := New(&config.Permissions{Rules: []config.Rule{rule("!x", "0600")}}, nil); err == nil {
+		t.Error("want error")
+	}
+}
+
+func TestDefaultsMustBeOctal(t *testing.T) {
+	if _, err := New(&config.Permissions{Defaults: &config.ModePair{File: "g+w"}}, nil); err == nil {
+		t.Error("want error")
+	}
+}
+
+func TestOrderRootThenTarget(t *testing.T) {
+	// target defaults and rules still come before/after as per R8: defaults first, then root rules, then target rules.
+	r := mustNew(t,
+		&config.Permissions{Rules: []config.Rule{rule("a", "0600")}},
+		&config.Permissions{Defaults: &config.ModePair{File: "0640"}, Rules: []config.Rule{rule("a", "0666")}})
+	if got := r.Mode("a", false); got != 0o666 {
+		t.Errorf("target rule must win, got %04o", got)
+	}
+	if got := r.Mode("b", false); got != 0o640 {
+		t.Errorf("target defaults, got %04o", got)
+	}
+	r = mustNew(t,
+		&config.Permissions{Rules: []config.Rule{rule("a", "g+w")}},
+		&config.Permissions{Defaults: &config.ModePair{File: "0600"}})
+	if got := r.Mode("a", false); got != 0o620 {
+		t.Errorf("root rule after target defaults, got %04o", got)
+	}
+}
+
+func TestTrailingSlashObjectRule(t *testing.T) {
+	r := mustNew(t, &config.Permissions{Rules: []config.Rule{
+		{Pattern: "public/uploads/", Value: config.RuleValue{Dir: "2775", File: "0664"}},
+	}}, nil)
+	if got := r.Mode("public/uploads", true); got != 0o2775 {
+		t.Errorf("dir = %04o", got)
+	}
+	if got := r.Mode("public/uploads/f.png", false); got != 0o664 {
+		t.Errorf("child file = %04o", got)
+	}
+}

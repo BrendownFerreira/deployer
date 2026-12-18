@@ -59,11 +59,11 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 				if d.s == "" {
 					continue
 				}
-				o, err := parseOp(d.s)
+				n, err := parseOctal(d.s)
 				if err != nil {
-					return nil, fmt.Errorf("defaults: %w", err)
+					return nil, fmt.Errorf("defaults must be octal: %w", err)
 				}
-				*d.dst = o.apply(0)
+				*d.dst = n
 			}
 		}
 		if p.Preset != "" {
@@ -84,6 +84,9 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 
 func (r *Resolver) add(source string, rules []config.Rule) error {
 	for _, ru := range rules {
+		if strings.HasPrefix(ru.Pattern, "!") {
+			return fmt.Errorf("rule %q: negation is not supported in permission rules", ru.Pattern)
+		}
 		m, err := match.New([]string{ru.Pattern})
 		if err != nil {
 			return err
@@ -115,7 +118,8 @@ func pick(specific, both string) string {
 }
 
 // hit: the matcher always carries the built-in deployer.json and .git/ rules,
-// so only count a match decided by the rule's own pattern.
+// so only count a match decided by the rule's own pattern. Broad patterns
+// like *.json can still hit deployer.json; harmless, it is never uploaded.
 func (c compiled) hit(rel string, isDir bool) bool {
 	return c.m.Rule(rel, isDir) == c.pattern && c.m.Excluded(rel, isDir)
 }
@@ -151,13 +155,17 @@ func (r *Resolver) Explain(rel string, isDir bool) []Step {
 	return steps
 }
 
+func parseOctal(s string) (uint32, error) {
+	n, err := strconv.ParseUint(s, 8, 32)
+	if len(s) < 3 || strings.Trim(s, "01234567") != "" || err != nil || n > 0o7777 {
+		return 0, fmt.Errorf("invalid octal mode %q", s)
+	}
+	return uint32(n), nil
+}
+
 func parseOp(s string) (op, error) {
-	if len(s) >= 3 && strings.Trim(s, "01234567") == "" {
-		n, err := strconv.ParseUint(s, 8, 32)
-		if err != nil || n > 0o7777 {
-			return op{}, fmt.Errorf("invalid mode %q", s)
-		}
-		return op{s, func(uint32) uint32 { return uint32(n) }}, nil
+	if n, err := parseOctal(s); err == nil {
+		return op{s, func(uint32) uint32 { return n }}, nil
 	}
 	var fns []func(uint32) uint32
 	for _, clause := range strings.Split(s, ",") {
@@ -177,7 +185,7 @@ func parseOp(s string) (op, error) {
 			case 'g':
 				wmask |= 0o2070
 			case 'o':
-				wmask |= 0o0007
+				wmask |= 0o1007
 			case 'a':
 				wmask |= 0o7777
 			default:
