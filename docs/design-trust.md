@@ -63,7 +63,7 @@ No começo de `plan` e `push` (inclusive `--dry-run`), depois de ler o config e 
 | Config não sensível | segue |
 | Sensível e confiado (hash igual) | segue |
 | Sensível, não confiado, terminal e sem `--json` | mostra o resumo (§4.4) e pergunta `Confiar neste deployer.json? [s/N]`; `s` grava e segue, qualquer outra resposta sai com exit 2 |
-| Sensível, não confiado, sem terminal ou com `--json` | exit 2, erro `deployer.json não confiável: revise-o e rode deployer trust` |
+| Sensível, não confiado, sem terminal ou com `--json` | exit 2, erro `deployer.json não confiável: revise-o e rode deployer trust -c "<caminho>"` |
 
 O `--yes` não muda nenhuma linha da tabela.
 

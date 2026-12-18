@@ -102,8 +102,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		t := cfg.Targets[n]
 		g := TargetSummary{Name: n, Hooks: t.Hooks}
 		fields, _ := rawT[n].(map[string]any)
-		if t.PasswordEnv != "" { // manda o valor dessa variável como senha ao host
-			g.Vars = append(g.Vars, Var{"password_env", t.PasswordEnv})
+		// password_env manda o valor dessa variável como senha ao host; cru, nunca o expandido por Load
+		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
+			g.Vars = append(g.Vars, Var{"password_env", r})
 		}
 		if t.Type == "local" && t.Path != "" && !localInside(dir, derr, t.Path) {
 			g.LocalPathOutside = t.Path

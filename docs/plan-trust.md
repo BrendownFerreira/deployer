@@ -18,7 +18,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 - Hash: sha256 hexadecimal do arquivo inteiro com `\r\n` → `\n` (spec §4.2).
 - `trust.json` em `paths.StateDir()`: objeto `{ "<caminho absoluto limpo do deployer.json>": "<hash>" }`, gravado por temporário e rename, permissão `0600` (spec §4.2).
 - Portão em `plan` e `push` (inclusive `--dry-run`), antes de `cfg.Target`, de `hooks.local.before` e da conexão; `--yes` não passa por ele (spec §4.3).
-- Sem terminal ou com `--json`: exit 2 com a mensagem `deployer.json não confiável: revise-o e rode deployer trust -c <caminho>` (o erro passa por `config.ErrConfig`).
+- Sem terminal ou com `--json`: exit 2 com a mensagem `deployer.json não confiável: revise-o e rode deployer trust -c "<caminho>"` (o erro passa por `config.ErrConfig`).
 - Pergunta: `Confiar neste deployer.json? [s/N] `; aceita `s`, `sim`, `y`, `yes` (as mesmas do `Aplicar?`).
 - O resumo mostra os textos crus do arquivo (sem expandir `${VAR}`), cada um passado por `esc`. A origem de `files` aparece só no resumo (spec §4.4).
 - `deployer trust` não pergunta; JSON `{ "format": 1, "command": "trust", "config": "<caminho>", "sha256": "<hash>", "sensitive": true|false }`; config não sensível não grava (spec §4.5).

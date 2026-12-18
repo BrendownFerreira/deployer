@@ -160,12 +160,18 @@ func (a *app) gate(o opts, cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", config.ErrConfig, err)
 	}
-	dir, derr := paths.StateDir()
-	hash := trust.Hash(data)
-	if !sum.Sensitive || (derr == nil && trust.Trusted(dir, o.config, hash)) {
+	if !sum.Sensitive {
 		return nil
 	}
-	if a.env.IsTTY() && !o.json && derr == nil {
+	dir, derr := paths.StateDir()
+	if derr != nil {
+		return fmt.Errorf("%w: não encontrei a pasta de estado: %v", config.ErrConfig, derr)
+	}
+	hash := trust.Hash(data)
+	if trust.Trusted(dir, o.config, hash) {
+		return nil
+	}
+	if a.env.IsTTY() && !o.json {
 		printTrust(a.out, o.config, sum)
 		fmt.Fprint(a.out, "Confiar neste deployer.json? [s/N] ")
 		if !yes(a.line()) {
@@ -176,7 +182,7 @@ func (a *app) gate(o opts, cfg *config.Config) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c %s", config.ErrConfig, esc(o.config))
+	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c \"%s\"", config.ErrConfig, esc(o.config))
 }
 
 func (a *app) exec(ctx context.Context, o opts, rep *report) error {

@@ -199,3 +199,24 @@ func TestStoreKeyCase(t *testing.T) {
 		t.Fatal("caixa diferente não casou")
 	}
 }
+
+func TestAssessPasswordEnvRaw(t *testing.T) {
+	t.Setenv("ZPROBE_SECRET", "topsecretvalue")
+	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","password_env":"${ZPROBE_SECRET}"}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Targets) != 1 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", s), "topsecretvalue") {
+		t.Error("valor vazou")
+	}
+	if v := s.Targets[0].Vars; len(v) != 1 || v[0] != (Var{"password_env", "ZPROBE_SECRET"}) {
+		t.Errorf("vars = %+v", v)
+	}
+	// sem ${: o nome cru da variável de ambiente
+	cfg, data = load(t, "sub", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","password_env":"DEP_T_PW"}}}`)
+	s, _ = Assess(cfg, data)
+	if v := s.Targets[0].Vars; len(v) != 1 || v[0] != (Var{"password_env", "DEP_T_PW"}) {
+		t.Errorf("vars = %+v", v)
+	}
+}

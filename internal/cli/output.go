@@ -279,12 +279,6 @@ func waitUpdate(ch <-chan *update.Info) *update.Info {
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
-	if s.SourceOutside != "" {
-		fmt.Fprintf(w, "source fora da pasta do config: %s\n", esc(s.SourceOutside))
-	}
-	for _, v := range s.Vars {
-		fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))
-	}
 	for _, t := range s.Targets {
 		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
 		if t.LocalPathOutside != "" {
@@ -304,5 +298,11 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		for _, v := range t.Vars {
 			fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))
 		}
+	}
+	if s.SourceOutside != "" {
+		fmt.Fprintf(w, "source fora da pasta do config: %s\n", esc(s.SourceOutside))
+	}
+	for _, v := range s.Vars {
+		fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))
 	}
 }

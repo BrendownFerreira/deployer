@@ -143,3 +143,71 @@ func TestNotSensitiveNeedsNoTrust(t *testing.T) {
 		t.Fatal("trust.json criado para config não sensível")
 	}
 }
+
+func TestTrustSummaryShowsEverythingRaw(t *testing.T) {
+	t.Setenv("ZPROBE_HOST", "valorsecretohost")
+	t.Setenv("ZPROBE_PW", "valorsecretopw")
+	t.Setenv("ZPROBE_SRC", "valorsecretosrc")
+	f, _, env := hooksFx(t, map[string]any{"local": map[string]any{"before": []string{"echo antes"}}, "remote": map[string]any{"after": []string{"restart-svc"}}})
+	other := filepath.ToSlash(t.TempDir())
+	rawRewrite(t, f, func(cfg map[string]any) {
+		cfg["source"] = "../${ZPROBE_SRC}"
+		tg := cfg["targets"].(map[string]any)["local"].(map[string]any)
+		tg["host"], tg["password_env"] = "${ZPROBE_HOST}", "${ZPROBE_PW}"
+		tg["files"] = map[string]any{".env": "../segredos/prod.env"}
+		cfg["targets"].(map[string]any)["loc"] = map[string]any{"type": "local", "path": other + "/o"}
+	})
+	untrust(t)
+	code, out, errs := runIn(t, true, "n\n", env, "plan", "local", "-c", f.cfg)
+	if code != 2 {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	for _, want := range []string{"hooks.local.before: echo antes", "hooks.remote.after: restart-svc", ".env", "../segredos/prod.env",
+		"${ZPROBE_HOST} em host", "${ZPROBE_PW} em password_env", "${ZPROBE_SRC} em source", "alvo loc:", "path fora da pasta do config: " + other + "/o", "source fora da pasta do config:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sem %q em:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "em password_env") != 1 {
+		t.Errorf("password_env repetido:\n%s", out)
+	}
+	if i, j := strings.Index(out, "source fora"), strings.Index(out, "alvo "); i < j {
+		t.Errorf("as linhas de source vêm por último:\n%s", out)
+	}
+	for _, sec := range []string{"valorsecretohost", "valorsecretopw", "valorsecretosrc"} {
+		if strings.Contains(out+errs, sec) {
+			t.Errorf("valor %q vazou", sec)
+		}
+	}
+}
+
+func TestTrustTTYJSONFailsWithoutPrompt(t *testing.T) {
+	f, n, env := untrustedFx(t)
+	code, out, _ := runIn(t, true, "s\n", env, "plan", "local", "--json", "-c", f.cfg)
+	if e, _ := jsonOf(t, out)["error"].(string); code != 2 || !strings.Contains(e, "deployer trust") || strings.Contains(out, "Confiar") || *n != 0 {
+		t.Fatalf("código %d, Connect %d: %s", code, *n, out)
+	}
+}
+
+func TestTrustRecordFailureStops(t *testing.T) {
+	f, n, env := untrustedFx(t)
+	dir, _ := paths.StateDir()
+	if err := os.MkdirAll(filepath.Join(dir, "trust.json"), 0o755); err != nil { // Record não consegue ler nem gravar
+		t.Fatal(err)
+	}
+	code, _, errs := runIn(t, true, "s\n", env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 2 || *n != 0 {
+		t.Fatalf("código %d, Connect %d: %s", code, *n, errs)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "marker.txt")); err == nil {
+		t.Fatal("o hook rodou")
+	}
+}
+
+func TestTrustMessageQuotesPath(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	_, _, errs := runIn(t, false, "", env, "plan", "local", "-c", f.cfg)
+	if !strings.Contains(errs, `deployer trust -c "`+f.cfg+`"`) {
+		t.Fatalf("stderr: %s", errs)
+	}
+}
