@@ -2,17 +2,22 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Br3n0k/deployer/internal/buildinfo"
 	"github.com/Br3n0k/deployer/internal/config"
+	"github.com/Br3n0k/deployer/internal/plan"
 	"github.com/Br3n0k/deployer/internal/state"
+	"github.com/Br3n0k/deployer/internal/transport"
 )
 
 type fx struct{ src, dst, stateDir, cfg string }
@@ -255,5 +260,210 @@ func TestPushConfirmAndJSONError(t *testing.T) {
 	code, out2, _ := run(t, false, "plan", "naoexiste", "--json", "-c", f.cfg)
 	if m := jsonOf(t, out2); code != 2 || m["error"] == nil || m["plan"] != nil {
 		t.Fatalf("código %d: %s", code, out2)
+	}
+}
+
+// --- rodada de correções 1 ---
+
+type homeT struct {
+	transport.Transport
+	home string
+	err  error
+}
+
+func (h homeT) Home(context.Context) (string, error) { return h.home, h.err }
+
+func TestStateGuardContainment(t *testing.T) {
+	cases := []struct {
+		name      string
+		tg        config.Target
+		loc       state.Location
+		home      string
+		homeErr   error
+		wantRel   string
+		undecided bool
+	}{
+		{"absolutos", config.Target{Type: "sftp", Path: "/srv/app"}, state.Location{Remote: true, Dir: "/srv/app/.st/id"}, "", errors.New("sem home"), ".st/id", false},
+		{"ambos relativos", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "app/.st/id"}, "", errors.New("sem home"), ".st/id", false},
+		{"path relativo, estado absoluto, com home", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "/home/u/app/.st/id"}, "/home/u", nil, ".st/id", false},
+		{"estado relativo, path absoluto, com home", config.Target{Type: "sftp", Path: "/home/u/app"}, state.Location{Remote: true, Dir: "app/.st/id"}, "/home/u", nil, ".st/id", false},
+		{"fora de path", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "/home/u/.local/state/id"}, "/home/u", nil, "", false},
+		{"sem home: não decide", config.Target{Type: "ftp", Path: "app"}, state.Location{Remote: true, Dir: "/srv/state/id"}, "", transport.ErrUnsupported, "", true},
+		{"estado só na origem", config.Target{Type: "ftp", Path: "app"}, state.Location{Dir: "C:/Users/x/state/id"}, "", transport.ErrUnsupported, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g, und := newStateGuard(context.Background(), homeT{home: c.home, err: c.homeErr}, &c.tg, c.loc)
+			if g.rel != c.wantRel || und != c.undecided {
+				t.Fatalf("rel=%q undecided=%v, quer %q %v", g.rel, und, c.wantRel, c.undecided)
+			}
+		})
+	}
+}
+
+// R22: path e state_dir escritos em formas diferentes (relativo/absoluto) não podem esconder o estado do --mirror.
+func TestMirrorKeepsStateWithRelativePaths(t *testing.T) {
+	for _, c := range []struct{ name, path, state string }{
+		{"ambos relativos", "../dst", "../dst/.st"},
+		{"path relativo", "../dst", ""},
+		{"state relativo", "", "../dst/.st"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := setup(t, nil)
+			f = reconf(t, f, func(tg map[string]any) {
+				tg["path"], tg["state_dir"] = f.dst, f.dst+"/.st"
+				if c.path != "" {
+					tg["path"] = c.path
+				}
+				if c.state != "" {
+					tg["state_dir"] = c.state
+				}
+			})
+			if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+				t.Fatalf("código %d, stderr: %s", code, errs)
+			}
+			write(t, filepath.Join(f.dst, "estrangeiro.txt"), "x")
+			code, out, errs := run(t, false, "push", "local", "--mirror", "--dry-run", "--json", "-c", f.cfg)
+			if code != 0 {
+				t.Fatalf("código %d, stderr: %s", code, errs)
+			}
+			m := jsonOf(t, out)
+			if del := planList(t, m, "delete"); !slices.Equal(del, []string{"estrangeiro.txt"}) {
+				t.Fatalf("delete = %v", del)
+			}
+			if code, _, errs := run(t, false, "push", "local", "--mirror", "--yes", "-c", f.cfg); code != 0 {
+				t.Fatalf("código %d, stderr: %s", code, errs)
+			}
+			if mf, _ := filepath.Glob(filepath.Join(filepath.FromSlash(f.dst), ".st", "*", "manifest-*.json")); len(mf) < 2 {
+				t.Fatalf("histórico de manifestos apagado: %v", mf)
+			}
+		})
+	}
+}
+
+// Só a pasta do estado sai da listagem: o conteúdo irmão do projeto continua visível e o segundo plano é vazio.
+func TestSecondPlanEmptyWithStateInsideTarget(t *testing.T) {
+	for _, rel := range []string{"storage/deployer", ".local/state"} {
+		t.Run(rel, func(t *testing.T) {
+			f := setup(t, nil)
+			write(t, filepath.Join(f.src, "storage", "x.txt"), "x")
+			f = reconf(t, f, func(tg map[string]any) { tg["state_dir"] = f.dst + "/" + rel })
+			if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+				t.Fatalf("código %d, stderr: %s", code, errs)
+			}
+			for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--mirror", "--dry-run"}} {
+				code, out, errs := run(t, false, append(args, "--json", "-c", f.cfg)...)
+				if code != 0 {
+					t.Fatalf("código %d, stderr: %s", code, errs)
+				}
+				m := jsonOf(t, out)
+				for _, k := range []string{"mkdir", "upload", "chmod", "delete", "remove_dir", "drift", "foreign", "untracked_overwritten"} {
+					if v := m["plan"].(map[string]any)[k].([]any); len(v) != 0 {
+						t.Fatalf("%v: plan.%s = %v", args, k, v)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestEscapeControlRunes(t *testing.T) {
+	got := esc("a\x1b[2K\r\u0085\u202bb")
+	if !strings.Contains(got, `a\x1b[2K\x0d\x85`) {
+		t.Fatalf("esc = %q", got)
+	}
+	for _, r := range got {
+		if unicode.IsControl(r) {
+			t.Fatalf("sobrou controle em %q", got)
+		}
+	}
+	// o plano mostrado antes de "Aplicar?" não pode carregar o ESC do destino
+	var out, errb bytes.Buffer
+	a := &app{out: &out, err: &errb}
+	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, false)
+	a.warn(newReport("plan", "x"), false, "aviso com \x1b[31m")
+	a.finish(newReport("plan", "x"), global{}, errors.New("erro com \x1b[31m"))
+	if s := out.String() + errb.String(); strings.ContainsFunc(strings.ReplaceAll(s, "\n", ""), unicode.IsControl) || !strings.Contains(s, `ok.txt\x1b[2K`) {
+		t.Fatalf("saída com controle ou sem escape visível: %q", s)
+	}
+}
+
+func TestLockHostWithEscapeIsEscaped(t *testing.T) {
+	f := setup(t, nil)
+	cfg, _ := config.Load(f.cfg)
+	tg, _ := cfg.Target("local")
+	li, _ := json.Marshal(state.LockInfo{Host: "h\x1b[2Kfake", PID: 1, Time: time.Now().UTC(), Token: "x"})
+	write(t, filepath.Join(f.stateDir, state.TargetID(tg), "lock"), string(li))
+	code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg)
+	if code != 3 || strings.Contains(errs, "\x1b") || !strings.Contains(errs, `\x1b[2Kfake`) {
+		t.Fatalf("código %d, stderr %q", code, errs)
+	}
+}
+
+func TestPushJSONRequiresYes(t *testing.T) {
+	f := setup(t, nil)
+	var out, errb bytes.Buffer
+	env := Env{IsTTY: func() bool { return true }}
+	code := MainEnv([]string{"push", "local", "--json", "-c", f.cfg}, strings.NewReader("s\n"), &out, &errb, env)
+	m := jsonOf(t, out.String())
+	if code != 1 || !strings.Contains(m["error"].(string), "--yes") || strings.Contains(errb.String(), "Aplicar?") {
+		t.Fatalf("código %d\n%s\n%s", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "a.txt")); err == nil {
+		t.Fatal("enviou sem confirmação")
+	}
+}
+
+func TestScrubEverywhere(t *testing.T) {
+	const secret = "S3CRET"
+	// ponta a ponta: o caminho do destino é um arquivo, então o mkdir falha com o caminho (que contém o segredo) no erro
+	f := setup(t, nil)
+	bad := f.dst + "-" + secret
+	write(t, bad, "arquivo")
+	f = reconf(t, f, func(tg map[string]any) { tg["path"], tg["password_env"] = bad, "PW" })
+	var out, errb bytes.Buffer
+	env := Env{IsTTY: func() bool { return false }, Getenv: func(k string) string {
+		if k == "PW" {
+			return secret
+		}
+		return ""
+	}}
+	code := MainEnv([]string{"push", "local", "--yes", "--json", "-c", f.cfg}, strings.NewReader(""), &out, &errb, env)
+	if code != 1 || strings.Contains(out.String()+errb.String(), secret) {
+		t.Fatalf("código %d, vazou o segredo:\n%s\n%s", code, out.String(), errb.String())
+	}
+	failed := jsonOf(t, out.String())["result"].(map[string]any)["failed"].([]any)
+	if len(failed) == 0 || !strings.Contains(failed[0].(map[string]any)["error"].(string), "***") {
+		t.Fatalf("failed[].error sem a máscara: %s", out.String())
+	}
+	// unidade: aviso e erro final
+	var o2, e2 bytes.Buffer
+	a := &app{out: &o2, err: &e2, secrets: []string{secret}}
+	rep := newReport("push", "x")
+	a.warn(rep, false, "aviso com "+secret)
+	a.finish(rep, global{json: true}, errors.New("erro com "+secret))
+	if s := o2.String() + e2.String(); strings.Contains(s, secret) || !strings.Contains(rep.Warnings[0], "***") || !strings.Contains(rep.Error, "***") {
+		t.Fatalf("vazou: %s", s)
+	}
+}
+
+func TestPushEmptyPlanResultIsObject(t *testing.T) {
+	f := setup(t, nil)
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	code, out, _ := run(t, false, "push", "local", "--yes", "--json", "-c", f.cfg)
+	res, ok := jsonOf(t, out)["result"].(map[string]any)
+	if code != 0 || !ok || res["uploaded"] == nil || res["failed"] == nil {
+		t.Fatalf("código %d, result: %s", code, out)
+	}
+}
+
+func TestUsageErrorsStillPrintJSON(t *testing.T) {
+	for _, args := range [][]string{{"plan", "--json"}, {"plan", "x", "--nope", "--json"}, {"naoexiste", "--json"}} {
+		code, out, _ := run(t, false, args...)
+		if m := jsonOf(t, out); code != 2 || m["error"] == nil {
+			t.Fatalf("%v: código %d, stdout %s", args, code, out)
+		}
 	}
 }

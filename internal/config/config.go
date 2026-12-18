@@ -163,8 +163,19 @@ func Load(path string) (*Config, error) {
 	for name, t := range c.Targets {
 		t.Name = name
 		applyDefaults(t)
+		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
+			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
+		}
 	}
 	return c, nil
+}
+
+// resolve torna p absoluto a partir da pasta do config; "" e caminhos já absolutos ou com raiz ("/x", "\\x") ficam como estão.
+func (c *Config) resolve(p string) string {
+	if p == "" || filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return p
+	}
+	return filepath.Join(c.Dir, p)
 }
 
 func applyDefaults(t *Target) {

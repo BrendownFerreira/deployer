@@ -131,3 +131,23 @@ func TestFTPImplicitDefaultPort(t *testing.T) {
 		t.Fatalf("porta explícita deve valer: %v %+v", err, c)
 	}
 }
+
+func TestLocalPathsResolvedAgainstConfigDir(t *testing.T) {
+	c, err := Load(write(t, `{"targets":{
+	  "l":{"type":"local","path":"../dst","state_dir":"st"},
+	  "abs":{"type":"local","path":"/x/y"},
+	  "s":{"type":"sftp","host":"h","user":"u","path":"rel/app","state_dir":"rel/state"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Targets["l"]
+	if l.Path != filepath.Join(c.Dir, "..", "dst") || l.StateDir != filepath.Join(c.Dir, "st") {
+		t.Fatalf("local relativo: Path=%q StateDir=%q", l.Path, l.StateDir)
+	}
+	if got := c.Targets["abs"].Path; got != "/x/y" {
+		t.Fatalf("absoluto mudou: %q", got)
+	}
+	if s := c.Targets["s"]; s.Path != "rel/app" || s.StateDir != "rel/state" {
+		t.Fatalf("sftp deve ficar relativo ao login: %+v", s)
+	}
+}

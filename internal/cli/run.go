@@ -64,7 +64,7 @@ func (a *app) finish(rep *report, g global, err error) int {
 	if msg != "" {
 		msg = a.scrub(msg)
 		rep.Error = msg
-		fmt.Fprintln(a.err, "erro: "+msg)
+		fmt.Fprintln(a.err, "erro: "+esc(msg))
 	}
 	if g.json {
 		a.writeJSON(rep)
@@ -99,6 +99,20 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	return a.finish(rep, o.global, a.exec(ctx, o, rep))
 }
 
+// warn registra um aviso (sem duplicar, sem segredos) e, em modo texto, o imprime em stderr.
+func (a *app) warn(rep *report, jsonMode bool, msgs ...string) {
+	for _, m := range msgs {
+		m = a.scrub(m)
+		if slices.Contains(rep.Warnings, m) {
+			continue
+		}
+		rep.Warnings = append(rep.Warnings, m)
+		if !jsonMode {
+			fmt.Fprintln(a.err, "aviso: "+esc(m))
+		}
+	}
+}
+
 func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	cfg, err := config.Load(o.config)
 	if err != nil {
@@ -113,18 +127,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			a.secrets = append(a.secrets, a.env.Getenv(e))
 		}
 	}
-	warn := func(msgs ...string) {
-		for _, m := range msgs {
-			m = a.scrub(m)
-			if slices.Contains(rep.Warnings, m) {
-				continue
-			}
-			rep.Warnings = append(rep.Warnings, m)
-			if !o.json {
-				fmt.Fprintln(a.err, "aviso: "+m)
-			}
-		}
-	}
+	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	bad := func(err error) error { return fmt.Errorf("%w: %v", config.ErrConfig, err) }
 	m, err := match.New(cfg.Excludes(tg))
 	if err != nil {
@@ -163,6 +166,14 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if loc.Warning != "" {
 		warn(loc.Warning)
 	}
+	guard, undecided := newStateGuard(ctx, t, tg, loc)
+	if undecided {
+		const msg = "não dá para saber se a pasta de estado fica dentro de path (um é relativo e o destino não informa a home); use caminhos absolutos em path e state_dir"
+		if o.cmd == "push" && o.mirror {
+			return fmt.Errorf("%w: --mirror recusado: %s", config.ErrConfig, msg)
+		}
+		warn(msg)
+	}
 	if !t.Caps().MTime {
 		warn("a detecção de divergência neste alvo é só por tamanho (sem data de modificação)")
 	}
@@ -194,7 +205,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if err != nil {
 		return err
 	}
-	infos, err := t.List(ctx, tg.Path, pruner(m, tg, loc))
+	infos, err := t.List(ctx, tg.Path, guard.prune(m))
 	if err != nil {
 		return err
 	}
@@ -204,24 +215,27 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
+	guard.filter(&p)
 	rep.Plan = toJSONPlan(p)
 	if !o.json {
 		a.printPlan(o.target, p, o.verbose)
 	}
 	if o.cmd == "plan" || p.Empty() {
+		if o.cmd == "push" {
+			rep.Result = newResult(apply.Result{})
+		}
 		transportWarnings()
 		return nil
 	}
 
 	if !o.yes {
+		if o.json { // com --json o plano não é mostrado, então não há o que confirmar
+			return errors.New("push --json precisa de --yes")
+		}
 		if !a.env.IsTTY() {
 			return errors.New("push precisa de --yes quando não há terminal")
 		}
-		w := a.out
-		if o.json {
-			w = a.err // stdout é só o objeto JSON
-		}
-		fmt.Fprint(w, "Aplicar? [s/N] ")
+		fmt.Fprint(a.out, "Aplicar? [s/N] ")
 		line, _ := bufio.NewReader(a.in).ReadString('\n')
 		if !slices.Contains([]string{"s", "sim", "y", "yes"}, strings.ToLower(strings.TrimSpace(line))) {
 			return errors.New("cancelado")
@@ -230,7 +244,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 
 	progress := func(op, p string) {
 		if o.verbose && !o.json {
-			fmt.Fprintf(a.err, "%s %s\n", op, p)
+			fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
 		}
 	}
 	ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
@@ -238,11 +252,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	warn(ares.Warnings...)
 	transportWarnings()
 
-	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}}
-	for _, f := range ares.Failed {
-		res.Failed = append(res.Failed, jsonFailure{f.Path, f.Op, a.scrub(f.Err)})
-		fmt.Fprintf(a.err, "falha (%s) %s: %s\n", f.Op, f.Path, a.scrub(f.Err))
-	}
+	res := a.buildResult(ares)
 	rep.Result = res
 	if !o.json {
 		fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
@@ -278,29 +288,75 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	return nil
 }
 
-// pruner devolve o filtro da listagem do destino: exclude, restos de envio (*.deployer-tmp) e,
-// quando o estado mora dentro de tg.Path, a pasta do estado e as pastas acima dela
-// (sem isso o --mirror apagaria os manifestos e o lock).
-func pruner(m *match.Matcher, tg *config.Target, loc state.Location) func(string, bool) bool {
-	fold := func(s string) string { return s }
+// buildResult monta o result do JSON e imprime cada falha em stderr, sem segredos.
+func (a *app) buildResult(ares apply.Result) *jsonResult {
+	res := newResult(ares)
+	for i, f := range res.Failed {
+		res.Failed[i].Path, res.Failed[i].Err = a.scrub(f.Path), a.scrub(f.Err)
+		fmt.Fprintf(a.err, "falha (%s) %s: %s\n", esc(f.Op), esc(res.Failed[i].Path), esc(res.Failed[i].Err))
+	}
+	return res
+}
+
+func newResult(ares apply.Result) *jsonResult {
+	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}}
+	for _, f := range ares.Failed {
+		res.Failed = append(res.Failed, jsonFailure{f.Path, f.Op, f.Err})
+	}
+	return res
+}
+
+// stateGuard protege a pasta de estado quando ela mora dentro de tg.Path: fica fora da listagem
+// (senão o --mirror apagaria manifestos e lock) e as pastas acima dela, que nunca estão vazias de verdade,
+// saem de RemoveDir e Foreign do plano.
+type stateGuard struct {
+	rel  string // pasta do estado relativa a tg.Path; "" = fora de path
+	fold func(string) string
+}
+
+// newStateGuard decide a contenção. undecided: um lado é relativo, o outro absoluto e o destino não informa a home.
+func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target, loc state.Location) (g stateGuard, undecided bool) {
+	g.fold = func(s string) string { return s }
+	if !loc.Remote && tg.Type != "local" { // o estado local de um alvo remoto não está no destino
+		return g, false
+	}
 	root, dir := tg.Path, loc.Dir
 	if tg.Type == "local" {
 		root, dir = filepath.ToSlash(root), filepath.ToSlash(dir)
 		if runtime.GOOS == "windows" {
-			fold = strings.ToLower
+			g.fold = strings.ToLower
 		}
 	}
-	stateRel := ""
-	if loc.Remote || tg.Type == "local" { // o estado local de um alvo remoto não está no destino
-		if rel, ok := strings.CutPrefix(fold(path.Clean(dir)), strings.TrimSuffix(fold(path.Clean(root)), "/")+"/"); ok {
-			stateRel = rel
+	isAbs := func(p string) bool { return path.IsAbs(p) || filepath.IsAbs(filepath.FromSlash(p)) }
+	if isAbs(root) != isAbs(dir) {
+		home, err := t.Home(ctx)
+		if err != nil {
+			return g, true
+		}
+		if isAbs(root) {
+			dir = path.Join(home, dir)
+		} else {
+			root = path.Join(home, root)
 		}
 	}
+	if rel, ok := strings.CutPrefix(g.fold(path.Clean(dir)), strings.TrimSuffix(g.fold(path.Clean(root)), "/")+"/"); ok {
+		g.rel = rel
+	}
+	return g, false
+}
+
+// prune é o filtro da listagem do destino: exclude, restos de envio (*.deployer-tmp) e a pasta do estado.
+func (g stateGuard) prune(m *match.Matcher) func(string, bool) bool {
 	return func(rel string, dir bool) bool {
-		if strings.HasSuffix(rel, ".deployer-tmp") || m.Excluded(rel, dir) {
-			return true
-		}
-		f := fold(rel)
-		return stateRel != "" && (f == stateRel || strings.HasPrefix(stateRel, f+"/"))
+		return strings.HasSuffix(rel, ".deployer-tmp") || m.Excluded(rel, dir) || (g.rel != "" && g.fold(rel) == g.rel)
 	}
+}
+
+func (g stateGuard) filter(p *plan.Plan) {
+	if g.rel == "" {
+		return
+	}
+	notAncestor := func(s string) bool { return !strings.HasPrefix(g.rel, g.fold(s)+"/") }
+	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, func(s string) bool { return !notAncestor(s) })
+	p.Foreign = slices.DeleteFunc(p.Foreign, func(s string) bool { return !notAncestor(s) })
 }

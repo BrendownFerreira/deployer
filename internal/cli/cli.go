@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -70,6 +72,7 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	go func() { <-ctx.Done(); stop() }() // 1º Ctrl-C cancela com calma; o 2º volta ao comportamento padrão do Go
 	rest := args[1:]
 	switch args[0] {
 	case "init":
@@ -89,6 +92,7 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return 0
 	}
 	fmt.Fprintf(stderr, "comando desconhecido %q\n%s", args[0], usage)
+	a.usageJSON(args, "comando desconhecido: "+args[0])
 	return 2
 }
 
@@ -136,10 +140,26 @@ func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, 
 	case errors.Is(err, flag.ErrHelp):
 		return nil, 0, false
 	case err != nil:
+		a.usageJSON(append([]string{fs.Name()}, args...), err.Error())
 		return nil, 2, false
 	case len(pos) != wantPos:
-		fmt.Fprintf(a.err, "%s espera %d argumento(s), recebeu %d\n", fs.Name(), wantPos, len(pos))
+		msg := fmt.Sprintf("%s espera %d argumento(s), recebeu %d", fs.Name(), wantPos, len(pos))
+		fmt.Fprintln(a.err, msg)
+		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false
 	}
 	return pos, 0, true
+}
+
+// usageJSON mantém a promessa de --json (um objeto em stdout) também para erro de uso.
+// args[0] é o comando; a presença de --json é lida do texto porque o parse pode ter falhado antes dela.
+func (a *app) usageJSON(args []string, msg string) {
+	if !slices.ContainsFunc(args[1:], func(s string) bool {
+		return s == "--json" || s == "-json" || strings.HasPrefix(s, "--json=") || strings.HasPrefix(s, "-json=")
+	}) {
+		return
+	}
+	rep := newReport(args[0], "")
+	rep.Error = a.scrub(msg)
+	a.writeJSON(rep)
 }

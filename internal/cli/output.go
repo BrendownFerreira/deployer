@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/Br3n0k/deployer/internal/manifest"
 	"github.com/Br3n0k/deployer/internal/plan"
@@ -86,7 +87,7 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 			fmt.Fprintf(a.out, "  ... e mais %d (use -v para listar tudo)\n", len(items)-listLimit)
 			break
 		}
-		fmt.Fprintf(a.out, "  %s %s\n", mark, it)
+		fmt.Fprintf(a.out, "  %s %s\n", mark, esc(it))
 	}
 }
 
@@ -96,7 +97,7 @@ func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
 		first = " (primeiro deploy)"
 	}
 	fmt.Fprintf(a.out, "Plano para %s%s: enviar %d, apagar %d, chmod %d, pastas novas %d, pastas a remover %d, divergências %d, estrangeiros %d, sobrescritos não rastreados %d\n",
-		target, first, len(p.Upload), len(p.Delete), len(p.Chmod), len(p.Mkdir), len(p.RemoveDir), len(p.Drift), len(p.Foreign), len(p.UntrackedOverwritten))
+		esc(target), first, len(p.Upload), len(p.Delete), len(p.Chmod), len(p.Mkdir), len(p.RemoveDir), len(p.Drift), len(p.Foreign), len(p.UntrackedOverwritten))
 	a.section("Divergências (alterados no destino, serão sobrescritos)", "!", p.Drift, verbose)
 	a.section("Pastas novas", "+", p.Mkdir, verbose)
 	a.section("Enviar", "+", p.Upload, verbose)
@@ -112,6 +113,26 @@ func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
 	if p.Empty() {
 		fmt.Fprintln(a.out, "Nada a fazer.")
 	}
+}
+
+// esc troca caracteres de controle (ESC, CR, C1...) por \xNN ou \uNNNN: caminhos e erros do destino
+// não podem reescrever o terminal nem forjar linhas do plano antes de "Aplicar?".
+func esc(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case !unicode.IsControl(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 func (a *app) scrub(s string) string {
