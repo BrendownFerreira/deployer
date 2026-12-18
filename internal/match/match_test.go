@@ -62,3 +62,55 @@ func TestNewEmpty(t *testing.T) {
 		}
 	}
 }
+
+// C6: detalhes do gitignore. "#" no começo é comentário, espaços finais sem "\" caem,
+// e "**" sozinho exclui tudo abaixo da raiz.
+func TestGitignoreDetails(t *testing.T) {
+	tests := []struct {
+		pats  []string
+		rel   string
+		isDir bool
+		want  bool
+	}{
+		{[]string{"#a.txt"}, "a.txt", false, false},
+		{[]string{"#a.txt"}, "#a.txt", false, false},
+		{[]string{`\#a.txt`}, "#a.txt", false, true},
+		{[]string{`\!a.txt`}, "!a.txt", false, true},
+		{[]string{"*.log  "}, "x.log", false, true},
+		{[]string{`a\ `}, "a ", false, true},
+		{[]string{`a\ `}, "a", false, false},
+		{[]string{"**"}, "x", false, true},
+		{[]string{"**"}, "d/e/f.txt", false, true},
+		{[]string{"**"}, "d", true, true},
+		{[]string{"/**"}, "d/e", false, true},
+	}
+	for _, tc := range tests {
+		m, err := New(tc.pats)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.pats, err)
+		}
+		if got := m.Excluded(tc.rel, tc.isDir); got != tc.want {
+			t.Errorf("%q %q dir=%v: got %v, want %v", tc.pats, tc.rel, tc.isDir, got, tc.want)
+		}
+	}
+	if _, err := New([]string{"   "}); err == nil {
+		t.Error(`"   " deveria ser padrão vazio`)
+	}
+}
+
+// Literal ancora um caminho na raiz e escapa os curingas: o arquivo de config passado com -c
+// pode ter "[" ou "*" no nome.
+func TestLiteral(t *testing.T) {
+	for _, rel := range []string{"conf/prod [1].json", "a*b?.json", "{x}.json", "#c.json", "!d.json", "e .json"} {
+		m, err := New([]string{Literal(rel)})
+		if err != nil {
+			t.Fatalf("%q: %v", rel, err)
+		}
+		if !m.Excluded(rel, false) {
+			t.Errorf("%q não excluído pelo padrão %q", rel, Literal(rel))
+		}
+		if m.Excluded("sub/"+rel, false) || m.Excluded("conf/prod 1.json", false) || m.Excluded("aXbY.json", false) {
+			t.Errorf("%q excluiu demais", Literal(rel))
+		}
+	}
+}

@@ -18,14 +18,22 @@ type rule struct {
 // Matcher decides whether a relative path is excluded.
 type Matcher struct{ rules []rule }
 
-// New compiles patterns. Gitignore escapes (\#, \!) and trailing-space trimming are not supported. deployer.json and .git/ are always excluded first.
+// New compiles patterns. As in gitignore, a pattern starting with "#" is a comment, unescaped
+// trailing spaces are dropped, and "\#", "\!" and "\ " match those characters literally.
+// deployer.json and .git/ are always excluded first.
 func New(patterns []string) (*Matcher, error) {
 	all := append([]string{"/deployer.json", ".git/"}, patterns...)
 	m := &Matcher{}
 	for i, p := range all {
 		i -= 2 // index counts only the user's patterns
+		if strings.HasPrefix(p, "#") {
+			continue
+		}
 		r := rule{raw: p}
 		g := p
+		for strings.HasSuffix(g, " ") && !strings.HasSuffix(g, `\ `) {
+			g = g[:len(g)-1]
+		}
 		if strings.HasPrefix(g, "!") {
 			r.negate, g = true, g[1:]
 		}
@@ -35,7 +43,7 @@ func New(patterns []string) (*Matcher, error) {
 		if strings.Trim(g, "/") == "" {
 			return nil, fmt.Errorf("invalid pattern #%d %q: empty", i, p)
 		}
-		if strings.Contains(g, "/") {
+		if strings.Contains(g, "/") || g == "**" { // "**" alone: everything below the root
 			g = strings.TrimPrefix(g, "/")
 		} else {
 			g = "**/" + g
@@ -47,6 +55,19 @@ func New(patterns []string) (*Matcher, error) {
 		m.rules = append(m.rules, r)
 	}
 	return m, nil
+}
+
+// Literal returns a pattern that excludes exactly rel (slash-separated, relative to the root).
+func Literal(rel string) string {
+	var b strings.Builder
+	b.WriteByte('/')
+	for i, c := range rel {
+		if strings.ContainsRune(`\*?[]{}`, c) || (c == ' ' && i == len(rel)-1) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 // decide applies the last matching rule to rel only (no parent check).
