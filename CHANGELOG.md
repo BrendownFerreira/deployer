@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `deploys.log` lines carry `hooks` and `hooks_ok`; `ok` also requires `hooks_ok`.
 - Example config `docs/examples/node-hooks.json`, and a rule in the agent guide: read `plan.hooks` before `push`, never add hooks or `files` unasked.
 
+### Notes
+
+- Downgrading to v0.1.0 after using `files` is unsafe: v0.1.0 ignores the `files` flag in the manifest, so a `push --mirror` could delete those destinations.
+- Target fields now expand `${VAR}`, and `$$` is the escape for a literal `$`. A target `exclude` such as `*.$$$` now means `*.$$` (the root `exclude` is not expanded).
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
