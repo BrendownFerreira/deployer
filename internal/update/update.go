@@ -16,12 +16,12 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/Br3n0k/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 )
 
 const (
-	endpoint    = "https://api.github.com/repos/Br3n0k/deployer/releases/latest"
-	urlPrefix   = "https://github.com/Br3n0k/deployer/"
+	endpoint    = "https://api.github.com/repos/BrendownFerreira/deployer/releases/latest"
+	urlPrefix   = "https://github.com/BrendownFerreira/deployer/"
 	fallbackURL = urlPrefix + "releases/latest"
 	cacheTTL    = 24 * time.Hour
 	maxBody     = 1 << 20

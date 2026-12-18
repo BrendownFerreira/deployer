@@ -3,7 +3,7 @@
 `deployer.json` sits at the root of the project you deploy. The machine-readable schema is [`schema/deployer.schema.json`](../schema/deployer.schema.json); put this line at the top of the file and most editors will validate and autocomplete it:
 
 ```json
-"$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json"
+"$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json"
 ```
 
 The schema is strict: **an unknown field is an error**, which catches typos. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule; an invalid file exits with code 2.
@@ -142,7 +142,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "source": ".",
   "exclude": [".git/", "node_modules/", ".env", "storage/logs/*"],
   "permissions": { "preset": "laravel" },

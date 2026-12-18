@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/Br3n0k/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/config"
 )
 
 var defaultKeyNames = []string{"id_ed25519", "id_ecdsa", "id_rsa"}

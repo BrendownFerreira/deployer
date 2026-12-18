@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/apply"
-	"github.com/Br3n0k/deployer/internal/buildinfo"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/update"
-	"github.com/Br3n0k/deployer/schema"
-	"github.com/Br3n0k/deployer/skill"
+	"github.com/BrendownFerreira/deployer/internal/apply"
+	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/update"
+	"github.com/BrendownFerreira/deployer/schema"
+	"github.com/BrendownFerreira/deployer/skill"
 )
 
 func setVersion(t *testing.T, v string) {

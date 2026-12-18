@@ -20,9 +20,9 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/transport/contract"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/contract"
 )
 
 var bg = context.Background()

@@ -4,7 +4,7 @@ project_name: deployer
 before:
   hooks:
     # SKILL.md do release com a versão no frontmatter (o do repositório diz "dev"); build/ fica fora do dist
-    - sh -c 'mkdir -p build && go run -ldflags "-X github.com/Br3n0k/deployer/internal/buildinfo.Version={{ .Version }}" ./cmd/deployer skill show > build/SKILL.md'
+    - sh -c 'mkdir -p build && go run -ldflags "-X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{ .Version }}" ./cmd/deployer skill show > build/SKILL.md'
 
 builds:
   - main: ./cmd/deployer
@@ -14,7 +14,7 @@ builds:
     goos: [windows, linux, darwin]
     goarch: [amd64, arm64]
     ldflags:
-      - -s -w -X github.com/Br3n0k/deployer/internal/buildinfo.Version={{.Version}} -X github.com/Br3n0k/deployer/internal/buildinfo.Commit={{.ShortCommit}} -X github.com/Br3n0k/deployer/internal/buildinfo.Date={{.Date}}
+      - -s -w -X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{.Version}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Commit={{.ShortCommit}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Date={{.Date}}
 
 archives:
   - formats: [tar.gz]

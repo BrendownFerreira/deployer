@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Br3n0k/deployer/schema"
+	"github.com/BrendownFerreira/deployer/schema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

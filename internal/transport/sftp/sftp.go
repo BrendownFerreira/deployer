@@ -20,8 +20,8 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 // Options ajusta o Dial. Os zeros são os padrões de produção; os campos existem para teste e para flags.

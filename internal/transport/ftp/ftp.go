@@ -24,8 +24,8 @@ import (
 
 	"github.com/jlaffaye/ftp"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 // Options ajusta o Dial. Os zeros são os padrões de produção. Não existe opção para

@@ -55,7 +55,7 @@ Fica na raiz do projeto de origem. Exemplo:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "source": ".",
   "exclude": [
     ".git/",
@@ -285,10 +285,10 @@ O arquivo `lock` no estado (§6.1) contém a máquina, o PID e o horário. Um se
 
 ### 7.8 Aviso de versão nova
 
-- No máximo uma vez a cada 24 h, o deployer consulta a última release em `https://api.github.com/repos/Br3n0k/deployer/releases/latest`. O resultado fica em cache em `<pasta de cache do usuário>/deployer/update.json`.
+- No máximo uma vez a cada 24 h, o deployer consulta a última release em `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest`. O resultado fica em cache em `<pasta de cache do usuário>/deployer/update.json`.
 - A consulta roda em paralelo ao comando, com timeout de 2 s. **Nunca atrasa nem derruba o deploy:** se não terminou a tempo ou falhou, ela é ignorada em silêncio e tenta de novo na próxima execução.
 - Se existe versão maior (semver), ao final da saída:
-  - Texto, em stderr: `deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/Br3n0k/deployer/releases/tag/v1.4.0`
+  - Texto, em stderr: `deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0`
   - `--json`: um campo `"update": { "current": "1.2.0", "latest": "1.4.0", "url": "..." }`, para um agente detectar e avisar o usuário.
 - Desligar: variável `DEPLOYER_NO_UPDATE_CHECK=1`. A consulta também é pulada quando `CI` está definida e em builds sem versão (`dev`).
 - Privacidade: a única informação enviada é a própria requisição ao GitHub. Nada do projeto ou do destino sai da máquina. O README documenta isso.
@@ -358,4 +358,4 @@ A interface de transporte é pequena: `Stat`, `List` (recursivo, com função de
 
 - Idioma do README e das docs: **só inglês**. As mensagens do binário e a skill continuam em português.
 - Licença: **GPL-3.0**.
-- Canais de instalação além do download pelo GitHub Releases: **só `go install`** (`go install github.com/Br3n0k/deployer/cmd/deployer@latest`). Sem Scoop, Homebrew ou script de instalação.
+- Canais de instalação além do download pelo GitHub Releases: **só `go install`** (`go install github.com/BrendownFerreira/deployer/cmd/deployer@latest`). Sem Scoop, Homebrew ou script de instalação.

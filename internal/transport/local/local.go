@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 type local struct{ caps transport.Caps }

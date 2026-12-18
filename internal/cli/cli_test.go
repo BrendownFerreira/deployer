@@ -16,12 +16,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Br3n0k/deployer/internal/buildinfo"
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/state"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/update"
+	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/state"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
 type fx struct{ src, dst, stateDir, cfg string }
@@ -517,7 +517,7 @@ func TestUsageErrorsStillPrintJSON(t *testing.T) {
 func updEnv(t *testing.T, latest string) Env {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://github.com/Br3n0k/deployer/releases/tag/%s"}`, latest, latest)
+		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://github.com/BrendownFerreira/deployer/releases/tag/%s"}`, latest, latest)
 	}))
 	t.Cleanup(srv.Close)
 	prev := buildinfo.Version
@@ -542,7 +542,7 @@ func TestJSONHasUpdate(t *testing.T) {
 		t.Fatalf("code %d", code)
 	}
 	u, _ := jsonOf(t, out)["update"].(map[string]any)
-	if u["current"] != "1.2.0" || u["latest"] != "1.4.0" || u["url"] != "https://github.com/Br3n0k/deployer/releases/tag/v1.4.0" {
+	if u["current"] != "1.2.0" || u["latest"] != "1.4.0" || u["url"] != "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" {
 		t.Fatalf("update: %v", u)
 	}
 }
@@ -550,7 +550,7 @@ func TestJSONHasUpdate(t *testing.T) {
 func TestTextUpdateNoticeOnStderr(t *testing.T) {
 	f := setup(t, nil)
 	code, out, errb := runEnv(updEnv(t, "v1.4.0"), "plan", "local", "-c", f.cfg)
-	want := "deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/Br3n0k/deployer/releases/tag/v1.4.0\n"
+	want := "deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0\n"
 	if code != 0 || !strings.HasSuffix(errb, want) || strings.Contains(out, "disponível") {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errb)
 	}

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/match"
-	"github.com/Br3n0k/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/perm"
 )
 
 func write(t *testing.T, root, rel, content string) string {

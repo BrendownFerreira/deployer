@@ -3,7 +3,7 @@ package perm
 import (
 	"testing"
 
-	"github.com/Br3n0k/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/config"
 )
 
 func rule(p, v string) config.Rule { return config.Rule{Pattern: p, Value: config.RuleValue{Both: v}} }

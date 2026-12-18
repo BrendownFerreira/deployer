@@ -1,4 +1,4 @@
-module github.com/Br3n0k/deployer
+module github.com/BrendownFerreira/deployer
 
 go 1.27.4
 

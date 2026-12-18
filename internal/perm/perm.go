@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/match"
 )
 
 // presets are named rule lists; user rules come after and can override them.

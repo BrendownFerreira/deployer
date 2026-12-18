@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/transport/local"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
 )
 
 // flaky injeta falhas e mede o paralelismo; o resto vai para o transporte local.

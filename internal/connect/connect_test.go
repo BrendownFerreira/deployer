@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Br3n0k/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/config"
 )
 
 func TestOpenLocal(t *testing.T) {

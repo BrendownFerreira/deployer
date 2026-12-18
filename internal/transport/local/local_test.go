@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/transport/contract"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/contract"
 )
 
 func TestContract(t *testing.T) {

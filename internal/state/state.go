@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/paths"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/transport/local"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
 )
 
 const (

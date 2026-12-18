@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/Br3n0k/deployer/internal/update"
-	"github.com/Br3n0k/deployer/skill"
+	"github.com/BrendownFerreira/deployer/internal/update"
+	"github.com/BrendownFerreira/deployer/skill"
 )
 
 // Env reúne o que os testes precisam trocar; campos nil recebem o valor real.

@@ -7,9 +7,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/update"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
 // report é o objeto JSON único de --json (design §7.7, "format": 1). Error só aparece quando o comando falha.

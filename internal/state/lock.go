@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 const (

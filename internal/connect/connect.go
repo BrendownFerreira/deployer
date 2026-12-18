@@ -5,11 +5,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/transport/ftp"
-	"github.com/Br3n0k/deployer/internal/transport/local"
-	"github.com/Br3n0k/deployer/internal/transport/sftp"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/ftp"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
+	"github.com/BrendownFerreira/deployer/internal/transport/sftp"
 )
 
 // Open devolve o transporte de tg. A raiz do alvo é tg.Path, usada pelo chamador;

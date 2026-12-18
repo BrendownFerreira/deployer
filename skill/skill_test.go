@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Br3n0k/deployer/internal/cli"
-	"github.com/Br3n0k/deployer/skill"
+	"github.com/BrendownFerreira/deployer/internal/cli"
+	"github.com/BrendownFerreira/deployer/skill"
 )
 
 func TestRenderVersion(t *testing.T) {

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/buildinfo"
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/match"
-	"github.com/Br3n0k/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/perm"
 )
 
 //go:embed example.json

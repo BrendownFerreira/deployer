@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 // Opts ajusta a suíte para servidores que não cumprem tudo (ex.: o handler em memória do sftp).

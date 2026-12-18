@@ -16,17 +16,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/apply"
-	"github.com/Br3n0k/deployer/internal/buildinfo"
-	"github.com/Br3n0k/deployer/internal/config"
-	"github.com/Br3n0k/deployer/internal/connect"
-	"github.com/Br3n0k/deployer/internal/match"
-	"github.com/Br3n0k/deployer/internal/paths"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/scan"
-	"github.com/Br3n0k/deployer/internal/state"
-	"github.com/Br3n0k/deployer/internal/transport"
-	"github.com/Br3n0k/deployer/internal/update"
+	"github.com/BrendownFerreira/deployer/internal/apply"
+	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/connect"
+	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/scan"
+	"github.com/BrendownFerreira/deployer/internal/state"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
 const (

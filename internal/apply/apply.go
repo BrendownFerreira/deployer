@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/plan"
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 // Operações de Failure.Op e de Progress. "skip" é um item que nem foi tentado porque a pasta dele não foi criada.

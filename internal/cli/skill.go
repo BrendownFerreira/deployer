@@ -5,8 +5,8 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/Br3n0k/deployer/internal/buildinfo"
-	"github.com/Br3n0k/deployer/skill"
+	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/skill"
 )
 
 // skillHint avisa quando a skill instalada em Env.SkillDir é de uma versão mais antiga que o binário (design §7.9).

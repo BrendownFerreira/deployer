@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 var t0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

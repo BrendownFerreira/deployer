@@ -18,7 +18,7 @@ Pick one of two ways.
 
 ### Download a release
 
-Each [GitHub release](https://github.com/Br3n0k/deployer/releases) carries one archive per platform, plus `checksums.txt` (SHA-256):
+Each [GitHub release](https://github.com/BrendownFerreira/deployer/releases) carries one archive per platform, plus `checksums.txt` (SHA-256):
 
 | Platform | Archive |
 |---|---|
@@ -67,7 +67,7 @@ Open a new terminal (the change does not reach terminals that are already open) 
 With Go 1.27.4 or newer:
 
 ```sh
-go install github.com/Br3n0k/deployer/cmd/deployer@latest
+go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
 ```
 
 The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it, and `deployer version --check` only prints the warning `consulta da última versão falhou: versão "dev" não é comparável` ("version \"dev\" cannot be compared") and exits 0.
@@ -319,14 +319,14 @@ For agents and scripts, the useful parts are `--json` and the exit codes. See [d
 When you run `plan` or `push`, `deployer` checks in the background whether a newer release exists, and prints one line to stderr after the command finishes:
 
 ```
-deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/Br3n0k/deployer/releases/tag/v1.4.0
+deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0
 ```
 
 ("v1.4.0 available (you use v1.2.0)".) With `--json` it is the `update` field of the report instead. `deployer` never updates itself: the notice carries the link, and you update by hand.
 
 What the check does, exactly:
 
-- **What is sent:** one `GET` to `https://api.github.com/repos/Br3n0k/deployer/releases/latest` with the header `User-Agent: deployer/<version>`. Nothing about your project, your targets or your files is sent. Like any HTTPS request, GitHub also sees your IP address.
+- **What is sent:** one `GET` to `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest` with the header `User-Agent: deployer/<version>`. Nothing about your project, your targets or your files is sent. Like any HTTPS request, GitHub also sees your IP address.
 - **How often:** a successful answer is cached for 24 hours, so the request is made at most once a day. The cache file is `<user cache folder>/deployer/update.json` (Windows `%LocalAppData%\deployer\`, macOS `~/Library/Caches/deployer/`, Linux `$XDG_CACHE_HOME/deployer/` or `~/.cache/deployer/`).
 - **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded.
 - **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary is not a release build (version `dev`, as with `go install`).

@@ -15,9 +15,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Br3n0k/deployer/internal/manifest"
-	"github.com/Br3n0k/deployer/internal/match"
-	"github.com/Br3n0k/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
+	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/zeebo/xxh3"
 )
 

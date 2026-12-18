@@ -20,7 +20,7 @@ A CLI usa só a stdlib `flag` e orquestra: config → scan → conectar → esta
 
 ## Restrições globais
 
-- Módulo: `github.com/Br3n0k/deployer`. Binário: `deployer`. `CGO_ENABLED=0`.
+- Módulo: `github.com/BrendownFerreira/deployer`. Binário: `deployer`. `CGO_ENABLED=0`.
 - Plataformas de release: `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`.
 - Sem rastro de IA: nenhum `CLAUDE.md`, `AGENTS.md`, `.claude/` ou `.agents/` no repositório, e nenhuma linha `Co-Authored-By` ou rodapé de ferramenta em commits e PRs. A exceção é `skill/SKILL.md` (§7.9), que é produto.
 - Caminhos relativos sempre com `/`, no manifesto, no plano e na saída.
@@ -54,7 +54,7 @@ Situações que o design implica mas que nenhum teste "natural" cobriria. Cada u
   - `buildinfo.Version`, `buildinfo.Commit`, `buildinfo.Date`: `string` com valores padrão `"dev"`, `""`, `""`, preenchidos por `-ldflags -X`.
   - `func buildinfo.String() string`: devolve `"deployer <Version> (<Commit>, <Date>)"`, ou `"deployer dev"` quando `Commit` está vazio.
 
-- [ ] **Passo 1:** `go mod init github.com/Br3n0k/deployer`. O `.gitignore` contém `/dist/` e `/deployer` e `/deployer.exe`.
+- [ ] **Passo 1:** `go mod init github.com/BrendownFerreira/deployer`. O `.gitignore` contém `/dist/` e `/deployer` e `/deployer.exe`.
 - [ ] **Passo 2: teste que falha**
 
 ```go
@@ -655,7 +655,7 @@ type Info struct{ Current, Latest, URL string } // json "current","latest","url"
 type Checker struct {
 	Endpoint string; CacheFile string; Client *http.Client; Now func() time.Time; Getenv func(string) string
 }
-func Default() *Checker // Endpoint https://api.github.com/repos/Br3n0k/deployer/releases/latest; CacheFile paths.CacheDir()/update.json
+func Default() *Checker // Endpoint https://api.github.com/repos/BrendownFerreira/deployer/releases/latest; CacheFile paths.CacheDir()/update.json
 func (c *Checker) Start(ctx context.Context, current string) <-chan *Info // fecha sem valor quando não há novidade, quando pulou ou quando falhou
 func (c *Checker) Check(ctx context.Context, current string) (*Info, error) // usado por `version --check`, ignora o cache
 ```
@@ -715,7 +715,7 @@ func InstalledVersion(rootDir string) (string, bool)
 
 - No GoReleaser:
   - `builds` com `CGO_ENABLED=0`, `goos` [windows, linux, darwin] e `goarch` [amd64, arm64];
-  - `ldflags`: `-s -w -X github.com/Br3n0k/deployer/internal/buildinfo.Version={{.Version}} -X ...Commit={{.ShortCommit}} -X ...Date={{.Date}}`;
+  - `ldflags`: `-s -w -X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{.Version}} -X ...Commit={{.ShortCommit}} -X ...Date={{.Date}}`;
   - `archives` em zip no Windows e tar.gz nos demais;
   - `checksum`;
   - `release.extra_files` com `skill/SKILL.md` e `schema/deployer.schema.json`.

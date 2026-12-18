@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "source": "dist",
   "exclude": [
     "*.map",

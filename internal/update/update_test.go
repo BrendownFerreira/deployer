@@ -39,7 +39,7 @@ func release(tag, url string) string {
 	return string(b)
 }
 
-const goodURL = "https://github.com/Br3n0k/deployer/releases/tag/v1.4.0"
+const goodURL = "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0"
 
 func checker(t *testing.T, s *srv, env map[string]string) *Checker {
 	t.Helper()
@@ -181,7 +181,7 @@ func TestUntrustedRelease(t *testing.T) {
 		"tag vazia":      {`{}`, "", false},
 		"json quebrado":  {`<html>`, "", false},
 		"url estranha":   {release("v1.4.0", "https://evil.example/x"), fallbackURL, true},
-		"url sem https":  {release("v1.4.0", "http://github.com/Br3n0k/deployer/x"), fallbackURL, true},
+		"url sem https":  {release("v1.4.0", "http://github.com/BrendownFerreira/deployer/x"), fallbackURL, true},
 		"url com escape": {release("v1.4.0", "\x1b]0;pwn\x07"), fallbackURL, true},
 		"corpo enorme":   {release("v1.4.0", goodURL+strings.Repeat("a", 2<<20)), "", false},
 		"url não ASCII":  {release("v1.4.0", goodURL+"é"), fallbackURL, true},
