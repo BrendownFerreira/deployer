@@ -9,3 +9,20 @@ func TestUnixModeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Um alvo local em compartilhamento UNC (\\nas\sites\app vira //nas/sites/app) precisa manter o
+// "//": sem ele o Windows grava em C:\nas\... enquanto a listagem lê o compartilhamento.
+func TestJoinKeepsUNCPrefix(t *testing.T) {
+	for _, c := range [][3]string{
+		{"//nas/sites/app", "x", "//nas/sites/app/x"},
+		{"//nas/sites/app/", "a/../b", "//nas/sites/app/b"},
+		{"/srv/app", "x", "/srv/app/x"},
+		{"///srv/app", "x", "/srv/app/x"},
+		{"app", "x", "app/x"},
+		{"", "x", "x"},
+	} {
+		if got := Join(c[0], c[1]); got != c[2] {
+			t.Errorf("Join(%q, %q) = %q, quer %q", c[0], c[1], got, c[2])
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"strings"
 	"time"
 )
 
@@ -49,8 +50,20 @@ type Transport interface {
 
 var ErrUnsupported = errors.New("unsupported")
 
-// Join une elementos de caminho de transporte (sempre "/").
-func Join(elem ...string) string { return path.Join(elem...) }
+// Join une elementos de caminho de transporte (sempre "/"). Um "//" inicial (e não "///") fica:
+// é a raiz UNC de um alvo local no Windows (//nas/share), que path.Join reduziria a "/".
+func Join(elem ...string) string {
+	j := path.Join(elem...)
+	for _, e := range elem {
+		if e != "" {
+			if strings.HasPrefix(e, "//") && !strings.HasPrefix(e, "///") && !strings.HasPrefix(j, "//") {
+				j = "/" + j
+			}
+			break
+		}
+	}
+	return j
+}
 
 // UnixMode converte um fs.FileMode nos bits unix 07777 (permissões + setuid 04000, setgid 02000, sticky 01000).
 func UnixMode(m fs.FileMode) uint32 {

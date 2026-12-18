@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -30,7 +31,7 @@ type Options struct {
 	Getenv         func(string) string // padrão os.Getenv
 	HomeDir        string              // padrão os.UserHomeDir(); de onde vêm as chaves padrão
 	NoAgent        bool                // não consulta o agente SSH
-	Warn           func(string)        // avisos sem segredo; padrão stderr
+	Warn           func(string)        // avisos sem segredo; padrão: Warnings() do transporte
 }
 
 const (
@@ -39,12 +40,18 @@ const (
 )
 
 // Dial conecta, verifica a chave do host, autentica e abre o subsistema sftp.
-func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transport, error) {
+func Dial(ctx context.Context, tg *config.Target, o Options) (_ transport.Transport, err error) {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
+	var warns []string // sem o.Warn, os avisos saem em Warnings() ou, se o Dial falhar, no erro
 	if o.Warn == nil {
-		o.Warn = func(m string) { fmt.Fprintln(os.Stderr, "aviso:", m) }
+		o.Warn = func(m string) { warns = append(warns, m) }
+		defer func() {
+			if err != nil && len(warns) > 0 {
+				err = fmt.Errorf("%w (%s)", err, strings.Join(warns, "; "))
+			}
+		}()
 	}
 	if o.HomeDir == "" {
 		o.HomeDir, _ = os.UserHomeDir()
@@ -102,7 +109,7 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 	}
 	_, posix := sc.HasExtension(posixRenameX)
 	return &client{
-		c: sc, ssh: cl, closers: closers, posixRename: posix,
+		c: sc, ssh: cl, closers: closers, posixRename: posix, warns: warns,
 		caps: transport.Caps{MTime: true, Chmod: true, Parallel: max(tg.Concurrency, 1)},
 	}, nil
 }
@@ -137,9 +144,13 @@ type client struct {
 	closers     []io.Closer
 	posixRename bool
 	caps        transport.Caps
+	warns       []string // só escritos no Dial
 }
 
 func (s *client) Caps() transport.Caps { return s.caps }
+
+// Warnings devolve os avisos do Dial (sem segredos).
+func (s *client) Warnings() []string { return s.warns }
 
 func (s *client) Home(context.Context) (string, error) { return s.c.RealPath(".") }
 
@@ -277,8 +288,11 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 		return err
 	}
 	if restricted || mode != 0 {
+		// alguns servidores recusam FSETSTAT (pelo handle) e aceitam SETSTAT (pelo caminho)
 		if err = f.Chmod(final); err != nil {
-			return err
+			if err = s.c.Chmod(tmp, final); err != nil {
+				return err
+			}
 		}
 	}
 	closed = true

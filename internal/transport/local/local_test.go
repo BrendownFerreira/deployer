@@ -84,3 +84,17 @@ func TestStickyDirKeepsSpecialBit(t *testing.T) {
 		t.Fatalf("Stat = %o, %v", i.Mode, err)
 	}
 }
+
+// Write e List do transporte local resolvem um alvo UNC na mesma raiz: List lê FromSlash(root) e
+// Write grava em FromSlash(Join(root, rel)). Raiz fictícia: nenhum compartilhamento é acessado.
+func TestUNCWriteUnderListRoot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("caminho UNC só existe no Windows")
+	}
+	root := "//nas/sites/app"
+	listBase := filepath.FromSlash(root)
+	writeDst := filepath.FromSlash(transport.Join(root, "config.php"))
+	if filepath.Dir(writeDst) != listBase || filepath.VolumeName(writeDst) != `\\nas\sites` {
+		t.Fatalf("Write em %q, List em %q", writeDst, listBase)
+	}
+}

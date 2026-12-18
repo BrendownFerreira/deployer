@@ -565,3 +565,62 @@ func TestRestrictIsBestEffortOnlyForServerDefaultMode(t *testing.T) {
 		}
 	})
 }
+
+// C5: servidor que recusa o FSETSTAT do modo final (f.Chmod) mas aceita o SETSTAT pelo caminho.
+// O hook recusa só a primeira tentativa de aplicar o modo final; a segunda (pelo caminho) precisa vir.
+// O servidor em memória não guarda modos, então o teste confere os pedidos, não o Stat.
+func TestWriteFinalChmodFallsBackToSetstat(t *testing.T) {
+	var mu sync.Mutex
+	tries := 0
+	hook := func(r *psftp.Request) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == "Setstat" && r.AttrFlags().Permissions && r.Attributes().Mode&0o7777 == 0o640 {
+			if !strings.HasSuffix(r.Filepath, ".deployer-tmp") {
+				t.Errorf("chmod fora do temporário: %s", r.Filepath)
+			}
+			if tries++; tries == 1 {
+				return errors.New("fsetstat recusado")
+			}
+		}
+		return nil
+	}
+	tr, _ := passwordTransport(t, srvOpts{onCmd: hook})
+	defer tr.Close()
+	if err := tr.Write(bg, "/a", strings.NewReader("x"), 0o640); err != nil {
+		t.Fatalf("Write = %v", err)
+	}
+	if mu.Lock(); tries != 2 {
+		t.Fatalf("tentativas do modo final = %d, quer 2", tries)
+	}
+	mu.Unlock()
+}
+
+// C3: sem Options.Warn, o aviso da chave pulada vai para Warnings() (que o --json recolhe), não para
+// o stderr do processo; se a conexão falhar, ele vai na mensagem de erro.
+func TestPassphraseWarningGoesToWarnings(t *testing.T) {
+	signer, priv := newSigner(t)
+	s := startServer(t, srvOpts{password: "pw", keys: []ssh.PublicKey{signer.PublicKey()}})
+	tg := target(s)
+	tg.Key = filepath.Join(t.TempDir(), "k")
+	tg.PassphraseEnv = "PP"
+	writeKey(t, tg.Key, priv, "frase-secreta")
+
+	tg.PasswordEnv = "PW"
+	op, _ := env(t, s, map[string]string{"PW": "pw"})
+	op.Warn = nil
+	tr, err := Dial(bg, tg, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	w, ok := tr.(interface{ Warnings() []string })
+	if !ok || len(w.Warnings()) != 1 || !strings.Contains(w.Warnings()[0], tg.Key) {
+		t.Fatalf("Warnings = %v (ok %v)", w, ok)
+	}
+
+	tg.PasswordEnv = ""
+	if _, err := Dial(bg, tg, op); err == nil || !strings.Contains(err.Error(), "pede passphrase") {
+		t.Fatalf("err = %v", err)
+	}
+}
