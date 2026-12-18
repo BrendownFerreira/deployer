@@ -14,7 +14,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 
 ## Global Constraints
 
-- Sensível = ao menos um comando em `hooks`, uma entrada em `files`, `${` (fora do escape `$$`) em `source` ou num campo de alvo exceto `tls` e as chaves de `files`, ou `source` resolvido fora da pasta do `deployer.json` (spec §4.1).
+- Sensível = ao menos um comando em `hooks`, uma entrada em `files`, `${` (fora do escape `$$`) em `source` ou num campo de alvo exceto `tls` e as chaves de `files`, `source` resolvido (com symlinks) fora da pasta do `deployer.json`, `password_env` preenchido, ou alvo `local` com `path` resolvido fora da pasta (spec §4.1). O `Load` rejeita chave duplicada.
 - Hash: sha256 hexadecimal do arquivo inteiro com `\r\n` → `\n` (spec §4.2).
 - `trust.json` em `paths.StateDir()`: objeto `{ "<caminho absoluto limpo do deployer.json>": "<hash>" }`, gravado por temporário e rename, permissão `0600` (spec §4.2).
 - Portão em `plan` e `push` (inclusive `--dry-run`), antes de `cfg.Target`, de `hooks.local.before` e da conexão; `--yes` não passa por ele (spec §4.3).

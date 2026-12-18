@@ -39,7 +39,11 @@ O config é **sensível** quando tem ao menos uma destas peças, em qualquer alv
 - um comando em `hooks`;
 - uma entrada em `files`;
 - `${` em `source` ou num campo de alvo;
-- `source` que, resolvido, fica fora da pasta do `deployer.json`.
+- `source` que, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json`;
+- `password_env` preenchido (manda o valor dessa variável como senha ao `host`; `passphrase_env` não conta);
+- alvo `local` cujo `path`, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json` (grava e, com `--mirror`, apaga nesta máquina). `state_dir` não conta.
+
+O `Load` rejeita chave repetida em qualquer objeto (`chave duplicada: targets.x.files`), para que o arquivo lido pela avaliação e o config carregado nunca divirjam.
 
 Config sem nenhuma delas não passa pela confiança (compatível com a v0.1.0).
 
@@ -69,7 +73,8 @@ Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no ar
 - os comandos de cada fase de `hooks`;
 - cada `files` como `destino ← origem`;
 - os nomes das variáveis `${...}` usadas e em que campo;
-- o `source` resolvido, quando fica fora da pasta do config.
+- o `source` quando fica fora da pasta do config: o texto cru se tiver `${`, senão o caminho resolvido;
+- o `path` de alvo `local` quando fica fora da pasta do config, com a mesma regra do texto cru.
 
 A origem de `files` aparece aqui de propósito: é o texto do próprio config, e sem ela a pessoa não consegue julgar. Fora do resumo a regra da design-hooks §5.5 continua valendo.
 

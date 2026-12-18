@@ -156,6 +156,9 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
+	if err := checkDup(data); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
+	}
 	sch, err := compileSchema()
 	if err != nil {
 		return nil, fmt.Errorf("%w: schema embutido inválido: %v", ErrConfig, err)
@@ -208,6 +211,47 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// checkDup rejeita chave repetida em qualquer objeto: o json.Unmarshal funde as repetidas num map, e
+// quem lê o arquivo cru veria outra coisa. A mensagem traz só o caminho da chave, nunca valores.
+func checkDup(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var walk func(path string) error
+	walk = func(path string) error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			sub := path
+			if d == '{' {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				k := kt.(string)
+				if sub = k; path != "" {
+					sub = path + "." + k
+				}
+				if seen[k] {
+					return fmt.Errorf("chave duplicada: %s", sub)
+				}
+				seen[k] = true
+			}
+			if err := walk(sub); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	}
+	return walk("")
 }
 
 // validDest aceita só caminho relativo ao path do alvo, com "/", sem segmentos vazios, "." nem "..".

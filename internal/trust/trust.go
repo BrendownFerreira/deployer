@@ -7,9 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -23,6 +26,8 @@ type TargetSummary struct {
 	Hooks config.Hooks
 	Files map[string]string
 	Vars  []Var
+	// LocalPathOutside: path de alvo local fora da pasta do config (texto cru se tiver ${)
+	LocalPathOutside string
 }
 
 type Summary struct {
@@ -80,8 +85,12 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	if err := walk("source", raw["source"], &s.Vars); err != nil {
 		return Summary{}, err
 	}
-	if rel, err := filepath.Rel(cfg.Dir, cfg.Source); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	dir, derr := filepath.EvalSymlinks(cfg.Dir)
+	if src, err := filepath.EvalSymlinks(cfg.Source); derr != nil || err != nil || outside(dir, src) {
 		s.SourceOutside = cfg.Source
+		if r, _ := raw["source"].(string); strings.Contains(r, "${") {
+			s.SourceOutside = r
+		}
 	}
 	rawT, _ := raw["targets"].(map[string]any)
 	names := make([]string, 0, len(cfg.Targets))
@@ -90,8 +99,24 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		g := TargetSummary{Name: n, Hooks: cfg.Targets[n].Hooks}
+		t := cfg.Targets[n]
+		g := TargetSummary{Name: n, Hooks: t.Hooks}
 		fields, _ := rawT[n].(map[string]any)
+		if t.PasswordEnv != "" { // manda o valor dessa variável como senha ao host
+			g.Vars = append(g.Vars, Var{"password_env", t.PasswordEnv})
+		}
+		if t.Type == "local" && t.Path != "" && !localInside(dir, derr, t.Path) {
+			g.LocalPathOutside = t.Path
+			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
+				g.LocalPathOutside = r
+			}
+		}
+		for name := range t.Files {
+			if g.Files == nil {
+				g.Files = map[string]string{}
+			}
+			g.Files[name] = ""
+		}
 		keys := make([]string, 0, len(fields))
 		for k := range fields {
 			keys = append(keys, k)
@@ -108,10 +133,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 				sort.Strings(fk)
 				for _, name := range fk {
-					if v, ok := files[name].(string); ok {
-						if g.Files == nil {
-							g.Files = map[string]string{}
-						}
+					if v, ok := files[name].(string); ok && g.Files != nil {
 						g.Files[name] = v
 					}
 					if err := walk(fmt.Sprintf("files[%q]", name), files[name], &g.Vars); err != nil {
@@ -124,7 +146,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPathOutside != "" {
 			s.Targets = append(s.Targets, g)
 		}
 	}
@@ -132,29 +154,66 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	return s, nil
 }
 
+func outside(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// localInside diz se p (que pode ainda não existir) fica dentro de dir, seguindo symlinks do trecho que existe.
+func localInside(dir string, derr error, p string) bool {
+	if derr != nil {
+		return false
+	}
+	rest := ""
+	for {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return !outside(dir, filepath.Join(r, rest))
+		}
+		up := filepath.Dir(p)
+		if up == p {
+			return false
+		}
+		rest, p = filepath.Join(filepath.Base(p), rest), up
+	}
+}
+
 func key(cfgPath string) string {
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		cfgPath = abs
 	}
-	return filepath.Clean(cfgPath)
+	cfgPath = filepath.Clean(cfgPath)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // como config.overlaps
+		cfgPath = strings.ToLower(cfgPath)
+	}
+	return cfgPath
 }
 
-// readStore lê trust.json; ausente ou corrompido vale como vazio.
-func readStore(dir string) map[string]string {
+// readStore lê trust.json; ausente ou corrompido vale como vazio. Outro erro de leitura é devolvido.
+func readStore(dir string) (map[string]string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "trust.json"))
 	m := map[string]string{}
-	if b, err := os.ReadFile(filepath.Join(dir, "trust.json")); err == nil && json.Unmarshal(b, &m) != nil {
-		return map[string]string{}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return m, nil
+	case err != nil:
+		return nil, err
+	case json.Unmarshal(b, &m) != nil || m == nil:
+		return map[string]string{}, nil
 	}
-	return m
+	return m, nil
 }
 
 func Trusted(dir, cfgPath, hash string) bool {
-	h, ok := readStore(dir)[key(cfgPath)]
-	return ok && h == hash
+	m, err := readStore(dir)
+	h, ok := m[key(cfgPath)]
+	return err == nil && ok && h == hash
 }
 
 func Record(dir, cfgPath, hash string) error {
-	m := readStore(dir)
+	m, err := readStore(dir)
+	if err != nil {
+		return err
+	}
 	m[key(cfgPath)] = hash
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
