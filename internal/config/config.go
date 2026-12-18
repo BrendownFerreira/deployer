@@ -39,19 +39,20 @@ type Permissions struct {
 }
 
 type Target struct {
-	Name          string `json:"-"`
-	Type          string `json:"type"`
-	Host          string `json:"host"`
-	User          string `json:"user"`
-	Path          string `json:"path"`
-	Key           string `json:"key"`
-	PassphraseEnv string `json:"passphrase_env"`
-	PasswordEnv   string `json:"password_env"`
-	TLS           string `json:"tls"`
-	StateDir      string `json:"state_dir"`
-	Port          int    `json:"port"`
-	Keep          int    `json:"keep"`
-	Concurrency   int    `json:"concurrency"`
+	Name          string          `json:"-"`
+	Type          string          `json:"type"`
+	Host          string          `json:"host"`
+	User          string          `json:"user"`
+	Path          string          `json:"path"`
+	Key           string          `json:"key"`
+	PassphraseEnv string          `json:"passphrase_env"`
+	PasswordEnv   string          `json:"password_env"`
+	TLS           string          `json:"tls"`
+	StateDir      string          `json:"state_dir"`
+	Port          int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
+	PortRaw       json.RawMessage `json:"port"` // como está no arquivo
+	Keep          int             `json:"keep"`
+	Concurrency   int             `json:"concurrency"`
 	Exclude       []string
 	ExcludeVar    []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
 	Permissions   *Permissions

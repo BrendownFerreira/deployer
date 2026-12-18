@@ -38,6 +38,7 @@ func load(t *testing.T, sub, body string) (*config.Config, []byte) {
 
 func TestAssessSensitive(t *testing.T) {
 	t.Setenv("DEP_T_PATH", t.TempDir())
+	t.Setenv("DEP_T_PORT", "2222")
 	p := filepath.ToSlash(t.TempDir()) // fora da pasta do config
 	tgt := func(extra string) string {
 		return fmt.Sprintf(`{"source":"src","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k"%s}}}`, extra)
@@ -55,6 +56,7 @@ func TestAssessSensitive(t *testing.T) {
 		"passphr":  {"", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k","passphrase_env":"DEP_T_PW"}}}`, false, false},
 		"localout": {"sub", `{"source":"src","targets":{"local":{"type":"local","path":"` + p + `"}}}`, true, false},
 		"escapado": {"", tgt(`,"exclude":["$${X}"]`), false, false},
+		"port":     {"", tgt(`,"port":"${DEP_T_PORT}"`), true, false},
 	} {
 		cfg, data := load(t, c.sub, c.body)
 		s, err := Assess(cfg, data)

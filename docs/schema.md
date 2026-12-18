@@ -32,7 +32,7 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `path` | all | **yes** | | Project folder on the destination (see [Paths](#paths)) |
 | `host` | sftp, ftp | **yes** | | Server name or address |
 | `user` | sftp, ftp | **yes** | | Login name |
-| `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535. A value you set always wins |
+| `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535, or a text with `${VAR}` (such as `"${DEPLOY_SSH_PORT}"`) that expands to one. A value you set always wins |
 | `key` | sftp | no | | Path of the private key (`~` is expanded) |
 | `passphrase_env` | sftp | no | | Name of the environment variable holding the key's passphrase |
 | `password_env` | sftp, ftp | no | | Name of the environment variable holding the password |
@@ -187,7 +187,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 
 Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replaced by the environment variable. `$$` is a literal `$`. A bare `$NAME` is **not** expanded, so shell variables in hook commands (`echo $HOME`) reach the shell unchanged.
 
-- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks`. The numeric fields (`port`, `keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
+- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks`. `port` too, when it is a text with `${VAR}`: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A plain text port such as `"22"` is refused: write the number. The other numeric fields (`keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires its variables.

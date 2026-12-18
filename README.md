@@ -74,12 +74,12 @@ The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is
 
 ### Beta releases
 
-Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.1`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
+Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.2`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
 
 A specific beta with `go install` (reports its version as `dev`, as above):
 
 ```sh
-go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.1
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.2
 ```
 
 The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
@@ -194,7 +194,7 @@ On an SFTP target a deploy rarely ends at the upload: the service must restart, 
 
 - **`hooks`**: `local.before`, `local.after`, `remote.before`, `remote.after`, each a list of commands (`remote` is SFTP only). `local.before` runs before the source is scanned, so a build can feed the upload. The other hooks run after you confirm; `after` hooks run only when the upload had no failures, and the first command that exits non-zero stops the rest (exit 1). `plan` lists every command and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips all of them (files still go). An empty plan with remote hooks or `hooks.local.after` still runs them (unless `--no-hooks`): "just restart the service" is a push with no changes.
 - **`files`**: `"<destination>": "<local file>"` sends a file that lives outside `source` (and outside the repository) to a path under the target's `path`, with mode `600`. It is never deleted by `deployer`, not even with `--mirror`, and its content and local path never show up in the output, in `--json` or in the log.
-- **`${VAR}`**: text fields (host, paths, `files` origins, hook commands...) expand environment variables, so the file can be versioned without the server address or the secret's location. An undefined variable is a configuration error (exit 2), never an empty string. `$$` is a literal `$`; `$NAME` without braces is left to the shell. `validate` checks the syntax everywhere and, with `--target <name>`, also requires that target's variables.
+- **`${VAR}`**: text fields (host, paths, `files` origins, hook commands...) and `port` (`"port": "${DEPLOY_SSH_PORT}"`) expand environment variables, so the file can be versioned without the server address or the secret's location. An undefined variable is a configuration error (exit 2), never an empty string. `$$` is a literal `$`; `$NAME` without braces is left to the shell. `validate` checks the syntax everywhere and, with `--target <name>`, also requires that target's variables.
 
 Hooks run arbitrary commands with the SSH user's rights. Read the commands in `plan` before every `push`, and do not add them to a config you do not trust. Values expanded inside hooks are shown as `***` in the command output.
 

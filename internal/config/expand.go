@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -78,6 +80,18 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 		*p, _ = one(n, *p)
 		if before != "" && *p == "" && t.err == nil { // o schema exige não vazio; só o nome do campo, nunca o valor
 			t.err = fmt.Errorf("%s vazio depois de ${...}", n)
+		}
+	}
+	if len(t.PortRaw) > 0 { // o schema garante: inteiro 1..65535, ou texto com ${
+		var s string
+		if json.Unmarshal(t.PortRaw, &s) != nil {
+			t.Port, _ = strconv.Atoi(string(t.PortRaw))
+		} else if s, _ = one("port", s); t.err == nil {
+			if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 65535 {
+				t.Port = n
+			} else { // só o nome do campo, nunca o valor
+				t.err = errors.New("port depois de ${...} não é um número de 1 a 65535")
+			}
 		}
 	}
 	for i := range t.Exclude {

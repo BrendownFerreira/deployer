@@ -94,3 +94,38 @@ func TestVarNames(t *testing.T) {
 		t.Fatal("sintaxe inválida aceita")
 	}
 }
+
+func TestPortVar(t *testing.T) {
+	t.Setenv("DEP_PORT", "2222")
+	t.Setenv("DEP_PORT_BAD", "MARCADOR-PORTA")
+	t.Setenv("DEP_PORT_BIG", "70000")
+	c := loadJSON(t, `{"targets":{
+	  "ok":{"type":"sftp","host":"h","user":"u","path":"/x","port":"${DEP_PORT}"},
+	  "num":{"type":"sftp","host":"h","user":"u","path":"/x","port":2200},
+	  "def":{"type":"sftp","host":"h","user":"u","path":"/x"},
+	  "bad":{"type":"sftp","host":"h","user":"u","path":"/x","port":"${DEP_PORT_BAD}"},
+	  "big":{"type":"sftp","host":"h","user":"u","path":"/x","port":"${DEP_PORT_BIG}"},
+	  "undef":{"type":"sftp","host":"h","user":"u","path":"/x","port":"${DEP_PORT_NONE}"}}}`)
+	for name, want := range map[string]int{"ok": 2222, "num": 2200, "def": 22} {
+		if tg, err := c.Target(name); err != nil || tg.Port != want {
+			t.Errorf("%s: port %v, %v; quero %d", name, tg, err, want)
+		}
+	}
+	for _, name := range []string{"bad", "big"} {
+		_, err := c.Target(name)
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "port") || strings.Contains(err.Error(), "MARCADOR-PORTA") || strings.Contains(err.Error(), "70000") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := c.Target("undef"); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "DEP_PORT_NONE") {
+		t.Errorf("undef: err = %v", err)
+	}
+}
+
+func TestPortStringNeedsVar(t *testing.T) {
+	for _, port := range []string{`"22"`, `""`, `0`} {
+		if _, err := loadErr(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/x","port":`+port+`}}}`); !errors.Is(err, ErrConfig) {
+			t.Errorf("port %s: err = %v", port, err)
+		}
+	}
+}

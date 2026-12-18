@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.2] - 2026-12-18
+
+### Added
+
+- `port` accepts a text with `${VAR}` (for example `"port": "${DEPLOY_SSH_PORT}"`); the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field. A number still works as before; a plain text such as `"22"` is refused. A `${VAR}` in `port` makes the config sensitive, like any other target field.
+
 ## [0.2.0-beta.1] - 2026-12-18
 
 Pre-release: install it as shown in the README, [Beta releases](README.md#beta-releases).
@@ -51,5 +57,6 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.1
 [0.1.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.1.0
