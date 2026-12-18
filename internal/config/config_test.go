@@ -231,17 +231,28 @@ func TestRemoteHooksOnlyOnSFTP(t *testing.T) {
 }
 
 func TestFilesDestinationRules(t *testing.T) {
-	for _, dst := range []string{"/etc/x", "../x", "a/../b", "a/", "", `C:\x`, `a\b`, "a//b"} {
-		_, err := loadErr(t, `{"targets":{"p":{"type":"local","path":"d","files":{`+strconv.Quote(dst)+`:"s"}}}}`)
+	for _, dst := range []string{"/etc/x", "../x", "a/../b", "a/", "", `C:\x`, `a\b`, "a//b", "./.env", "a/./b", "."} {
+		// sftp: um alvo local com path "d" falharia pela sobreposição com a origem e esconderia o teste
+		_, err := loadErr(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","files":{`+strconv.Quote(dst)+`:"s"}}}}`)
 		if !errors.Is(err, ErrConfig) {
 			t.Fatalf("%q aceito", dst)
 		}
 	}
+	loadJSON(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","files":{"a/.env":"s"}}}}`)
 }
 
 func TestEmptyHookCommandRejected(t *testing.T) {
 	_, err := loadErr(t, `{"targets":{"p":{"type":"local","path":"d","hooks":{"local":{"before":[""]}}}}}`)
 	if !errors.Is(err, ErrConfig) {
 		t.Fatal(err)
+	}
+}
+
+func TestEmptyAfterExpansionIsError(t *testing.T) {
+	t.Setenv("DEP_VAZIA", "")
+	c := loadJSON(t, `{"targets":{"p":{"type":"local","path":"${DEP_VAZIA}"}}}`)
+	_, err := c.Target("p")
+	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "path vazio depois de ${...}") {
+		t.Fatalf("err = %v", err)
 	}
 }

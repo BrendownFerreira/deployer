@@ -74,13 +74,20 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 	}
 	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
 		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
+		before := *p
 		*p, _ = one(n, *p)
+		if before != "" && *p == "" && t.err == nil { // o schema exige não vazio; só o nome do campo, nunca o valor
+			t.err = fmt.Errorf("%s vazio depois de ${...}", n)
+		}
 	}
 	for i := range t.Exclude {
 		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i])
 	}
 	for k, v := range t.Files {
 		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v)
+		if v != "" && t.Files[k] == "" && t.err == nil {
+			t.err = fmt.Errorf("files[%q] vazio depois de ${...}", k)
+		}
 	}
 	list := func(name string, in []string) []string {
 		out := make([]string, len(in))

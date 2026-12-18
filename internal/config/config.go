@@ -210,13 +210,13 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// validDest aceita só caminho relativo ao path do alvo, com "/", sem segmentos vazios nem "..".
+// validDest aceita só caminho relativo ao path do alvo, com "/", sem segmentos vazios, "." nem "..".
 func validDest(k string) bool {
 	if k == "" || k[0] == '/' || strings.ContainsRune(k, '\\') || (len(k) > 1 && k[1] == ':') || strings.HasSuffix(k, "/") {
 		return false
 	}
 	for _, seg := range strings.Split(k, "/") {
-		if seg == "" || seg == ".." {
+		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
 	}
