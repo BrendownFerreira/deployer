@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "source": ".",
+  "exclude": [
+    ".git/",
+    "node_modules/",
+    ".env",
+    "storage/logs/*",
+    "storage/framework/cache/*",
+    "storage/framework/sessions/*",
+    "storage/framework/views/*",
+    "public/storage"
+  ],
+  "permissions": {
+    "preset": "laravel"
+  },
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "203.0.113.10",
+      "user": "deploy",
+      "path": "/var/www/app",
+      "key": "~/.ssh/deploy_ed25519",
+      "passphrase_env": "DEPLOY_KEY_PASS"
+    },
+    "shared-hosting": {
+      "type": "ftp",
+      "host": "ftp.example.com",
+      "user": "u123",
+      "password_env": "SHARED_FTP_PASS",
+      "tls": "explicit",
+      "path": "/public_html",
+      "state_dir": "/deployer-state"
+    }
+  }
+}

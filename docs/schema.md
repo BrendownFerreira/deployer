@@ -1,0 +1,169 @@
+# `deployer.json` reference
+
+`deployer.json` sits at the root of the project you deploy. The machine-readable schema is [`schema/deployer.schema.json`](../schema/deployer.schema.json); put this line at the top of the file and most editors will validate and autocomplete it:
+
+```json
+"$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json"
+```
+
+The schema is strict: **an unknown field is an error**, which catches typos. `deployer validate` checks the file; an invalid file exits with code 2.
+
+Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/node.json](examples/node.json), [examples/static.json](examples/static.json).
+
+**Never put a password, passphrase or token in this file.** There is no field for one. Use `password_env` / `passphrase_env`, which hold the *name* of an environment variable.
+
+## Top level
+
+| Field | Required | Default | Meaning |
+|---|---|---|---|
+| `$schema` | no | | Schema URL, for editors. Ignored by `deployer` |
+| `source` | no | `.` | Folder to deploy, relative to the folder that holds `deployer.json` (an absolute path is used as is) |
+| `exclude` | no | `[]` | gitignore-style patterns. See [Exclude semantics](#exclude-semantics) |
+| `permissions` | no | none | File and folder modes. See [Permissions](#permissions) |
+| `targets` | **yes** | | Object of named targets; at least one. The name is what you pass to `plan` / `push` |
+
+## Targets
+
+`targets.<name>` is an object. `<name>` is any non-empty string.
+
+| Field | Applies to | Required | Default | Meaning |
+|---|---|---|---|---|
+| `type` | all | **yes** | | `sftp`, `ftp` or `local` |
+| `path` | all | **yes** | | Project folder on the destination (see [Paths](#paths)) |
+| `host` | sftp, ftp | **yes** | | Server name or address |
+| `user` | sftp, ftp | **yes** | | Login name |
+| `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535. A value you set always wins |
+| `key` | sftp | no | | Path of the private key (`~` is expanded) |
+| `passphrase_env` | sftp | no | | Name of the environment variable holding the key's passphrase |
+| `password_env` | sftp, ftp | no | | Name of the environment variable holding the password |
+| `tls` | ftp | no | `explicit` | `explicit`, `implicit` or `none`. `none` is plain text and warns on every run |
+| `state_dir` | all | no | see [State](#where-the-state-lives) | Folder for deploy state, on the destination |
+| `keep` | all | no | 5 | How many manifests to keep (at least 1) |
+| `concurrency` | all | no | 8 (sftp, local); 4 (ftp) | Parallel transfers (at least 1) |
+| `exclude` | all | no | `[]` | Extra patterns, **added after** the root ones |
+| `permissions` | all | no | none | Extra permission settings, applied **after** the root ones |
+
+The schema checks field names, types and ranges. Fields that do not apply to a type (for example `tls` on an `sftp` target) are accepted by the schema and have no effect.
+
+### Paths
+
+| Target type | A relative `path` or `state_dir` is relative to |
+|---|---|
+| `local` | the folder that holds `deployer.json` (it is resolved to an absolute path when the file is loaded) |
+| `sftp`, `ftp` | the login directory of the server |
+
+`source` is always relative to the folder that holds `deployer.json`.
+
+`push --mirror` must be sure the state folder is not inside the target folder, otherwise it could delete its own manifests and lock. If one of `path` and `state_dir` is relative, the other is absolute and the server does not report a home folder, it cannot tell and refuses with a configuration error (exit 2). **Write absolute paths for `path` and `state_dir`** on `sftp` and `ftp` targets. Without `--mirror` the same situation is only a warning.
+
+### Authentication
+
+SFTP tries, in order: `key`; the key file named by the `DEPLOYER_SSH_KEY` environment variable; the SSH agent; default keys in `~/.ssh/` (`id_ed25519`, `id_ecdsa`, `id_rsa`, those without a passphrase); then `password_env`. The server's host key is checked against `~/.ssh/known_hosts`; use `push --accept-new-host` once to trust a new host. See the [README](../README.md#targets-and-authentication).
+
+FTP logs in with `user` and the password from `password_env`. If `password_env` names a variable that is empty or unset, the connection fails with an error that names the variable.
+
+### Where the state lives
+
+First rule that applies:
+
+1. `state_dir` of the target, when set.
+2. `sftp`: on the server, in the login's home: `~/.local/state/deployer/`.
+3. Otherwise on the machine that runs `deployer`: Windows `%LOCALAPPDATA%\deployer\state\`, macOS `~/Library/Application Support/deployer/state/`, Linux `$XDG_STATE_HOME/deployer/` (default `~/.local/state/deployer/`). `plan` then warns that the state exists only on this machine.
+
+FTP never stores state on the server by default, because the FTP root is often the public web folder. Setting `state_dir` is how you opt in; point it outside the public root.
+
+Each target gets a subfolder named after a short hash of type, host, port and path, so several projects can share one server.
+
+## Exclude semantics
+
+Patterns follow gitignore, relative to `source`:
+
+| Pattern | Matches |
+|---|---|
+| `dir/` | any folder named `dir`, at any depth (and so everything below it) |
+| `.env`, `*.log` | a file or folder with that name, at any depth |
+| `storage/logs/*` | a pattern containing `/` is anchored at `source`; this one matches the contents of `storage/logs`, not the folder itself |
+| `**/cache/*` | `**` crosses folders |
+| `/dist` | a leading `/` anchors the pattern at `source` |
+| `!keep.txt` | re-includes what an earlier pattern excluded |
+
+The last matching pattern wins. Gitignore escapes (`\#`, `\!`) and trailing-space trimming are not supported, and an empty or invalid pattern is a configuration error.
+
+What exclusion means here:
+
+- **An excluded path is never uploaded, never deleted and never overwritten on the destination.** It is skipped on both sides, like rsync's `--exclude`. That is why `.env`, logs, caches and user uploads stay intact.
+- `deployer.json` and `.git/` are always excluded, even if they are not in the list.
+- As in gitignore, a file whose parent folder is excluded cannot be re-included with `!`. The listing of the destination does not descend into excluded folders either, which saves a long scan of huge upload trees over FTP.
+- `folder/*` excludes the contents but **not the folder**, so the folder is created on the destination. This is how `storage/logs/` and `storage/framework/cache/` exist after the first Laravel deploy. Write `folder/` to exclude the folder itself.
+- Folders are tracked like files. Empty source folders, and folders whose contents are all excluded, are created. They are deleted by the same rule as files (only ones `deployer` created, and only once empty), unless they match an `exclude` pattern.
+
+`deployer explain <path>` shows whether a path is excluded and which pattern decided it. Add `--target <name>` to include that target's patterns.
+
+## Permissions
+
+```json
+"permissions": {
+  "preset": "laravel",
+  "defaults": { "file": "0644", "dir": "0755" },
+  "rules": {
+    "storage/**":         "g+w",
+    "bootstrap/cache/**": "g+w",
+    "artisan":            "+x",
+    "public/uploads/":    { "dir": "2775", "file": "0664" }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `preset` | A named list of rules. The only preset in v1 is `laravel` |
+| `defaults` | Starting mode for `file` and `dir`. Octal only. Built-in defaults: files `0644`, folders `0755` |
+| `rules` | Object of `pattern: value`. The patterns use the same syntax as `exclude`, except that `!` negation is not allowed. Rules apply in the order written |
+
+A **value** is one of:
+
+- relative, like `chmod`: `g+w`, `+x`, `o-r`, `u=rw,go=r`. It changes the current mode;
+- octal, 3 or 4 digits: `"0640"`, `"2775"`. It replaces the current mode;
+- an object `{ "dir": <value>, "file": <value> }` with different values for folders and files. A plain string applies to both. Relative `x` on a folder changes nothing visible, because folders already have `x`.
+
+**Order of evaluation:** `defaults`, then the preset, then `rules` in the order written. The root `permissions` come before the target's. Relative values accumulate and octal values reset, so the result is predictable from reading the file. As in gitignore, `dir/**` matches the contents of `dir` but not `dir` itself.
+
+The `laravel` preset is `g+w` on `storage/` and `bootstrap/cache/` and everything under them, and `+x` on `artisan`.
+
+How modes are applied: SFTP always applies them. FTP applies them with `SITE CHMOD`; if the server refuses, `deployer` warns and carries on without them. On a `local` target they are applied where the operating system supports it, and not applied on Windows. The source file's own mode is never used.
+
+The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. Excluded paths are never touched. Owner and group (`chown`) are out of scope.
+
+## Complete example
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "source": ".",
+  "exclude": [".git/", "node_modules/", ".env", "storage/logs/*"],
+  "permissions": { "preset": "laravel" },
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "203.0.113.10",
+      "user": "deploy",
+      "path": "/var/www/app",
+      "key": "~/.ssh/deploy_ed25519",
+      "passphrase_env": "DEPLOY_KEY_PASS"
+    },
+    "shared-hosting": {
+      "type": "ftp",
+      "host": "ftp.example.com",
+      "user": "u123",
+      "password_env": "SHARED_FTP_PASS",
+      "tls": "explicit",
+      "path": "/public_html",
+      "state_dir": "/deployer-state"
+    },
+    "nas": {
+      "type": "local",
+      "path": "//nas/sites/app"
+    }
+  }
+}
+```

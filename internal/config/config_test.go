@@ -156,3 +156,20 @@ func TestLocalPathsResolvedAgainstConfigDir(t *testing.T) {
 		t.Fatalf("sftp deve ficar relativo ao login: %+v", s)
 	}
 }
+
+func TestExamplesValidate(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "docs", "examples", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) < 3 {
+		t.Fatalf("esperava ao menos 3 exemplos em docs/examples, achei %d", len(files))
+	}
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			if _, err := Load(f); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
