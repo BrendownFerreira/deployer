@@ -30,6 +30,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/scan"
 	"github.com/BrendownFerreira/deployer/internal/state"
 	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/trust"
 	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
@@ -135,9 +136,55 @@ func (a *app) warn(rep *report, jsonMode bool, msgs ...string) {
 	}
 }
 
+func yes(line string) bool {
+	return slices.Contains([]string{"s", "sim", "y", "yes"}, strings.ToLower(strings.TrimSpace(line)))
+}
+
+// line lê uma linha de stdin; o leitor é único porque um bufio novo por pergunta perderia o que já leu.
+func (a *app) line() string {
+	if a.rd == nil {
+		a.rd = bufio.NewReader(a.in)
+	}
+	s, _ := a.rd.ReadString('\n')
+	return s
+}
+
+// gate para antes de qualquer conexão ou comando se o config é sensível e ninguém confiou nele.
+// shortcut: o arquivo é lido de novo depois do Load; quem troca o arquivo entre as duas leituras já pode escrever nele.
+func (a *app) gate(o opts, cfg *config.Config) error {
+	data, err := os.ReadFile(o.config)
+	if err != nil {
+		return fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	sum, err := trust.Assess(cfg, data)
+	if err != nil {
+		return fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	dir, derr := paths.StateDir()
+	hash := trust.Hash(data)
+	if !sum.Sensitive || (derr == nil && trust.Trusted(dir, o.config, hash)) {
+		return nil
+	}
+	if a.env.IsTTY() && !o.json && derr == nil {
+		printTrust(a.out, o.config, sum)
+		fmt.Fprint(a.out, "Confiar neste deployer.json? [s/N] ")
+		if !yes(a.line()) {
+			return fmt.Errorf("%w: cancelado: deployer.json não confiado", config.ErrConfig)
+		}
+		if err := trust.Record(dir, o.config, hash); err != nil {
+			return fmt.Errorf("%w: não consegui gravar a confiança: %v", config.ErrConfig, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c %s", config.ErrConfig, esc(o.config))
+}
+
 func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	cfg, err := config.Load(o.config)
 	if err != nil {
+		return err
+	}
+	if err := a.gate(o, cfg); err != nil {
 		return err
 	}
 	tg, err := cfg.Target(o.target)
@@ -374,8 +421,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			return errors.New("push precisa de --yes quando não há terminal")
 		}
 		fmt.Fprint(a.out, "Aplicar? [s/N] ")
-		line, _ := bufio.NewReader(a.in).ReadString('\n')
-		if !slices.Contains([]string{"s", "sim", "y", "yes"}, strings.ToLower(strings.TrimSpace(line))) {
+		if !yes(a.line()) {
 			return errors.New("cancelado")
 		}
 	}

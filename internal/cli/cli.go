@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -61,6 +62,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 type app struct {
 	in       io.Reader
+	rd       *bufio.Reader // leitor único sobre in (ver line)
 	out, err io.Writer
 	env      Env
 	secrets  []string // valores que nunca podem aparecer na saída

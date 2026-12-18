@@ -1,0 +1,145 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/trust"
+)
+
+// untrust apaga o trust.json: o config que o setup confiou volta a ser desconhecido.
+func untrust(t *testing.T) {
+	t.Helper()
+	dir, err := paths.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "trust.json")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+// rawRewrite regrava o config sem confiar nele.
+func rawRewrite(t *testing.T, f fx, mutate func(cfg map[string]any)) {
+	t.Helper()
+	b, _ := os.ReadFile(f.cfg)
+	var cfg map[string]any
+	_ = json.Unmarshal(b, &cfg)
+	mutate(cfg)
+	b, _ = json.Marshal(cfg)
+	write(t, f.cfg, string(b))
+}
+
+func runIn(t *testing.T, tty bool, stdin string, env Env, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	env.IsTTY, env.Getenv, env.Now = func() bool { return tty }, os.Getenv, time.Now
+	code := MainEnv(args, strings.NewReader(stdin), &out, &errb, env)
+	return code, out.String(), errb.String()
+}
+
+func untrustedFx(t *testing.T) (fx, *int, Env) {
+	t.Helper()
+	f, fk, env := hooksFx(t, map[string]any{"local": map[string]any{"before": []string{"echo x>marker.txt"}}})
+	n := 0
+	env.Connect = func(context.Context, *config.Target, bool) (transport.Transport, error) { n++; return fk, nil }
+	untrust(t)
+	return f, &n, env
+}
+
+func TestUntrustedStopsBeforeAnything(t *testing.T) {
+	f, n, env := untrustedFx(t)
+	code, _, errs := runIn(t, false, "", env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 2 || !strings.Contains(errs, "não confiável") || !strings.Contains(errs, "deployer trust -c") {
+		t.Fatalf("push: código %d, stderr: %s", code, errs)
+	}
+	code, out, _ := runIn(t, false, "", env, "plan", "local", "--json", "-c", f.cfg)
+	if e, _ := jsonOf(t, out)["error"].(string); code != 2 || !strings.Contains(e, "deployer trust") {
+		t.Fatalf("plan --json: código %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "marker.txt")); err == nil {
+		t.Fatal("o hook rodou")
+	}
+	if *n != 0 {
+		t.Fatalf("Connect chamado %d vezes", *n)
+	}
+}
+
+func TestTrustPromptThenApply(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	code, out, errs := runIn(t, true, "s\ns\n", env, "push", "local", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "Confiar neste deployer.json?") || !strings.Contains(out, "Aplicar?") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	code, out, errs = runIn(t, true, "", env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 0 || strings.Contains(out, "Confiar") {
+		t.Fatalf("2º push: código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+func TestTrustPromptNo(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	if code, out, errs := runIn(t, true, "n\n", env, "plan", "local", "-c", f.cfg); code != 2 {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	dir, _ := paths.StateDir()
+	b, _ := os.ReadFile(f.cfg)
+	if trust.Trusted(dir, f.cfg, trust.Hash(b)) {
+		t.Fatal("confiou apesar do não")
+	}
+}
+
+func TestTrustChangeAsksAgain(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	if code, _, errs := runIn(t, true, "s\n", env, "plan", "local", "-c", f.cfg); code != 0 {
+		t.Fatalf("confiar: %d %s", code, errs)
+	}
+	rawRewrite(t, f, func(cfg map[string]any) { cfg["exclude"] = []string{"nada"} })
+	if code, _, errs := runIn(t, false, "", env, "plan", "local", "-c", f.cfg); code != 2 || !strings.Contains(errs, "não confiável") {
+		t.Fatalf("código %d: %s", code, errs)
+	}
+}
+
+func TestTrustCRLFStillTrusted(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	b, _ := os.ReadFile(f.cfg)
+	var v any
+	_ = json.Unmarshal(b, &v)
+	b, _ = json.MarshalIndent(v, "", "  ") // com quebras de linha, para o CRLF fazer diferença
+	write(t, f.cfg, string(b)+"\n")
+	if code, _, errs := runIn(t, true, "s\n", env, "plan", "local", "-c", f.cfg); code != 0 {
+		t.Fatalf("confiar: %d %s", code, errs)
+	}
+	write(t, f.cfg, strings.ReplaceAll(string(b)+"\n", "\n", "\r\n"))
+	if code, _, errs := runIn(t, false, "", env, "plan", "local", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d: %s", code, errs)
+	}
+}
+
+// Alvo local com path dentro da pasta do config e sem hooks/files/${VAR}: não é sensível.
+func TestNotSensitiveNeedsNoTrust(t *testing.T) {
+	f := setup(t, nil)
+	write(t, filepath.Join(f.src, "sub", "a.txt"), "hello")
+	rawRewrite(t, f, func(cfg map[string]any) {
+		cfg["source"] = "sub"
+		tg := cfg["targets"].(map[string]any)["local"].(map[string]any)
+		tg["path"] = filepath.ToSlash(filepath.Join(f.src, "out"))
+	})
+	untrust(t)
+	if code, _, errs := run(t, false, "plan", "local", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d: %s", code, errs)
+	}
+	dir, _ := paths.StateDir()
+	if _, err := os.Stat(filepath.Join(dir, "trust.json")); err == nil {
+		t.Fatal("trust.json criado para config não sensível")
+	}
+}
