@@ -108,3 +108,26 @@ func TestMissingFile(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestFTPImplicitDefaultPort(t *testing.T) {
+	for tls, want := range map[string]int{"implicit": 990, "explicit": 21, "none": 21, "": 21} {
+		tls, want := tls, want
+		t.Run("tls="+tls, func(t *testing.T) {
+			body := `{"targets":{"f":{"type":"ftp","host":"h","user":"u","path":"/p","tls":"` + tls + `"}}}`
+			if tls == "" {
+				body = `{"targets":{"f":{"type":"ftp","host":"h","user":"u","path":"/p"}}}`
+			}
+			c, err := Load(write(t, body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Targets["f"].Port; got != want {
+				t.Fatalf("Port = %d, quer %d", got, want)
+			}
+		})
+	}
+	c, err := Load(write(t, `{"targets":{"f":{"type":"ftp","host":"h","user":"u","path":"/p","tls":"implicit","port":2121}}}`))
+	if err != nil || c.Targets["f"].Port != 2121 {
+		t.Fatalf("porta explícita deve valer: %v %+v", err, c)
+	}
+}

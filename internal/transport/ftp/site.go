@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,7 +68,11 @@ func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config) func(context
 
 // cmd envia um comando e lê a resposta; expect 0 aceita qualquer código.
 func cmd(tp *textproto.Conn, expect int, format string, args ...any) (int, string, error) {
-	if _, err := tp.Cmd(format, args...); err != nil {
+	line := fmt.Sprintf(format, args...)
+	if strings.ContainsAny(line, "\r\n") { // evita injeção de um segundo comando
+		return 0, "", errCtrlChar
+	}
+	if _, err := tp.Cmd("%s", line); err != nil {
 		return 0, "", err
 	}
 	return tp.ReadResponse(expect)
@@ -84,12 +89,12 @@ func (s *siteSession) chmod(ctx context.Context, p string, mode uint32) error {
 		if s.tp == nil {
 			tp, err := s.dial(ctx)
 			if err != nil {
-				return fmt.Errorf("ftp: sessão de controle para SITE CHMOD: %w", err)
+				return &siteDialError{err}
 			}
 			s.tp = tp
 		}
 		_, _, err := cmd(s.tp, 2, "SITE CHMOD %o %s", mode&0o7777, p)
-		if err == nil || !broken(err) {
+		if err == nil || !broken(err) || errors.Is(err, errCtrlChar) {
 			return err
 		}
 		s.tp.Close()
@@ -109,3 +114,11 @@ func (s *siteSession) close() {
 		s.tp = nil
 	}
 }
+
+// siteDialError: a sessão de controle do SITE não abriu ou não autenticou.
+type siteDialError struct{ err error }
+
+func (e *siteDialError) Error() string {
+	return "ftp: sessão de controle para SITE CHMOD: " + e.err.Error()
+}
+func (e *siteDialError) Unwrap() error { return e.err }

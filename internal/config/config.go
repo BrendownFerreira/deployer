@@ -177,6 +177,9 @@ func applyDefaults(t *Target) {
 			t.Port = 22
 		case "ftp":
 			t.Port = 21
+			if t.TLS == "implicit" {
+				t.Port = 990 // porta registrada do FTPS implícito
+			}
 		}
 	}
 	if t.Concurrency == 0 {

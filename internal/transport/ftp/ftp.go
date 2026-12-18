@@ -73,9 +73,6 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 	port := tg.Port
 	if port == 0 {
 		port = 21
-		if mode == "implicit" {
-			port = 990
-		}
 	}
 	addr := net.JoinHostPort(tg.Host, strconv.Itoa(port))
 	var tlsCfg *tls.Config
@@ -172,6 +169,9 @@ func (c *client) info(rel string, e *ftp.Entry) transport.Info {
 }
 
 func (c *client) List(ctx context.Context, root string, prune func(string, bool) bool) ([]transport.Info, error) {
+	if err := checkPath(root); err != nil {
+		return nil, err
+	}
 	cn, err := c.pool.get(ctx)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func (c *client) statConn(cn *conn, p string) (transport.Info, error) {
 		return transport.Info{Path: p, Dir: true}, nil
 	}
 	if c.mtime {
-		e, err := cn.GetEntry(p)
+		e, err := cn.GetEntry(clean)
 		if err != nil {
 			return transport.Info{}, mapErr(err)
 		}
@@ -238,6 +238,9 @@ func (c *client) statConn(cn *conn, p string) (transport.Info, error) {
 }
 
 func (c *client) Stat(ctx context.Context, p string) (transport.Info, error) {
+	if err := checkPath(p); err != nil {
+		return transport.Info{}, err
+	}
 	cn, err := c.pool.get(ctx)
 	if err != nil {
 		return transport.Info{}, err
@@ -285,6 +288,9 @@ func (r *reader) Close() error {
 }
 
 func (c *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
+	if err := checkPath(p); err != nil {
+		return nil, err
+	}
 	cn, err := c.pool.get(ctx)
 	if err != nil {
 		return nil, err
@@ -312,6 +318,9 @@ func (c ctxReader) Read(b []byte) (int, error) {
 }
 
 func (c *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
+	if err := checkPath(p); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -389,6 +398,17 @@ func (c *client) removeTemp(tmp string) {
 // do servidor desliga o chmod e segue; em Chmod só "comando não suportado" desliga.
 func (c *client) siteChmod(ctx context.Context, p string, mode uint32, inWrite bool) error {
 	err := c.site.chmod(ctx, p, mode)
+	var de *siteDialError
+	if errors.As(err, &de) && ctx.Err() == nil {
+		// sem a sessão extra (ex.: 421 limite de conexões) o chmod degrada em vez de falhar o envio
+		if c.chmodOff.CompareAndSwap(false, true) {
+			c.warn("SITE CHMOD indisponível (a sessão de controle extra não abriu): as permissões não serão aplicadas neste alvo")
+		}
+		if inWrite {
+			return nil
+		}
+		return transport.ErrUnsupported
+	}
 	var te *textproto.Error
 	if !errors.As(err, &te) {
 		return err
@@ -407,6 +427,9 @@ func (c *client) siteChmod(ctx context.Context, p string, mode uint32, inWrite b
 }
 
 func (c *client) Chmod(ctx context.Context, p string, mode uint32) error {
+	if err := checkPath(p); err != nil {
+		return err
+	}
 	if c.chmodOff.Load() {
 		return transport.ErrUnsupported
 	}
@@ -417,6 +440,9 @@ func (c *client) Chmod(ctx context.Context, p string, mode uint32) error {
 }
 
 func (c *client) Mkdir(ctx context.Context, p string) error {
+	if err := checkPath(p); err != nil {
+		return err
+	}
 	cn, err := c.pool.get(ctx)
 	if err != nil {
 		return err
@@ -463,6 +489,9 @@ func (c *client) mkdirAll(ctx context.Context, cn *conn, p string) error {
 }
 
 func (c *client) Remove(ctx context.Context, p string) error {
+	if err := checkPath(p); err != nil {
+		return err
+	}
 	cn, err := c.pool.get(ctx)
 	if err != nil {
 		return err
@@ -494,4 +523,14 @@ func mapListErr(err error) error {
 		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 	}
 	return mapErr(err)
+}
+
+var errCtrlChar = errors.New("ftp: caminho com caractere de controle (CR, LF ou NUL) recusado")
+
+// checkPath recusa caminhos que poderiam virar um segundo comando FTP.
+func checkPath(p string) error {
+	if strings.ContainsAny(p, "\r\n\x00") {
+		return errCtrlChar
+	}
+	return nil
 }

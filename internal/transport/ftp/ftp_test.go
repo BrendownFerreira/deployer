@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -399,5 +400,109 @@ func TestChmodOverTLS(t *testing.T) {
 				t.Fatalf("chmods = %v", c)
 			}
 		})
+	}
+}
+
+func TestPathWithControlCharsRejected(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	root, real := s.root(t)
+	tr := dial(t, s, "none")
+	if err := tr.Write(bg, root+"/victim", strings.NewReader("v"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		root + "/a\r\nDELE " + root + "/victim",
+		root + "/a\nDELE " + root + "/victim",
+		root + "/a\x00b",
+	} {
+		calls := map[string]error{
+			"Stat":   func() error { _, err := tr.Stat(bg, bad); return err }(),
+			"List":   func() error { _, err := tr.List(bg, bad, nil); return err }(),
+			"Read":   func() error { _, err := tr.Read(bg, bad); return err }(),
+			"Write":  tr.Write(bg, bad, strings.NewReader("x"), 0o644),
+			"Chmod":  tr.Chmod(bg, bad, 0o644),
+			"Mkdir":  tr.Mkdir(bg, bad),
+			"Remove": tr.Remove(bg, bad),
+		}
+		for name, err := range calls {
+			if err == nil || !strings.Contains(err.Error(), "caractere de controle") {
+				t.Fatalf("%s(%q) = %v, queria erro de caractere de controle", name, bad, err)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(real, "victim")); err != nil {
+		t.Fatalf("victim sumiu: %v", err)
+	}
+	// o transporte continua em sincronia depois das recusas
+	if err := tr.Chmod(bg, root+"/victim", 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sessão SITE também se defende sozinha, caso a checagem do transporte seja contornada.
+func TestSiteSessionRejectsInjection(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	root, real := s.root(t)
+	tr := dial(t, s, "none")
+	if err := tr.Write(bg, root+"/victim", strings.NewReader("v"), 0); err != nil {
+		t.Fatal(err)
+	}
+	site := tr.(*client).site
+	err := site.chmod(bg, root+"/a\r\nDELE "+root+"/victim", 0o644)
+	if err == nil || !strings.Contains(err.Error(), "caractere de controle") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(real, "victim")); err != nil {
+		t.Fatalf("victim sumiu: %v", err)
+	}
+	if err := site.chmod(bg, root+"/victim", 0o644); err != nil {
+		t.Fatalf("sessão desincronizada: %v", err)
+	}
+}
+
+func TestSiteSessionUnavailableDegradesChmod(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	root, real := s.root(t)
+	tr := dial(t, s, "none")
+	tr.(*client).site.dial = func(context.Context) (*textproto.Conn, error) {
+		return nil, &textproto.Error{Code: 421, Msg: "too many connections"}
+	}
+	for _, n := range []string{"a", "b"} {
+		if err := tr.Write(bg, root+"/"+n, strings.NewReader("x"), 0o640); err != nil {
+			t.Fatalf("Write deveria seguir sem chmod: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(real, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tr.Caps().Chmod {
+		t.Fatal("Caps.Chmod deveria virar false")
+	}
+	if err := tr.Chmod(bg, root+"/a", 0o600); !errors.Is(err, transport.ErrUnsupported) {
+		t.Fatalf("Chmod = %v", err)
+	}
+	n := 0
+	for _, w := range warnings(tr) {
+		if strings.Contains(w, "SITE CHMOD") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("aviso deveria sair uma vez, saiu %d: %v", n, warnings(tr))
+	}
+}
+
+func TestSiteSessionUnavailableOnDirectChmod(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	root, _ := s.root(t)
+	tr := dial(t, s, "none")
+	if err := tr.Write(bg, root+"/a", strings.NewReader("x"), 0); err != nil {
+		t.Fatal(err)
+	}
+	tr.(*client).site.dial = func(context.Context) (*textproto.Conn, error) {
+		return nil, errors.New("recusado")
+	}
+	if err := tr.Chmod(bg, root+"/a", 0o600); !errors.Is(err, transport.ErrUnsupported) || tr.Caps().Chmod {
+		t.Fatalf("Chmod = %v, caps %+v", err, tr.Caps())
 	}
 }
