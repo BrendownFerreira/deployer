@@ -50,6 +50,9 @@ func TargetID(t *config.Target) string {
 func Locate(ctx context.Context, tg *config.Target, remote transport.Transport) (Location, error) {
 	id := TargetID(tg)
 	if tg.StateDir != "" {
+		if remote == nil {
+			return Location{}, errors.New("state_dir exige uma conexão com o destino")
+		}
 		return Location{T: remote, Dir: transport.Join(tg.StateDir, id), Remote: true}, nil
 	}
 	warn := "estado guardado só nesta máquina"
@@ -67,6 +70,15 @@ func Locate(ctx context.Context, tg *config.Target, remote transport.Transport) 
 	return Location{T: local.New(1), Dir: transport.Join(filepath.ToSlash(dir), id), Warning: warn}, nil
 }
 
+// isManifestName aceita só manifest-<timestamp>.json; qualquer outro nome é ignorado, nunca apagado.
+func isManifestName(n string) bool {
+	if !strings.HasPrefix(n, manPrefix) || !strings.HasSuffix(n, manSuffix) || len(n) <= len(manPrefix)+len(manSuffix) {
+		return false
+	}
+	_, err := time.Parse(manStamp, n[len(manPrefix):len(n)-len(manSuffix)])
+	return err == nil
+}
+
 // manifests devolve os nomes de manifesto existentes, em ordem crescente.
 func manifests(ctx context.Context, l Location) ([]string, error) {
 	infos, err := l.T.List(ctx, l.Dir, nil)
@@ -75,7 +87,7 @@ func manifests(ctx context.Context, l Location) ([]string, error) {
 	}
 	var out []string
 	for _, i := range infos {
-		if !i.Dir && strings.HasPrefix(i.Path, manPrefix) && strings.HasSuffix(i.Path, manSuffix) {
+		if isManifestName(i.Path) && !i.Dir {
 			out = append(out, i.Path)
 		}
 	}

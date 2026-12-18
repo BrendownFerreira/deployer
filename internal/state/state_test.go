@@ -62,6 +62,46 @@ func TestSaveRotates(t *testing.T) {
 	if err != nil || m == nil || m.Origin != "7" || m.Format != 1 {
 		t.Fatalf("Latest = %+v, %v", m, err)
 	}
+	var origins []string
+	for _, n := range names(t, l, "manifest-") {
+		b, err := os.ReadFile(filepath.Join(filepath.FromSlash(l.Dir), n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mm, err := manifest.Decode(b, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origins = append(origins, mm.Origin)
+	}
+	if got := strings.Join(origins, ","); got != "3,4,5,6,7" {
+		t.Fatalf("mantidos = %s, quer 3..7", got)
+	}
+}
+
+func TestStrayManifestNameIgnored(t *testing.T) {
+	l := newLoc(t)
+	if err := l.T.Mkdir(ctx, l.Dir); err != nil {
+		t.Fatal(err)
+	}
+	stray := transport.Join(l.Dir, "manifest-backup.json")
+	if err := l.T.Write(ctx, stray, strings.NewReader("não é manifesto"), 0); err != nil {
+		t.Fatal(err)
+	}
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for i := 1; i <= 3; i++ {
+		if err := Save(c, l, &manifest.Manifest{Origin: fmt.Sprint(i)}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err := Latest(c, l); err != nil || m == nil || m.Origin != "3" {
+		t.Fatalf("Latest = %+v, %v", m, err)
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.FromSlash(l.Dir), "manifest-backup.json"))
+	if err != nil || string(b) != "não é manifesto" {
+		t.Fatalf("arquivo estranho alterado: %q, %v", b, err)
+	}
 }
 
 func TestLatestEmpty(t *testing.T) {
@@ -160,6 +200,13 @@ func TestLocateFTPLocal(t *testing.T) {
 	}
 	if !strings.HasPrefix(l.Dir, filepath.ToSlash(tmp)) || !strings.HasSuffix(l.Dir, TargetID(tg)) {
 		t.Fatalf("Dir = %s", l.Dir)
+	}
+}
+
+func TestLocateStateDirNeedsRemote(t *testing.T) {
+	isolate(t)
+	if _, err := Locate(ctx, &config.Target{Type: "ftp", StateDir: "/s"}, nil); err == nil {
+		t.Fatal("esperava erro com state_dir e sem transporte")
 	}
 }
 

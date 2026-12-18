@@ -92,15 +92,12 @@ func (l *local) Read(_ context.Context, p string) (io.ReadCloser, error) {
 
 func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (err error) {
 	dst := filepath.FromSlash(p)
-	tmp := dst + ".deployer-tmp"
-	perm := fs.FileMode(0o666) // o umask decide, como o servidor faria
-	if mode != 0 {
-		perm = fs.FileMode(mode)
-	}
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	// CreateTemp usa O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.deployer-tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	defer func() {
 		if err != nil {
 			os.Remove(tmp)
@@ -110,13 +107,18 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 		f.Close()
 		return err
 	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if mode != 0 && l.caps.Chmod {
-		if err = os.Chmod(tmp, perm); err != nil { // o umask pode ter tirado bits
+	if l.caps.Chmod {
+		perm := fs.FileMode(0o644) // mode 0 = padrão
+		if mode != 0 {
+			perm = fs.FileMode(mode)
+		}
+		if err = f.Chmod(perm); err != nil {
+			f.Close()
 			return err
 		}
+	}
+	if err = f.Close(); err != nil {
+		return err
 	}
 	return os.Rename(tmp, dst)
 }
