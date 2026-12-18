@@ -425,7 +425,7 @@ func TestEscapeControlRunes(t *testing.T) {
 	// o plano mostrado antes de "Aplicar?" não pode carregar o ESC do destino
 	var out, errb bytes.Buffer
 	a := &app{out: &out, err: &errb}
-	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, false)
+	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, nil, config.Hooks{}, false)
 	a.warn(newReport("plan", "x"), false, "aviso com \x1b[31m")
 	a.finish(newReport("plan", "x"), global{}, errors.New("erro com \x1b[31m"))
 	if s := out.String() + errb.String(); strings.ContainsFunc(strings.ReplaceAll(s, "\n", ""), unicode.IsControl) || !strings.Contains(s, `ok.txt\x1b[2K`) {
@@ -719,5 +719,21 @@ func TestStdinFromNullDeviceIsNotTTY(t *testing.T) {
 	defer func() { os.Stdin = old }()
 	if stdinIsTTY() {
 		t.Fatalf("stdin de %s foi tratado como terminal", os.DevNull)
+	}
+}
+
+func TestValidateTargetVars(t *testing.T) {
+	f := setup(t, func(cfg, target map[string]any) {
+		target["path"] = "${DEP_VALIDATE_MISSING}"
+	})
+	if code, _, errs := run(t, false, "validate", "-c", f.cfg); code != 0 {
+		t.Fatalf("sem --target, variável ausente não é erro: %d %s", code, errs)
+	}
+	code, _, errs := run(t, false, "validate", "--target", "local", "-c", f.cfg)
+	if code != 2 || !strings.Contains(errs, "DEP_VALIDATE_MISSING") {
+		t.Fatalf("com --target: %d %s", code, errs)
+	}
+	if code, _, _ := run(t, false, "validate", "--target", "nope", "-c", f.cfg); code != 2 {
+		t.Fatalf("alvo inexistente: %d", code)
 	}
 }

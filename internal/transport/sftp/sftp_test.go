@@ -1,9 +1,11 @@
 package sftp
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -21,6 +23,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/transport/contract"
 )
@@ -622,5 +625,43 @@ func TestPassphraseWarningGoesToWarnings(t *testing.T) {
 	tg.PasswordEnv = ""
 	if _, err := Dial(bg, tg, op); err == nil || !strings.Contains(err.Error(), "pede passphrase") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunRemote(t *testing.T) {
+	var got []string
+	tr, _ := passwordTransport(t, srvOpts{onExec: func(cmd string, o io.Writer) int {
+		got = append(got, cmd)
+		fmt.Fprint(o, "ok")
+		if strings.Contains(cmd, "fail") {
+			return 5
+		}
+		return 0
+	}})
+	r, ok := tr.(transport.Runner)
+	if !ok {
+		t.Fatal("cliente SFTP não implementa transport.Runner")
+	}
+	var out bytes.Buffer
+	if code, err := r.Run(bg, "echo hi", &out, io.Discard); err != nil || code != 0 || out.String() != "ok" {
+		t.Fatalf("%d %v %q", code, err, out.String())
+	}
+	if code, err := r.Run(bg, "fail", io.Discard, io.Discard); err != nil || code != 5 {
+		t.Fatalf("%d %v", code, err)
+	}
+	if got[0] != "echo hi" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestRemoteCdQuotesPath(t *testing.T) {
+	var got string
+	tr, _ := passwordTransport(t, srvOpts{onExec: func(cmd string, _ io.Writer) int { got = cmd; return 0 }})
+	ex := hooks.Remote(tr.(transport.Runner), "/srv/my app/it's")
+	if _, err := ex(bg, "npm ci", io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got != `cd '/srv/my app/it'\''s' || exit 1; npm ci` {
+		t.Fatal(got)
 	}
 }

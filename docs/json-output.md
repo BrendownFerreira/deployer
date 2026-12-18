@@ -65,10 +65,12 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 | `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (re-uploaded), modes changed by hand (set back by a `chmod`), and folders replaced by a symlink |
 | `foreign` | string[] | On the destination, not excluded, unknown to the last manifest. They are not touched. With `--mirror` they move to `delete` and this list is empty |
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
+| `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |
+| `hooks` | object | The target's commands as written (`${VAR}` unexpanded): `{ "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } }`. `plan` and `push --dry-run` list them without running anything. With `push --no-hooks` all four lists are empty |
 
-All lists are always present (`[]` when empty, never `null`). A plan with no `mkdir`, `upload`, `chmod`, `delete` or `remove_dir` has nothing to apply: `push` ends right there with exit 0. `foreign` and `first_deploy` are informational.
+All lists are always present (`[]` when empty, never `null`). A plan with no `mkdir`, `upload`, `chmod`, `delete` or `remove_dir` has nothing to apply, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given: then `push` still asks and runs them. Otherwise it ends right there with exit 0. `foreign` and `first_deploy` are informational.
 
-Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before a push: those change or remove something that already exists.
+Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before a push: those change or remove something that already exists. Also show every command in `hooks` and the `files` entries whose action is `upload`.
 
 ### `result`
 
@@ -78,15 +80,16 @@ Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before
 | `deleted` | string[] | Files deleted, and folders removed |
 | `chmodded` | string[] | Entries whose mode was changed by a `chmod` action |
 | `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `skip` (`skip`: not tried, because its folder could not be created) |
+| `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "rc-service app restart", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, with secrets replaced by `***` |
 
-All lists are always present. `failed` empty means every planned operation worked.
+All lists are always present (`hooks` is `[]` when no hook ran, for example with `--no-hooks`). `failed` empty means every planned operation worked. A hook that exits non-zero makes the push exit 1 with `error` set (it names the phase, the command and the exit code); the failing command is the last item of `hooks`.
 
 #### When `result` is set
 
 | Situation | `result` |
 |---|---|
 | `push` ran and applied the plan (with or without failures) | the lists above |
-| `push` with a plan that has nothing to apply | all four lists empty |
+| `push` with a plan that has nothing to apply | all lists empty (`hooks` holds whatever ran) |
 | `push --dry-run` | `null` (the command is reported as `plan`) |
 | `push` failed before applying: bad config, connection error, lock held, `--json` without `--yes`, cancelled | `null` (the `plan` may still be present) |
 
@@ -120,7 +123,9 @@ $ deployer plan prod --json
     "remove_dir": [],
     "drift": ["index.html"],
     "foreign": [],
-    "untracked_overwritten": []
+    "untracked_overwritten": [],
+    "files": [],
+    "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } }
   },
   "result": null,
   "warnings": [],

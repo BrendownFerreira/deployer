@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -191,5 +192,67 @@ func TestLocalTargetOverlappingSource(t *testing.T) {
 				t.Fatalf("deveria recusar com ErrConfig: %v", err)
 			}
 		})
+	}
+}
+
+func loadJSON(t *testing.T, s string) *Config {
+	t.Helper()
+	c, err := Load(write(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func loadErr(t *testing.T, s string) (*Config, error) {
+	t.Helper()
+	return Load(write(t, s))
+}
+
+func TestHooksAndFilesParsed(t *testing.T) {
+	c := loadJSON(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/x",
+	  "files":{".env":"secrets/p.env"},
+	  "hooks":{"local":{"before":["npm run build"]},"remote":{"after":["rc-service a restart"]}}}}}`)
+	tg := c.Targets["p"]
+	if tg.Files[".env"] != "secrets/p.env" || tg.Hooks.Local.Before[0] != "npm run build" || tg.Hooks.Remote.After[0] != "rc-service a restart" {
+		t.Fatalf("%+v", tg)
+	}
+}
+
+func TestRemoteHooksOnlyOnSFTP(t *testing.T) {
+	for _, typ := range []string{"ftp", "local"} {
+		_, err := loadErr(t, `{"targets":{"p":{"type":"`+typ+`","host":"h","user":"u","path":"x","hooks":{"remote":{"after":["x"]}}}}}`)
+		if !errors.Is(err, ErrConfig) {
+			t.Fatalf("%s: err = %v", typ, err)
+		}
+	}
+	// local hooks valem em qualquer tipo
+	loadJSON(t, `{"targets":{"p":{"type":"ftp","host":"h","user":"u","path":"x","hooks":{"local":{"before":["x"]}}}}}`)
+}
+
+func TestFilesDestinationRules(t *testing.T) {
+	for _, dst := range []string{"/etc/x", "../x", "a/../b", "a/", "", `C:\x`, `a\b`, "a//b", "./.env", "a/./b", "."} {
+		// sftp: um alvo local com path "d" falharia pela sobreposição com a origem e esconderia o teste
+		_, err := loadErr(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","files":{`+strconv.Quote(dst)+`:"s"}}}}`)
+		if !errors.Is(err, ErrConfig) {
+			t.Fatalf("%q aceito", dst)
+		}
+	}
+	loadJSON(t, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","files":{"a/.env":"s"}}}}`)
+}
+
+func TestEmptyHookCommandRejected(t *testing.T) {
+	_, err := loadErr(t, `{"targets":{"p":{"type":"local","path":"d","hooks":{"local":{"before":[""]}}}}}`)
+	if !errors.Is(err, ErrConfig) {
+		t.Fatal(err)
+	}
+}
+
+func TestEmptyAfterExpansionIsError(t *testing.T) {
+	t.Setenv("DEP_VAZIA", "")
+	c := loadJSON(t, `{"targets":{"p":{"type":"local","path":"${DEP_VAZIA}"}}}`)
+	_, err := c.Target("p")
+	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "path vazio depois de ${...}") {
+		t.Fatalf("err = %v", err)
 	}
 }

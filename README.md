@@ -135,15 +135,37 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 
 (`Concluído` = "Done"; `enviados` = uploaded, `apagados` = deleted, `falhas` = failures.)
 
-`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking. An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there.
+`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking, unless the target has remote hooks or `hooks.local.after` (and `--no-hooks` is not given). An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there.
 
 ### Running without a terminal
 
 | Situation | What happens |
 |---|---|
 | No TTY and no `--yes` | `push` fails (`push precisa de --yes quando não há terminal`) instead of waiting for an answer. Input redirected from `NUL` or `/dev/null` counts as no terminal |
-| `--json` and no `--yes` | `push` fails (`push --json precisa de --yes`), because with `--json` the plan is not printed for a human to confirm. This applies when there is something to apply; an empty plan ends before the question |
+| `--json` and no `--yes` | `push` fails (`push --json precisa de --yes`), because with `--json` the plan is not printed for a human to confirm. This applies when there is something to apply; an empty plan ends before the question, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given |
 | `--yes` | Applies without asking; use it in scripts and CI |
+
+### Hooks, per-environment files and variables
+
+On an SFTP target a deploy rarely ends at the upload: the service must restart, dependencies install, the production `.env` has to arrive. Three optional pieces cover that (full reference in [docs/schema.md](docs/schema.md)):
+
+```json
+"prod": {
+  "type": "sftp", "host": "${DEPLOY_SSH_HOST}", "user": "root", "path": "/opt/app",
+  "exclude": ["data/", "node_modules/", ".env"],
+  "files": { ".env": "${SECRETS_DIR}/app.prod.env" },
+  "hooks": {
+    "local":  { "before": ["npm run build"] },
+    "remote": { "after": ["npm ci --omit=dev", "rc-service app restart"] }
+  }
+}
+```
+
+- **`hooks`**: `local.before`, `local.after`, `remote.before`, `remote.after`, each a list of commands (`remote` is SFTP only). `local.before` runs before the source is scanned, so a build can feed the upload. The other hooks run after you confirm; `after` hooks run only when the upload had no failures, and the first command that exits non-zero stops the rest (exit 1). `plan` lists every command and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips all of them (files still go). An empty plan with remote hooks or `hooks.local.after` still runs them (unless `--no-hooks`): "just restart the service" is a push with no changes.
+- **`files`**: `"<destination>": "<local file>"` sends a file that lives outside `source` (and outside the repository) to a path under the target's `path`, with mode `600`. It is never deleted by `deployer`, not even with `--mirror`, and its content and local path never show up in the output, in `--json` or in the log.
+- **`${VAR}`**: text fields (host, paths, `files` origins, hook commands...) expand environment variables, so the file can be versioned without the server address or the secret's location. An undefined variable is a configuration error (exit 2), never an empty string. `$$` is a literal `$`; `$NAME` without braces is left to the shell. `validate` checks the syntax everywhere and, with `--target <name>`, also requires that target's variables.
+
+Hooks run arbitrary commands with the SSH user's rights. Read the commands in `plan` before every `push`, and do not add them to a config you do not trust. Values expanded inside hooks are shown as `***` in the command output.
 
 ## How it works
 
@@ -338,8 +360,8 @@ What the check does, exactly:
 
 - [docs/schema.md](docs/schema.md): every `deployer.json` field, defaults and the exclude rules
 - [docs/json-output.md](docs/json-output.md): the `--json` report, field by field, and exit codes
-- [docs/examples](docs/examples): Laravel, Node and static-site configs
-- [docs/design.md](docs/design.md): design notes (in Portuguese)
+- [docs/examples](docs/examples): Laravel, Node, static-site and Node-with-hooks configs
+- [docs/design.md](docs/design.md), [docs/design-hooks.md](docs/design-hooks.md): design notes (in Portuguese)
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## License

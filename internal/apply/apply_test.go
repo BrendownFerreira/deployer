@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -504,5 +505,55 @@ func TestChmodDegradedDuringWriteIsNotRecorded(t *testing.T) {
 	_, _, pl := push(t, &flaky{Transport: local_(), noHasMode: true}, dst, src2, loc2, m1, 1, false)
 	if len(pl.Chmod) != 2 || len(pl.Upload)+len(pl.Delete) != 0 {
 		t.Fatalf("plano seguinte = %+v", pl)
+	}
+}
+
+func TestManifestKeepsFilesEntries(t *testing.T) {
+	src, _ := fixture(t, nil)
+	prev := &manifest.Manifest{Entries: []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}}
+	_, m := Run(context.Background(), Params{T: local_(), Root: root(t), Src: src, Prev: prev, Concurrency: 1})
+	if e := m.Index()[".env"]; e == nil || !e.Files {
+		t.Fatalf("a entrada de files devia ficar: %+v", m.Entries)
+	}
+}
+
+func TestUploadFromFilesSource(t *testing.T) {
+	src, _ := fixture(t, nil)
+	ext := filepath.Join(t.TempDir(), "segredo.env")
+	if err := os.WriteFile(ext, []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loc := []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}
+	run := func(dst string) Result {
+		res, _ := Run(context.Background(), Params{T: local_(), Root: dst, Src: src, Local: loc, Files: map[string]string{".env": ext},
+			Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
+		return res
+	}
+	dst := root(t)
+	if res := run(dst); len(res.Failed) != 0 {
+		t.Fatalf("res = %+v", res)
+	}
+	if b, err := os.ReadFile(filepath.Join(filepath.FromSlash(dst), ".env")); err != nil || string(b) != "SECRET" {
+		t.Fatalf("destino = %q, %v", b, err)
+	}
+	os.Remove(ext)
+	res := run(root(t))
+	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Err, `arquivo de files para ".env"`) || strings.Contains(res.Failed[0].Err, ext) {
+		t.Fatalf("res = %+v", res)
+	}
+}
+
+// A origem de files é uma pasta: Open passa e Read falha com *fs.PathError; o caminho local não pode sair.
+func TestFilesReadErrorHidesLocalPath(t *testing.T) {
+	src, _ := fixture(t, nil)
+	ext := filepath.Join(t.TempDir(), "pasta-segredo")
+	if err := os.Mkdir(ext, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loc := []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}
+	res, _ := Run(context.Background(), Params{T: local_(), Root: root(t), Src: src, Local: loc, Files: map[string]string{".env": ext},
+		Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
+	if len(res.Failed) != 1 || strings.Contains(res.Failed[0].Err, ext) || strings.Contains(res.Failed[0].Err, "pasta-segredo") {
+		t.Fatalf("res = %+v", res)
 	}
 }

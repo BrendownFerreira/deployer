@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,9 +21,11 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/apply"
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
-	"github.com/BrendownFerreira/deployer/internal/connect"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/BrendownFerreira/deployer/internal/plan"
 	"github.com/BrendownFerreira/deployer/internal/scan"
 	"github.com/BrendownFerreira/deployer/internal/state"
@@ -40,12 +44,12 @@ var errFailed = errors.New("falhas durante o envio")
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
-	cmd, target                                     string
-	yes, mirror, acceptNewHost, dryRun, forceUnlock bool
-	force, check                                    bool   // init --force, version --check
-	tname                                           string // explain --target
-	dir                                             string // skill install --dir
-	project                                         bool   // skill install --project
+	cmd, target                                              string
+	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks bool
+	force, check                                             bool   // init --force, version --check
+	tname                                                    string // explain --target
+	dir                                                      string // skill install --dir
+	project                                                  bool   // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -145,10 +149,75 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			a.secrets = append(a.secrets, a.env.Getenv(e))
 		}
 	}
+	for _, sec := range tg.HookSecrets {
+		a.secrets = append(a.secrets, sec)
+		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
+			for _, l := range strings.Split(sec, "\n") {
+				if l = strings.TrimSpace(l); len(l) >= 4 { // linhas curtas ("{", "a") mascarariam saída legítima
+					a.secrets = append(a.secrets, l)
+				}
+			}
+		}
+	}
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	m, r, err := compileRules(cfg, tg, o.config)
 	if err != nil {
 		return err
+	}
+
+	useHooks := o.cmd == "push" && !o.noHooks
+	hk := tg.Hooks // o que o plano mostra e o push executa
+	if o.noHooks {
+		hk = config.Hooks{}
+	}
+	var hres []hooks.Result
+	defer func() {
+		if len(hres) > 0 {
+			if rep.Result == nil {
+				rep.Result = newResult(apply.Result{})
+			}
+			rep.Result.Hooks = hres
+		}
+	}()
+	for dest := range tg.Files { // antes de qualquer hook: origem ausente não pode deixar o build rodar
+		if _, err := filesSource(cfg, tg, dest); err != nil {
+			return err
+		}
+	}
+	runHooks := func(ex hooks.Exec, where, phase string, shown, run []string) error {
+		if len(run) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var out io.Writer = io.Discard
+		var lw *lineWriter
+		if !o.json {
+			lw = &lineWriter{a: a}
+			out = lw
+		}
+		res, err := hooks.RunPhase(ctx, ex, where, phase, shown, run, out, o.json)
+		if lw != nil {
+			lw.flush()
+		}
+		for i := range res {
+			if len(res[i].Output) >= 64<<10 { // saída cortada: o começo pode ter um pedaço de segredo; descarta até o 1º \n
+				_, rest, _ := strings.Cut(res[i].Output, "\n")
+				res[i].Output = rest
+			}
+			res[i].Output = a.scrub(res[i].Output)
+		}
+		hres = append(hres, res...)
+		return err
+	}
+	if o.cmd == "plan" && len(hk.Local.Before) > 0 {
+		warn("o plano não reflete o build: hooks.local.before só roda no push")
+	}
+	if useHooks {
+		if err := runHooks(hooks.Local(cfg.Dir), "local", "before", hk.Local.Before, tg.Run.Local.Before); err != nil {
+			return err
+		}
 	}
 
 	cacheFile := ""
@@ -161,8 +230,12 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 	warn(sc.Warnings...)
+	fsrc, fdirs, err := addFiles(cfg, tg, r, &sc)
+	if err != nil {
+		return err
+	}
 
-	t, err := connect.Open(ctx, tg, o.acceptNewHost)
+	t, err := a.env.Connect(ctx, tg, o.acceptNewHost)
 	if err != nil {
 		return err
 	}
@@ -234,6 +307,29 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 		remote[i.Path] = i
 	}
+	for dest := range fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
+		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dest)); {
+		case err == nil:
+			i.Path = dest
+			remote[dest] = i
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("stat de %s: %w", dest, err)
+		}
+	}
+	for _, d := range fdirs { // pasta que a origem não tem (em geral excluída): existente vale como está, sem mkdir nem chmod
+		switch i, err := t.Stat(ctx, transport.Join(tg.Path, d)); {
+		case err == nil && i.Dir:
+			i.Path = d
+			remote[d] = i
+			for k := range sc.Entries {
+				if sc.Entries[k].Path == d {
+					sc.Entries[k].Mode = ""
+				}
+			}
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("stat de %s: %w", d, err)
+		}
+	}
 	if len(orphans) > 0 {
 		warn(fmt.Sprintf("temporários órfãos no destino: %d", len(orphans)))
 	}
@@ -247,17 +343,27 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
-	rep.Plan = toJSONPlan(p)
+	rep.Plan = toJSONPlan(p, fsrc)
+	rep.Plan.Hooks = newJSONHooks(hk)
 	if !o.json {
-		a.printPlan(o.target, p, o.verbose)
+		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
 	}
-	if o.cmd == "plan" || p.Empty() {
+	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
 		if o.cmd == "push" {
 			removeOrphans()
 			rep.Result = newResult(apply.Result{})
 		}
 		transportWarnings()
 		return nil
+	}
+
+	var rex hooks.Exec
+	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After) > 0 {
+		rn, ok := t.(transport.Runner)
+		if !ok {
+			return fmt.Errorf("%w: hooks.remote exige um alvo que execute comandos (sftp)", config.ErrConfig)
+		}
+		rex = hooks.Remote(rn, tg.Path)
 	}
 
 	if !o.yes {
@@ -275,42 +381,70 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	removeOrphans()
-	progress := func(op, p string) {
-		if o.verbose && !o.json {
-			fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
+	res := newResult(apply.Result{})
+	rep.Result = res
+	var saveErr error
+	sctx := context.WithoutCancel(ctx)
+	writeLog := func(hooksOK bool) {
+		host, _ := os.Hostname()
+		line := struct {
+			Time     string `json:"time"`
+			Origin   string `json:"origin"`
+			Target   string `json:"target"`
+			Uploaded int    `json:"uploaded"`
+			Deleted  int    `json:"deleted"`
+			Chmodded int    `json:"chmodded"`
+			Failed   int    `json:"failed"`
+			Hooks    int    `json:"hooks"`
+			HooksOK  bool   `json:"hooks_ok"`
+			OK       bool   `json:"ok"`
+		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
+		if err := state.AppendLog(sctx, loc, line); err != nil {
+			saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
 		}
 	}
-	ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-		Prev: prev, Remote: remote, Concurrency: tg.Concurrency, Progress: progress})
-	warn(ares.Warnings...)
-	transportWarnings()
+	if useHooks {
+		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
+			writeLog(false)
+			return errors.Join(err, saveErr)
+		}
+	}
+	if !p.Empty() {
+		progress := func(op, p string) {
+			if o.verbose && !o.json {
+				fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
+			}
+		}
+		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
+			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
+		warn(ares.Warnings...)
+		transportWarnings()
 
-	res := a.buildResult(ares)
-	rep.Result = res
-	if !o.json {
-		fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
+		res = a.buildResult(ares)
+		rep.Result = res
+		if !o.json {
+			fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
+		}
+
+		// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
+		host, _ := os.Hostname()
+		man.Hash, man.Origin = hashAlgo, host
+		if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
+			saveErr = fmt.Errorf("manifesto não gravado: %w", err)
+		}
+	} else {
+		transportWarnings() // plano vazio com hooks: os avisos do transporte também valem
 	}
 
-	// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
-	sctx := context.WithoutCancel(ctx)
-	host, _ := os.Hostname()
-	man.Hash, man.Origin = hashAlgo, host
-	var saveErr error
-	if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
-		saveErr = fmt.Errorf("manifesto não gravado: %w", err)
+	// Falha de envio ou de gravação do manifesto: os hooks after não rodam.
+	var hookErr error
+	if useHooks && len(res.Failed) == 0 && saveErr == nil {
+		if hookErr = runHooks(rex, "remote", "after", hk.Remote.After, tg.Run.Remote.After); hookErr == nil {
+			hookErr = runHooks(hooks.Local(cfg.Dir), "local", "after", hk.Local.After, tg.Run.Local.After)
+		}
 	}
-	line := struct {
-		Time     string `json:"time"`
-		Origin   string `json:"origin"`
-		Target   string `json:"target"`
-		Uploaded int    `json:"uploaded"`
-		Deleted  int    `json:"deleted"`
-		Chmodded int    `json:"chmodded"`
-		Failed   int    `json:"failed"`
-		OK       bool   `json:"ok"`
-	}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(res.Failed) == 0}
-	if err := state.AppendLog(sctx, loc, line); err != nil {
-		saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
+	if !p.Empty() || len(hres) > 0 {
+		writeLog(hookErr == nil)
 	}
 	if saveErr != nil {
 		return saveErr
@@ -318,7 +452,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if len(res.Failed) > 0 {
 		return errFailed
 	}
-	return nil
+	return hookErr
 }
 
 // buildResult monta o result do JSON e imprime cada falha em stderr, sem segredos.
@@ -332,7 +466,7 @@ func (a *app) buildResult(ares apply.Result) *jsonResult {
 }
 
 func newResult(ares apply.Result) *jsonResult {
-	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}}
+	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}, Hooks: []hooks.Result{}}
 	for _, f := range ares.Failed {
 		res.Failed = append(res.Failed, jsonFailure{f.Path, f.Op, f.Err})
 	}
@@ -397,4 +531,48 @@ func (g stateGuard) filter(p *plan.Plan) {
 	notAncestor := func(s string) bool { return !strings.HasPrefix(g.rel, g.fold(s)+"/") }
 	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, func(s string) bool { return !notAncestor(s) })
 	p.Foreign = slices.DeleteFunc(p.Foreign, func(s string) bool { return !notAncestor(s) })
+}
+
+// filesSource confere que a origem de files para dest existe e é um arquivo comum.
+func filesSource(cfg *config.Config, tg *config.Target, dest string) (os.FileInfo, error) {
+	st, err := os.Stat(cfg.Resolve(tg.Files[dest]))
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+	}
+	return st, nil
+}
+
+// addFiles põe as entradas de tg.Files (e as pastas de destino que a origem não tem) em sc e devolve
+// destino -> origem absoluta e as pastas acrescentadas. Nenhum erro carrega o caminho da origem nem o conteúdo (segredos).
+func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.Result) (files map[string]string, dirs []string, err error) {
+	if len(tg.Files) == 0 {
+		return nil, nil, nil
+	}
+	out := make(map[string]string, len(tg.Files))
+	have := make(map[string]bool, len(sc.Entries))
+	for _, e := range sc.Entries {
+		have[e.Path] = true
+	}
+	for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
+		src := cfg.Resolve(tg.Files[dest])
+		st, err := filesSource(cfg, tg, dest)
+		if err != nil {
+			return nil, nil, err
+		}
+		h, err := scan.HashFile(src)
+		if err != nil {
+			return nil, nil, fmt.Errorf("arquivo de files para %q: não foi possível ler", dest)
+		}
+		out[dest] = src
+		sc.Entries = append(sc.Entries, manifest.Entry{Path: dest, Kind: manifest.File, Size: st.Size(), Hash: h,
+			Mode: manifest.ModeString(r.FilesMode(dest)), Files: true})
+		for d := path.Dir(dest); d != "."; d = path.Dir(d) {
+			if !have[d] {
+				have[d] = true
+				dirs = append(dirs, d)
+				sc.Entries = append(sc.Entries, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: manifest.ModeString(r.Mode(d, true))})
+			}
+		}
+	}
+	return out, dirs, nil
 }

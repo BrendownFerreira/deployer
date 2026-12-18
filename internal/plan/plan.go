@@ -120,7 +120,11 @@ func Build(in Input) Plan {
 				p.Mkdir = append(p.Mkdir, e.Path)
 			}
 			if inRemote && !sameKind {
-				drop(r, owned(r))
+				if inPrev && pe.Files { // "files" nunca é apagado, nem quando a origem ganha uma pasta com o nome
+					p.Foreign = append(p.Foreign, e.Path)
+				} else {
+					drop(r, owned(r))
+				}
 			}
 			if !inRemote || sameKind { // sobre arquivo estrangeiro não há o que chmodar
 				planChmod(&p, in.Caps, e, r, sameKind, pe, inPrev && pe.Kind == manifest.Dir)
@@ -158,6 +162,10 @@ func Build(in Input) Plan {
 	}
 	for path, r := range in.Remote {
 		if _, ok := local[path]; ok {
+			continue
+		}
+		if pe, ok := prev(path); ok && pe.Files { // "files" nunca é apagado, nem com --mirror
+			p.Foreign = append(p.Foreign, path)
 			continue
 		}
 		if _, ok := folded[strings.ToLower(path)]; !ok {

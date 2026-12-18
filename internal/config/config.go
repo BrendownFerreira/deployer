@@ -54,6 +54,27 @@ type Target struct {
 	Concurrency   int    `json:"concurrency"`
 	Exclude       []string
 	Permissions   *Permissions
+	Hooks         Hooks             `json:"hooks"`
+	Files         map[string]string `json:"files"`
+
+	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
+	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
+	err         error    // variável não definida neste alvo
+}
+
+// HookList são comandos executados antes e depois do envio.
+type HookList struct {
+	Before []string `json:"before"`
+	After  []string `json:"after"`
+}
+
+type Hooks struct {
+	Local  HookList `json:"local"`
+	Remote HookList `json:"remote"`
+}
+
+func (h Hooks) Empty() bool {
+	return len(h.Local.Before)+len(h.Local.After)+len(h.Remote.Before)+len(h.Remote.After) == 0
 }
 
 type Config struct {
@@ -155,6 +176,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	if c.Source, _, err = expand(c.Source, os.LookupEnv); err != nil {
+		return nil, fmt.Errorf("%w: source: %v", ErrConfig, err)
+	}
 	switch {
 	case c.Source == "":
 		c.Source = c.Dir
@@ -163,16 +187,40 @@ func Load(path string) (*Config, error) {
 	}
 	for name, t := range c.Targets {
 		t.Name = name
+		if err := expandTarget(t, os.LookupEnv); err != nil {
+			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+		}
+		if t.err != nil {
+			t.err = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, t.err)
+		}
 		applyDefaults(t)
+		for k := range t.Files {
+			if !validDest(k) {
+				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
+			}
+		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
-			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
+			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
-			if t.Path != "" && overlaps(c.Source, t.Path) {
+			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
 				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
 			}
 		}
 	}
 	return c, nil
+}
+
+// validDest aceita só caminho relativo ao path do alvo, com "/", sem segmentos vazios, "." nem "..".
+func validDest(k string) bool {
+	if k == "" || k[0] == '/' || strings.ContainsRune(k, '\\') || (len(k) > 1 && k[1] == ':') || strings.HasSuffix(k, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(k, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
@@ -188,9 +236,9 @@ func overlaps(a, b string) bool {
 	return a == b || under(a, b) || under(b, a)
 }
 
-// resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// Resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
 // um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
-func (c *Config) resolve(p string) string {
+func (c *Config) Resolve(p string) string {
 	switch {
 	case p == "" || filepath.IsAbs(p):
 		return p
@@ -231,7 +279,7 @@ func applyDefaults(t *Target) {
 
 func (c *Config) Target(name string) (*Target, error) {
 	if t, ok := c.Targets[name]; ok {
-		return t, nil
+		return t, t.err
 	}
 	names := make([]string, 0, len(c.Targets))
 	for n := range c.Targets {
@@ -239,6 +287,17 @@ func (c *Config) Target(name string) (*Target, error) {
 	}
 	sort.Strings(names)
 	return nil, fmt.Errorf("%w: alvo %q não existe (alvos: %s)", ErrConfig, name, strings.Join(names, ", "))
+}
+
+// TargetErrors lista os alvos com variável de ambiente não definida (para o validate).
+func (c *Config) TargetErrors() map[string]error {
+	out := map[string]error{}
+	for n, t := range c.Targets {
+		if t.err != nil {
+			out[n] = t.err
+		}
+	}
+	return out
 }
 
 // Excludes devolve os padrões da raiz seguidos dos do alvo.

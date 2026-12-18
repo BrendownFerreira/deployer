@@ -324,3 +324,37 @@ func (s *client) Chmod(_ context.Context, p string, mode uint32) error {
 func (s *client) Mkdir(_ context.Context, p string) error { return s.c.MkdirAll(p) }
 
 func (s *client) Remove(_ context.Context, p string) error { return mapErr(s.c.Remove(p)) }
+
+// Run executa cmd numa nova sessão SSH da mesma conexão, sem pseudo-terminal.
+// Cancelar o contexto fecha a sessão. Exit != 0 volta em exit, com err nil.
+func (s *client) Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
+	if err := ctx.Err(); err != nil { // cancelado: o comando não pode chegar ao servidor
+		return -1, err
+	}
+	sess, err := s.ssh.NewSession()
+	if err != nil {
+		return -1, err
+	}
+	defer sess.Close()
+	sess.Stdout, sess.Stderr = stdout, stderr
+	if err := sess.Start(cmd); err != nil {
+		return -1, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- sess.Wait() }()
+	select {
+	case <-ctx.Done():
+		sess.Close()
+		<-done // as cópias de saída terminam antes de devolver
+		return -1, ctx.Err()
+	case err := <-done:
+		var ee *ssh.ExitError
+		if err == nil {
+			return 0, nil
+		}
+		if errors.As(err, &ee) {
+			return ee.ExitStatus(), nil
+		}
+		return -1, err
+	}
+}

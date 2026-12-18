@@ -360,3 +360,23 @@ func TestCaseOnlyRenameIsNotDeleted(t *testing.T) {
 		eq(t, "RemoveDir", p.RemoveDir, nil)
 	}
 }
+
+func TestFilesEntryNeverDeleted(t *testing.T) {
+	pe := pf(".env", "h")
+	pe.Files = true
+	for _, mirror := range []bool{false, true} {
+		p := Build(Input{Prev: prev(pe), Remote: rem(rf(".env")), Mirror: mirror})
+		eq(t, "delete", p.Delete, nil)
+		eq(t, "foreign", p.Foreign, []string{".env"})
+	}
+}
+
+func TestFilesEntryReplacedByLocalDirIsForeign(t *testing.T) {
+	pe := pf(".env", "h")
+	pe.Files = true
+	for _, mirror := range []bool{false, true} {
+		p := Build(Input{Local: []manifest.Entry{ld(".env")}, Prev: prev(pe), Remote: rem(rf(".env")), Mirror: mirror})
+		eq(t, "delete", p.Delete, nil)
+		eq(t, "foreign", p.Foreign, []string{".env"})
+	}
+}

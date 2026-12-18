@@ -274,7 +274,7 @@ func schemaKeys(t *testing.T) map[string]bool {
 // TestSkillJSONContract: todo campo que a skill apresenta (JSON ou configuração) existe de verdade.
 func TestSkillJSONContract(t *testing.T) {
 	rep := newReport("plan", "x")
-	rep.Plan = toJSONPlan(plan.Plan{})
+	rep.Plan = toJSONPlan(plan.Plan{}, nil)
 	rep.Result = newResult(apply.Result{})
 	rep.Update = &update.Info{}
 	rep.Error = "e"
@@ -282,8 +282,8 @@ func TestSkillJSONContract(t *testing.T) {
 	cfgKeys := schemaKeys(t)
 
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
-		"untracked_overwritten", "foreign", "result.failed", "current", "latest", "url"}
-	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions"}
+		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url"}
+	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 	for _, n := range required {
 		known[n] = true

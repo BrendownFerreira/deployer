@@ -1,0 +1,106 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type errUndefined struct{ name string }
+
+func (e errUndefined) Error() string {
+	return fmt.Sprintf("variável de ambiente %s não definida", e.name)
+}
+
+func isNameStart(c byte) bool { return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
+
+// expand troca ${NOME} pelo valor de lookup. "$$" vira "$"; "$" seguido de outra coisa fica literal.
+// used traz os valores expandidos (para o filtro de segredos dos hooks).
+func expand(s string, lookup func(string) (string, bool)) (out string, used []string, err error) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		switch s[i+1] {
+		case '$':
+			b.WriteByte('$')
+			i++
+		case '{':
+			end := strings.IndexByte(s[i+2:], '}')
+			if end < 0 {
+				return "", nil, errors.New("${...} inválido")
+			}
+			name := s[i+2 : i+2+end]
+			if name == "" || !isNameStart(name[0]) {
+				return "", nil, errors.New("${...} inválido")
+			}
+			for j := 1; j < len(name); j++ {
+				if !isNameStart(name[j]) && (name[j] < '0' || name[j] > '9') {
+					return "", nil, errors.New("${...} inválido")
+				}
+			}
+			v, ok := lookup(name)
+			if !ok {
+				return "", nil, errUndefined{name}
+			}
+			b.WriteString(v)
+			used = append(used, v)
+			i += 2 + end
+		default:
+			b.WriteByte('$')
+		}
+	}
+	return b.String(), used, nil
+}
+
+// expandTarget expande os campos de texto do alvo no lugar e preenche Run e HookSecrets. Uma variável
+// não definida vai para t.err (só falha quem usa o alvo); erro de sintaxe é devolvido.
+func expandTarget(t *Target, lookup func(string) (string, bool)) error {
+	var syntax error
+	var undef errUndefined
+	one := func(field, s string) (string, []string) {
+		out, used, err := expand(s, lookup)
+		switch {
+		case errors.As(err, &undef):
+			if t.err == nil {
+				t.err = err
+			}
+		case err != nil && syntax == nil: // só o nome do campo: o valor pode ser um caminho ou segredo
+			syntax = fmt.Errorf("%s: %w", field, err)
+		}
+		return out, used
+	}
+	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
+		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
+		before := *p
+		*p, _ = one(n, *p)
+		if before != "" && *p == "" && t.err == nil { // o schema exige não vazio; só o nome do campo, nunca o valor
+			t.err = fmt.Errorf("%s vazio depois de ${...}", n)
+		}
+	}
+	for i := range t.Exclude {
+		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i])
+	}
+	for k, v := range t.Files {
+		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v)
+		if v != "" && t.Files[k] == "" && t.err == nil {
+			t.err = fmt.Errorf("files[%q] vazio depois de ${...}", k)
+		}
+	}
+	list := func(name string, in []string) []string {
+		out := make([]string, len(in))
+		for i, cmd := range in {
+			var used []string
+			out[i], used = one(fmt.Sprintf("%s[%d]", name, i), cmd)
+			t.HookSecrets = append(t.HookSecrets, used...)
+		}
+		return out
+	}
+	t.Run = Hooks{
+		Local:  HookList{Before: list("hooks.local.before", t.Hooks.Local.Before), After: list("hooks.local.after", t.Hooks.Local.After)},
+		Remote: HookList{Before: list("hooks.remote.before", t.Hooks.Remote.Before), After: list("hooks.remote.after", t.Hooks.Remote.After)},
+	}
+	return syntax
+}

@@ -24,7 +24,8 @@ type Entry struct {
 	Mode   string    `json:"mode"`
 	RSize  int64     `json:"rsize,omitempty"`
 	RMTime time.Time `json:"rmtime,omitzero"`
-	MTime  time.Time `json:"-"` // mtime local, só para o cache de hash
+	Files  bool      `json:"files,omitempty"` // veio de "files": nunca apagado pelo deployer
+	MTime  time.Time `json:"-"`               // mtime local, só para o cache de hash
 }
 
 type Manifest struct {

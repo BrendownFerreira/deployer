@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,10 +24,11 @@ type srvOpts struct {
 	password  string
 	keys      []ssh.PublicKey
 	realFS    string
-	ecdsa     bool                         // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
-	ecdsaOnly bool                         // só chave de host ECDSA
-	onCmd     func(r *psftp.Request) error // observa pedidos de alteração (InMem); erro aborta o pedido
-	onAuth    func()                       // chamado a cada tentativa de senha
+	ecdsa     bool                                   // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
+	ecdsaOnly bool                                   // só chave de host ECDSA
+	onCmd     func(r *psftp.Request) error           // observa pedidos de alteração (InMem); erro aborta o pedido
+	onAuth    func()                                 // chamado a cada tentativa de senha
+	onExec    func(cmd string, stdout io.Writer) int // pedidos "exec"; devolve o exit-status
 }
 
 type testServer struct {
@@ -146,6 +148,18 @@ func serveConn(c net.Conn, cfg *ssh.ServerConfig, o srvOpts, h psftp.Handlers) {
 		}
 		go func() {
 			for r := range creqs {
+				if r.Type == "exec" && o.onExec != nil {
+					var p struct{ Cmd string }
+					if ssh.Unmarshal(r.Payload, &p) != nil {
+						r.Reply(false, nil)
+						continue
+					}
+					r.Reply(true, nil)
+					n := o.onExec(p.Cmd, ch)
+					ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(n)}))
+					ch.Close()
+					continue
+				}
 				ok := r.Type == "subsystem" && len(r.Payload) >= 4 && string(r.Payload[4:]) == "sftp"
 				r.Reply(ok, nil)
 				if !ok {

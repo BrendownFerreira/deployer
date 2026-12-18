@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "source": "dist-deploy",
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "${DEPLOY_SSH_HOST}",
+      "user": "root",
+      "path": "/opt/friend-cine",
+      "exclude": ["data/", "node_modules/", ".env"],
+      "files": { ".env": "${SECRETS_DIR}/friend-cine.prod.env" },
+      "hooks": {
+        "local": { "before": ["npm run build"] },
+        "remote": {
+          "before": ["sh scripts/copiar-banco.sh"],
+          "after": [
+            "npm ci --omit=dev",
+            "rc-service friend-cine restart",
+            "sh scripts/esperar-saude.sh"
+          ]
+        }
+      }
+    }
+  }
+}

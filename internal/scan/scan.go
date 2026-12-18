@@ -109,7 +109,7 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 		wg.Go(func() {
 			for i := range jobs {
 				e := &res.Entries[i]
-				h, err := hashFile(filepath.Join(src, filepath.FromSlash(e.Path)))
+				h, err := HashFile(filepath.Join(src, filepath.FromSlash(e.Path)))
 				mu.Lock()
 				if err != nil {
 					hashErr = errors.Join(hashErr, err)
@@ -143,7 +143,8 @@ feed:
 	return res, nil
 }
 
-func hashFile(path string) (string, error) {
+// HashFile devolve o hash xxh3-128 (hex) do conteúdo de path.
+func HashFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
