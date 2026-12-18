@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `hooks` on a target: `local.before`, `local.after`, `remote.before` and `remote.after` command lists (`remote` on SFTP only). `plan` lists them and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips them. An empty plan with remote hooks still runs them.
+- `hooks` on a target: `local.before`, `local.after`, `remote.before` and `remote.after` command lists (`remote` on SFTP only). `plan` lists them and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips them. An empty plan with remote hooks or `local.after` still runs them (unless `--no-hooks`).
 - `files` on a target: send a local file outside `source` (for example the production `.env`) to a path on the destination, with mode `600`, never deleted (not even with `--mirror`) and never shown in the output.
 - `${VAR}` expansion of environment variables in the text fields of `deployer.json`; an undefined variable is a configuration error. `validate --target <name>` also requires that target's variables.
 - `--json`: `plan.files`, `plan.hooks` and `result.hooks` (always a list). Output of hook commands keeps the last 64 KiB, with expanded `${VAR}` values replaced by `***`.
