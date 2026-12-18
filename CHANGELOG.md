@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-18
 
 ### Added
 
@@ -24,3 +24,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Safety checks: a `local` target that equals, contains or is inside `source` is a configuration error; the config file given with `-c` is never uploaded; a rename that only changes letter case never deletes the uploaded file; the state of a target is keyed by type, host, port, path and user.
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
+
+[0.1.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.1.0
