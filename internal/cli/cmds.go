@@ -86,7 +86,9 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 				continue
 			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config); err != nil {
-				err = fmt.Errorf("alvo %q: %w", n, err)
+				if !strings.Contains(err.Error(), fmt.Sprintf("alvo %q", n)) { // patternErr já nomeia o alvo
+					err = fmt.Errorf("alvo %q: %w", n, err)
+				}
 				break
 			}
 		}
@@ -258,7 +260,7 @@ func (a *app) explain(g global, tname, arg string) error {
 	if err != nil {
 		return err
 	}
-	rel, isDir, err := relToSource(cfg.Source, arg)
+	rel, isDir, err := relToSource(cfg.Source, cfg.SourceVar, arg)
 	if err != nil {
 		return err
 	}
@@ -278,17 +280,23 @@ func (a *app) explain(g global, tname, arg string) error {
 }
 
 // relToSource converte o argumento (relativo à origem, ou absoluto dentro dela) em caminho "/" e diz se é pasta.
-func relToSource(src, arg string) (string, bool, error) {
+func relToSource(src string, srcVar bool, arg string) (string, bool, error) {
 	isDir := strings.HasSuffix(arg, "/") || strings.HasSuffix(arg, `\`)
 	p := arg
 	if filepath.IsAbs(p) {
 		var err error
 		if p, err = filepath.Rel(src, p); err != nil {
+			if srcVar { // o erro traz o caminho expandido
+				return "", false, fmt.Errorf("%w: %q fica fora da origem", config.ErrConfig, arg)
+			}
 			return "", false, err
 		}
 	}
 	rel := filepath.ToSlash(filepath.Clean(p))
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		if srcVar { // o valor de ${VAR} pode ser segredo
+			return "", false, fmt.Errorf("%q fica fora da origem", arg)
+		}
 		return "", false, fmt.Errorf("%q fica fora da origem %s", arg, src)
 	}
 	if fi, err := os.Stat(filepath.Join(src, filepath.FromSlash(rel))); err == nil && fi.IsDir() {

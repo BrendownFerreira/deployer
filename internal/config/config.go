@@ -80,6 +80,7 @@ func (h Hooks) Empty() bool {
 
 type Config struct {
 	Dir         string `json:"-"`
+	SourceVar   bool   `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
 	Source      string `json:"source"`
 	Exclude     []string
 	Permissions *Permissions
@@ -181,6 +182,7 @@ func Load(path string) (*Config, error) {
 	}
 	c.Dir = filepath.Dir(abs)
 	srcVar := strings.Contains(c.Source, "${")
+	c.SourceVar = srcVar
 	if c.Source, _, err = expand(c.Source, os.LookupEnv); err != nil {
 		return nil, fmt.Errorf("%w: source: %v", ErrConfig, err)
 	}

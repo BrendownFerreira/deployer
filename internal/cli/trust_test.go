@@ -233,7 +233,7 @@ func TestTrustCmdJSON(t *testing.T) {
 }
 
 func TestTrustCmdNotSensitive(t *testing.T) {
-	f := setup(t, func(_ map[string]any, tg map[string]any) { // alvo local fora da pasta do config já é sensível
+	f := setup(t, func(_ map[string]any, tg map[string]any) { // alvo local é sempre sensível; este é sftp
 		tg["type"], tg["host"], tg["user"] = "sftp", "h.example", "u"
 		tg["path"] = "/var/www"
 	})

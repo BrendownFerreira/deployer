@@ -74,7 +74,7 @@ Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no ar
 - cada `files` como `destino ← origem`;
 - os nomes das variáveis `${...}` usadas e em que campo;
 - o `source` quando fica fora da pasta do config: o texto cru se tiver `${`, senão o caminho resolvido;
-- o `path` de alvo `local` quando fica fora da pasta do config, com a mesma regra do texto cru.
+- o `path` de todo alvo `local`, com a mesma regra do texto cru.
 
 A origem de `files` aparece aqui de propósito: é o texto do próprio config, e sem ela a pessoa não consegue julgar. Fora do resumo a regra da design-hooks §5.5 continua valendo.
 

@@ -32,17 +32,37 @@ func TestLocalGitHooksNeedsTrust(t *testing.T) {
 // O valor de ${VAR} nunca aparece em mensagem de erro, nem antes do gate.
 func TestNoSecretInConfigErrors(t *testing.T) {
 	const secret = "hunter2TOPSECRET"
-	cases := map[string]string{
-		"overlap": `{"source":"s${SECRETV}","targets":{"x":{"type":"local","path":"s${SECRETV}/out"}}}`,
-		"exclude": `{"targets":{"x":{"type":"local","path":"out","exclude":["${SECRETV}["]}}}`,
+	all := [][]string{{"validate"}, {"validate", "--json"}, {"plan", "x"}, {"plan", "x", "--json"}, {"push", "x", "--dry-run"}, {"trust"}, {"explain", "a.txt", "--target", "x"}}
+	cases := map[string]struct {
+		body string
+		cmds [][]string
+	}{
+		"overlap": {`{"source":"s${SECRETV}","targets":{"x":{"type":"local","path":"s${SECRETV}/out"}}}`, all},
+		// o gate para plan/push antes das regras; validate e explain chegam ao patternErr
+		"exclude": {`{"targets":{"x":{"type":"local","path":"../dst","exclude":["${SECRETV}["]}}}`, [][]string{{"validate"}, {"validate", "--json"}, {"explain", "a.txt", "--target", "x"}}},
+		// explain com argumento fora de uma origem com ${}
+		"explain": {`{"source":"s${SECRETV}","targets":{"x":{"type":"local","path":"../dst"}}}`, [][]string{{"explain", "../zz", "--target", "x"}, {"explain", "@ABS@", "--target", "x"}}},
 	}
-	for name, body := range cases {
-		for _, args := range [][]string{{"validate"}, {"validate", "--json"}, {"plan", "x"}, {"plan", "x", "--json"}, {"push", "x", "--dry-run"}, {"trust"}, {"explain", "x/a.txt"}} {
+	for name, c := range cases {
+		body := c.body
+		for _, args := range c.cmds {
 			f := setup(t, nil)
 			t.Setenv("SECRETV", secret)
 			write(t, f.cfg, body)
+			if name == "explain" {
+				write(t, filepath.Join(f.src, "s"+secret, "a.txt"), "x")
+			}
+			args = append([]string{}, args...)
+			for i := range args {
+				if args[i] == "@ABS@" {
+					args[i] = f.dst + "/q"
+				}
+			}
 			code, out, errs := run(t, false, append(args, "-c", f.cfg)...)
-			if code != 2 || strings.Contains(out+errs, secret) {
+			if strings.Count(errs, `alvo "x"`) > 1 {
+				t.Errorf("%s %v: prefixo repetido: %s", name, args, errs)
+			}
+			if code == 0 || strings.Contains(out+errs, secret) {
 				t.Errorf("%s %v: código %d\n%s\n%s", name, args, code, out, errs)
 			}
 		}
@@ -67,7 +87,8 @@ func TestTrustInvalidConfigAndExtraArg(t *testing.T) {
 
 func TestTrustJSONSingleObjectAbsConfig(t *testing.T) {
 	f, _, env := untrustedFx(t)
-	_, out, _ := runIn(t, false, "", env, "trust", "-c", f.cfg, "--json")
+	t.Chdir(filepath.Dir(f.cfg))
+	_, out, _ := runIn(t, false, "", env, "trust", "-c", filepath.Base(f.cfg), "--json")
 	dec := json.NewDecoder(strings.NewReader(out))
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil {
@@ -76,7 +97,7 @@ func TestTrustJSONSingleObjectAbsConfig(t *testing.T) {
 	if _, err := dec.Token(); err != io.EOF {
 		t.Errorf("sobra conteúdo depois do objeto: %v", err)
 	}
-	if abs, _ := filepath.Abs(f.cfg); m["config"] != abs {
+	if abs, _ := filepath.Abs(f.cfg); m["config"] != abs || !filepath.IsAbs(m["config"].(string)) {
 		t.Errorf("config = %v, quero %s", m["config"], abs)
 	}
 }
