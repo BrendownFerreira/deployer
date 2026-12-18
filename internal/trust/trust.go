@@ -26,8 +26,9 @@ type TargetSummary struct {
 	Hooks config.Hooks
 	Files map[string]string
 	Vars  []Var
-	// LocalPathOutside: path de alvo local fora da pasta do config (texto cru se tiver ${)
-	LocalPathOutside string
+	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
+	// dentro do projeto (.git/hooks) também executa código depois
+	LocalPath string
 }
 
 type Summary struct {
@@ -106,10 +107,10 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
 			g.Vars = append(g.Vars, Var{"password_env", r})
 		}
-		if t.Type == "local" && t.Path != "" && !localInside(dir, derr, t.Path) {
-			g.LocalPathOutside = t.Path
+		if t.Type == "local" {
+			g.LocalPath = t.Path
 			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
-				g.LocalPathOutside = r
+				g.LocalPath = r
 			}
 		}
 		for name := range t.Files {
@@ -147,7 +148,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPathOutside != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" {
 			s.Targets = append(s.Targets, g)
 		}
 	}
@@ -158,24 +159,6 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 func outside(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// localInside diz se p (que pode ainda não existir) fica dentro de dir, seguindo symlinks do trecho que existe.
-func localInside(dir string, derr error, p string) bool {
-	if derr != nil {
-		return false
-	}
-	rest := ""
-	for {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return !outside(dir, filepath.Join(r, rest))
-		}
-		up := filepath.Dir(p)
-		if up == p {
-			return false
-		}
-		rest, p = filepath.Join(filepath.Base(p), rest), up
-	}
 }
 
 func key(cfgPath string) string {

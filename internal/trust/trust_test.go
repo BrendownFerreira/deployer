@@ -40,7 +40,7 @@ func TestAssessSensitive(t *testing.T) {
 	t.Setenv("DEP_T_PATH", t.TempDir())
 	p := filepath.ToSlash(t.TempDir()) // fora da pasta do config
 	tgt := func(extra string) string {
-		return fmt.Sprintf(`{"source":"src","targets":{"local":{"type":"local","path":"dst"%s}}}`, extra)
+		return fmt.Sprintf(`{"source":"src","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k"%s}}}`, extra)
 	}
 	for name, c := range map[string]struct {
 		sub, body string
@@ -84,19 +84,19 @@ func TestAssessShowsRaw(t *testing.T) {
 	cfg, data = load(t, "sub", `{"source":"`+out+`/${DEP_T_SEC}","targets":{"l":{"type":"local","path":"`+out+`/o-${DEP_T_SEC}"}}}`)
 	s, err = Assess(cfg, data)
 	if err != nil || !s.Sensitive || !strings.Contains(s.SourceOutside, "${DEP_T_SEC}") ||
-		!strings.Contains(s.Targets[0].LocalPathOutside, "${DEP_T_SEC}") || strings.Contains(fmt.Sprintf("%+v", s), "marcador-qrs") {
+		!strings.Contains(s.Targets[0].LocalPath, "${DEP_T_SEC}") || strings.Contains(fmt.Sprintf("%+v", s), "marcador-qrs") {
 		t.Errorf("%+v, %v", s, err)
 	}
 }
 
 func TestAssessLocalPath(t *testing.T) {
 	cfg, data := load(t, "", `{"source":"src","targets":{"l":{"type":"local","path":"dentro/d"}}}`)
-	if s, _ := Assess(cfg, data); s.Sensitive {
+	if s, _ := Assess(cfg, data); !s.Sensitive || !strings.HasSuffix(s.Targets[0].LocalPath, "dentro/d") && !strings.HasSuffix(s.Targets[0].LocalPath, `dentro\d`) {
 		t.Errorf("dentro: %+v", s)
 	}
 	cfg, data = load(t, "sub", `{"source":"src","targets":{"l":{"type":"local","path":"../fora"}}}`)
 	s, _ := Assess(cfg, data)
-	if !s.Sensitive || s.Targets[0].LocalPathOutside == "" {
+	if !s.Sensitive || s.Targets[0].LocalPath == "" {
 		t.Errorf("fora: %+v", s)
 	}
 }

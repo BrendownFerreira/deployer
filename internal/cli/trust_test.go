@@ -125,8 +125,8 @@ func TestTrustCRLFStillTrusted(t *testing.T) {
 	}
 }
 
-// Alvo local com path dentro da pasta do config e sem hooks/files/${VAR}: não é sensível.
-func TestNotSensitiveNeedsNoTrust(t *testing.T) {
+// Todo alvo local é sensível, mesmo com path dentro da pasta do config e sem hooks/files/${VAR}.
+func TestLocalInsideStillNeedsTrust(t *testing.T) {
 	f := setup(t, nil)
 	write(t, filepath.Join(f.src, "sub", "a.txt"), "hello")
 	rawRewrite(t, f, func(cfg map[string]any) {
@@ -135,12 +135,8 @@ func TestNotSensitiveNeedsNoTrust(t *testing.T) {
 		tg["path"] = filepath.ToSlash(filepath.Join(f.src, "out"))
 	})
 	untrust(t)
-	if code, _, errs := run(t, false, "plan", "local", "-c", f.cfg); code != 0 {
+	if code, _, errs := run(t, false, "plan", "local", "-c", f.cfg); code != 2 || !strings.Contains(errs, "não confiável") {
 		t.Fatalf("código %d: %s", code, errs)
-	}
-	dir, _ := paths.StateDir()
-	if _, err := os.Stat(filepath.Join(dir, "trust.json")); err == nil {
-		t.Fatal("trust.json criado para config não sensível")
 	}
 }
 
@@ -163,7 +159,7 @@ func TestTrustSummaryShowsEverythingRaw(t *testing.T) {
 		t.Fatalf("código %d\n%s\n%s", code, out, errs)
 	}
 	for _, want := range []string{"hooks.local.before: echo antes", "hooks.remote.after: restart-svc", ".env", "../segredos/prod.env",
-		"${ZPROBE_HOST} em host", "${ZPROBE_PW} em password_env", "${ZPROBE_SRC} em source", "alvo loc:", "path fora da pasta do config: " + other + "/o", "source fora da pasta do config:"} {
+		"${ZPROBE_HOST} em host", "${ZPROBE_PW} em password_env", "${ZPROBE_SRC} em source", "alvo loc:", "path local: " + other + "/o", "source fora da pasta do config:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sem %q em:\n%s", want, out)
 		}

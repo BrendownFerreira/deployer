@@ -281,8 +281,8 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
 	for _, t := range s.Targets {
 		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
-		if t.LocalPathOutside != "" {
-			fmt.Fprintf(w, "  path fora da pasta do config: %s\n", esc(t.LocalPathOutside))
+		if t.LocalPath != "" {
+			fmt.Fprintf(w, "  path local: %s\n", esc(t.LocalPath))
 		}
 		for _, h := range []struct {
 			n string
