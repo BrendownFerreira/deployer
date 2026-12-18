@@ -281,3 +281,66 @@ func TestChmodUnchangedFile(t *testing.T) {
 	eq(t, "Upload", p.Upload, nil)
 	eq(t, "Drift", p.Drift, nil)
 }
+
+var capsChmod = transport.Caps{MTime: true, Chmod: true}
+
+func TestKindMismatchNoChmod(t *testing.T) {
+	// pasta local sobre arquivo estrangeiro: nada de chmod em caminho que o plano lista como Foreign
+	p := Build(Input{Local: []manifest.Entry{ld("a")}, Prev: prev(), Remote: rem(rf("a")), Caps: capsChmod})
+	eq(t, "Foreign", p.Foreign, []string{"a"})
+	if len(p.Chmod) != 0 {
+		t.Errorf("Chmod em caminho Foreign: %+v", p.Chmod)
+	}
+}
+
+func TestOwnedKindMustMatch(t *testing.T) {
+	// manifesto diz arquivo, destino tem pasta vazia: não é nosso
+	p := Build(Input{Prev: prev(pf("a", "h")), Remote: rem(rd("a")), Caps: caps})
+	eq(t, "RemoveDir", p.RemoveDir, nil)
+	eq(t, "Foreign", p.Foreign, []string{"a"})
+	// manifesto diz pasta, destino tem arquivo
+	p = Build(Input{Prev: prev(manifest.Entry{Path: "a", Kind: manifest.Dir}), Remote: rem(rf("a")), Caps: caps})
+	eq(t, "Delete", p.Delete, nil)
+	eq(t, "Foreign dir->file", p.Foreign, []string{"a"})
+}
+
+func TestRemoteSymlinkOverLocalDir(t *testing.T) {
+	s := transport.Info{Path: "a", Symlink: true}
+	in := Input{Local: []manifest.Entry{ld("a"), ld("a/b"), lf("a/f", "h")}, Prev: prev(), Remote: rem(s), Caps: capsChmod}
+	p := Build(in)
+	if len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete) != 0 {
+		t.Errorf("nada pode ser escrito através do symlink: %+v", p)
+	}
+	eq(t, "Drift", p.Drift, []string{"a"})
+	eq(t, "Foreign", p.Foreign, []string{"a"})
+	in.Mirror = true
+	p = Build(in)
+	eq(t, "Delete mirror", p.Delete, []string{"a"})
+	eq(t, "Foreign mirror", p.Foreign, []string{"a"})
+	if len(p.Mkdir)+len(p.Upload)+len(p.Chmod) != 0 {
+		t.Errorf("mirror também não escreve: %+v", p)
+	}
+}
+
+func TestRemoteSymlinkOverLocalFile(t *testing.T) {
+	s := rf("a") // mesmo tamanho e data gravados
+	s.Symlink = true
+	l := lf("a", "h")
+	l.Mode = "0664"
+	p := Build(Input{Local: []manifest.Entry{l}, Prev: prev(pf("a", "h")), Remote: rem(s), Caps: capsChmod})
+	eq(t, "Upload", p.Upload, []string{"a"})
+	eq(t, "Drift", p.Drift, []string{"a"})
+	if len(p.Chmod) != 0 {
+		t.Errorf("chmod seguiria o symlink: %+v", p.Chmod)
+	}
+}
+
+func TestUnparsableModeNoChmod(t *testing.T) {
+	d := ld("d")
+	d.Mode = "zz"
+	p := Build(Input{Local: []manifest.Entry{d}, Prev: prev(), Remote: rem(), Caps: capsChmod})
+	eq(t, "Mkdir", p.Mkdir, []string{"d"})
+	if len(p.Chmod) != 0 {
+		t.Errorf("Chmod = %+v", p.Chmod)
+	}
+}

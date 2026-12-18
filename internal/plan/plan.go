@@ -53,11 +53,16 @@ func ancestors(p string, f func(string)) {
 
 func Build(in Input) Plan {
 	p := Plan{FirstDeploy: in.Prev == nil}
-	prev := map[string]manifest.Entry{}
+	var prevIdx map[string]*manifest.Entry
 	if in.Prev != nil {
-		for _, e := range in.Prev.Entries {
-			prev[e.Path] = e
+		prevIdx = in.Prev.Index()
+	}
+	prev := func(path string) (manifest.Entry, bool) {
+		pe, ok := prevIdx[path]
+		if !ok {
+			return manifest.Entry{}, false
 		}
+		return *pe, true
 	}
 	local := make(map[string]struct{}, len(in.Local))
 	var dirCands []string // pastas a remover, antes de checar se ficam vazias
@@ -76,14 +81,39 @@ func Build(in Input) Plan {
 	}
 	// owned: o manifesto anterior tem o caminho com o mesmo tipo do destino. Symlink nunca é "nosso".
 	owned := func(r transport.Info) bool {
-		pe, ok := prev[r.Path]
+		pe, ok := prev(r.Path)
 		return ok && !r.Symlink && (pe.Kind == manifest.Dir) == r.Dir
+	}
+
+	// Symlink no destino onde a origem tem pasta: nada é escrito nela nem abaixo (cairia fora da raiz).
+	// O symlink é divergência e estrangeiro; só o --mirror o apaga, e a pasta nasce no push seguinte.
+	var blocked []string
+	for _, e := range in.Local {
+		if r, ok := in.Remote[e.Path]; ok && e.Kind == manifest.Dir && r.Symlink {
+			blocked = append(blocked, e.Path)
+			p.Drift = append(p.Drift, e.Path)
+			p.Foreign = append(p.Foreign, e.Path)
+			if in.Mirror {
+				p.Delete = append(p.Delete, e.Path)
+			}
+		}
+	}
+	underLink := func(path string) bool {
+		for _, b := range blocked {
+			if path == b || strings.HasPrefix(path, b+"/") {
+				return true
+			}
+		}
+		return false
 	}
 
 	for _, e := range in.Local {
 		local[e.Path] = struct{}{}
+		if underLink(e.Path) {
+			continue
+		}
 		r, inRemote := in.Remote[e.Path]
-		pe, inPrev := prev[e.Path]
+		pe, inPrev := prev(e.Path)
 		if e.Kind == manifest.Dir {
 			sameKind := inRemote && r.Dir
 			if !inRemote || !sameKind {
@@ -92,11 +122,16 @@ func Build(in Input) Plan {
 			if inRemote && !sameKind {
 				drop(r, owned(r))
 			}
-			planChmod(&p, in.Caps, e, r, sameKind, pe, inPrev && pe.Kind == manifest.Dir)
+			if !inRemote || sameKind { // sobre arquivo estrangeiro não há o que chmodar
+				planChmod(&p, in.Caps, e, r, sameKind, pe, inPrev && pe.Kind == manifest.Dir)
+			}
 			continue
 		}
 		inPrev = inPrev && pe.Kind == manifest.File
 		switch {
+		case inRemote && r.Symlink: // nunca chmod: seguiria o link
+			p.Upload = append(p.Upload, e.Path)
+			p.Drift = append(p.Drift, e.Path)
 		case inRemote && r.Dir:
 			p.Upload = append(p.Upload, e.Path) // vai falhar alto no envio; nada é apagado sem mirror
 			drop(r, owned(r))
@@ -142,12 +177,10 @@ func Build(in Input) Plan {
 	sortDeep(dirCands, true)
 	for _, d := range dirCands {
 		if _, keep := nonEmpty[d]; keep {
-			ancestors(d, mark)
 			continue
 		}
 		p.RemoveDir = append(p.RemoveDir, d)
 	}
-	// o que sobrou em dirCands com conteúdo vivo é pasta nossa que não pôde sair; não é estrangeira.
 
 	sortDeep(p.Mkdir, false)
 	sort.Slice(p.Chmod, func(i, j int) bool { return p.Chmod[i].Path < p.Chmod[j].Path })
