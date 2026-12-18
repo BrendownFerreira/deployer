@@ -274,7 +274,7 @@ func schemaKeys(t *testing.T) map[string]bool {
 // TestSkillJSONContract: todo campo que a skill apresenta (JSON ou configuração) existe de verdade.
 func TestSkillJSONContract(t *testing.T) {
 	rep := newReport("plan", "x")
-	rep.Plan = toJSONPlan(plan.Plan{})
+	rep.Plan = toJSONPlan(plan.Plan{}, nil)
 	rep.Result = newResult(apply.Result{})
 	rep.Update = &update.Info{}
 	rep.Error = "e"

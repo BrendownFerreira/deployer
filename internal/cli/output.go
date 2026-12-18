@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -40,6 +42,12 @@ type jsonPlan struct {
 	Drift                []string    `json:"drift"`
 	Foreign              []string    `json:"foreign"`
 	UntrackedOverwritten []string    `json:"untracked_overwritten"`
+	Files                []jsonFile  `json:"files"`
+}
+
+type jsonFile struct {
+	Path   string `json:"path"`
+	Action string `json:"action"` // "upload" ou "same"
 }
 
 type jsonFailure struct {
@@ -63,12 +71,20 @@ func nz(s []string) []string {
 	return s
 }
 
-func toJSONPlan(p plan.Plan) *jsonPlan {
+func toJSONPlan(p plan.Plan, files map[string]string) *jsonPlan {
 	ch := make([]jsonChmod, 0, len(p.Chmod))
 	for _, c := range p.Chmod {
 		ch = append(ch, jsonChmod{c.Path, manifest.ModeString(c.Mode)})
 	}
-	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten)}
+	fl := make([]jsonFile, 0, len(files))
+	for _, d := range slices.Sorted(maps.Keys(files)) {
+		act := "same"
+		if slices.Contains(p.Upload, d) {
+			act = "upload"
+		}
+		fl = append(fl, jsonFile{d, act})
+	}
+	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten), fl}
 }
 
 func (a *app) writeJSON(r *report) {
@@ -94,7 +110,7 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 	}
 }
 
-func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
+func (a *app) printPlan(target string, p plan.Plan, files []string, verbose bool) {
 	first := ""
 	if p.FirstDeploy {
 		first = " (primeiro deploy)"
@@ -113,6 +129,16 @@ func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
 	a.section("Pastas a remover", "-", p.RemoveDir, verbose)
 	a.section("Estrangeiros (no destino, desconhecidos; use --mirror para apagar)", "?", p.Foreign, verbose)
 	a.section("Não rastreados que serão sobrescritos", "!", p.UntrackedOverwritten, verbose)
+	if len(files) > 0 {
+		fmt.Fprintf(a.out, "Arquivos de files (%d):\n", len(files))
+		for _, d := range files {
+			mark := "="
+			if slices.Contains(p.Upload, d) {
+				mark = "+"
+			}
+			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(d))
+		}
+	}
 	if p.Empty() {
 		fmt.Fprintln(a.out, "Nada a fazer.")
 	}

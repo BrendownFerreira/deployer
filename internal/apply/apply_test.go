@@ -542,3 +542,18 @@ func TestUploadFromFilesSource(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 }
+
+// A origem de files é uma pasta: Open passa e Read falha com *fs.PathError; o caminho local não pode sair.
+func TestFilesReadErrorHidesLocalPath(t *testing.T) {
+	src, _ := fixture(t, nil)
+	ext := filepath.Join(t.TempDir(), "pasta-segredo")
+	if err := os.Mkdir(ext, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loc := []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}
+	res, _ := Run(context.Background(), Params{T: local_(), Root: root(t), Src: src, Local: loc, Files: map[string]string{".env": ext},
+		Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
+	if len(res.Failed) != 1 || strings.Contains(res.Failed[0].Err, ext) || strings.Contains(res.Failed[0].Err, "pasta-segredo") {
+		t.Fatalf("res = %+v", res)
+	}
+}

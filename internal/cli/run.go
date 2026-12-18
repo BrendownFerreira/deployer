@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,8 +21,10 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/connect"
+	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/BrendownFerreira/deployer/internal/plan"
 	"github.com/BrendownFerreira/deployer/internal/scan"
 	"github.com/BrendownFerreira/deployer/internal/state"
@@ -161,6 +164,10 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 	warn(sc.Warnings...)
+	fsrc, err := addFiles(cfg, tg, r, &sc)
+	if err != nil {
+		return err
+	}
 
 	t, err := connect.Open(ctx, tg, o.acceptNewHost)
 	if err != nil {
@@ -234,6 +241,15 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 		remote[i.Path] = i
 	}
+	for dest := range fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
+		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dest)); {
+		case err == nil:
+			i.Path = dest
+			remote[dest] = i
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("stat de %s: %w", dest, err)
+		}
+	}
 	if len(orphans) > 0 {
 		warn(fmt.Sprintf("temporários órfãos no destino: %d", len(orphans)))
 	}
@@ -247,9 +263,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
-	rep.Plan = toJSONPlan(p)
+	rep.Plan = toJSONPlan(p, fsrc)
 	if !o.json {
-		a.printPlan(o.target, p, o.verbose)
+		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), o.verbose)
 	}
 	if o.cmd == "plan" || p.Empty() {
 		if o.cmd == "push" {
@@ -281,7 +297,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-		Prev: prev, Remote: remote, Concurrency: tg.Concurrency, Progress: progress})
+		Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
 	warn(ares.Warnings...)
 	transportWarnings()
 
@@ -397,4 +413,38 @@ func (g stateGuard) filter(p *plan.Plan) {
 	notAncestor := func(s string) bool { return !strings.HasPrefix(g.rel, g.fold(s)+"/") }
 	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, func(s string) bool { return !notAncestor(s) })
 	p.Foreign = slices.DeleteFunc(p.Foreign, func(s string) bool { return !notAncestor(s) })
+}
+
+// addFiles põe as entradas de tg.Files (e as pastas de destino que a origem não tem) em sc e devolve
+// destino -> origem absoluta. Nenhum erro carrega o caminho da origem nem o conteúdo (segredos).
+func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.Result) (map[string]string, error) {
+	if len(tg.Files) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(tg.Files))
+	have := make(map[string]bool, len(sc.Entries))
+	for _, e := range sc.Entries {
+		have[e.Path] = true
+	}
+	for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
+		src := cfg.Resolve(tg.Files[dest])
+		st, err := os.Stat(src)
+		if err != nil || !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+		}
+		h, err := scan.HashFile(src)
+		if err != nil {
+			return nil, fmt.Errorf("arquivo de files para %q: não foi possível ler", dest)
+		}
+		out[dest] = src
+		sc.Entries = append(sc.Entries, manifest.Entry{Path: dest, Kind: manifest.File, Size: st.Size(), Hash: h,
+			Mode: manifest.ModeString(r.FilesMode(dest)), Files: true})
+		for d := path.Dir(dest); d != "."; d = path.Dir(d) {
+			if !have[d] {
+				have[d] = true
+				sc.Entries = append(sc.Entries, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: manifest.ModeString(r.Mode(d, true))})
+			}
+		}
+	}
+	return out, nil
 }

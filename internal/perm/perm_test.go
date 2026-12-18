@@ -189,3 +189,13 @@ func TestFilesMode(t *testing.T) {
 		t.Fatalf("sem regra = %04o, quer 0600", m)
 	}
 }
+
+func TestFilesModeIgnoresPreset(t *testing.T) {
+	r, err := New(&config.Permissions{Preset: "laravel"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := r.FilesMode("storage/app.env"); m != 0o600 {
+		t.Fatalf("preset não vale para files: %04o", m)
+	}
+}

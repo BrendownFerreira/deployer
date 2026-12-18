@@ -200,7 +200,7 @@ func Load(path string) (*Config, error) {
 			}
 		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
-			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
+			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
 			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
 				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
@@ -236,9 +236,9 @@ func overlaps(a, b string) bool {
 	return a == b || under(a, b) || under(b, a)
 }
 
-// resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// Resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
 // um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
-func (c *Config) resolve(p string) string {
+func (c *Config) Resolve(p string) string {
 	switch {
 	case p == "" || filepath.IsAbs(p):
 		return p

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -105,6 +107,17 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 	m, err := match.New(pats)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	if tg != nil && len(tg.Files) > 0 {
+		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
+			if _, err := os.Lstat(filepath.Join(cfg.Source, filepath.FromSlash(dest))); err == nil && !m.Excluded(dest, false) {
+				return nil, nil, fmt.Errorf("%w: %q está em source e em files; exclua-o ou tire de files", config.ErrConfig, dest)
+			}
+			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura
+		}
+		if m, err = match.New(pats); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+		}
 	}
 	var tperm *config.Permissions
 	if tg != nil {

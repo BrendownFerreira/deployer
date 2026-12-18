@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -268,7 +269,11 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		return
 	}
 	defer f.Close()
-	if err := r.T.Write(ctx, r.remote(p), f, mode); err != nil {
+	var rd io.Reader = f
+	if fromFiles {
+		rd = pathHider{f}
+	}
+	if err := r.T.Write(ctx, r.remote(p), rd, mode); err != nil {
 		r.fail(p, opUpload, err)
 		return
 	}
@@ -381,4 +386,15 @@ func mtime(i transport.Info) time.Time {
 		return i.MTime
 	}
 	return time.Time{}
+}
+
+// pathHider troca o *fs.PathError de Read pela causa: o erro sobe por Write e o caminho local não pode sair.
+type pathHider struct{ io.Reader }
+
+func (h pathHider) Read(b []byte) (int, error) {
+	n, err := h.Reader.Read(b)
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		err = pe.Err
+	}
+	return n, err
 }
