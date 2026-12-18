@@ -339,7 +339,12 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 			root = path.Join(home, root)
 		}
 	}
-	if rel, ok := strings.CutPrefix(g.fold(path.Clean(dir)), strings.TrimSuffix(g.fold(path.Clean(root)), "/")+"/"); ok {
+	root, dir = g.fold(path.Clean(root)), g.fold(path.Clean(dir))
+	if root == "." { // a raiz é o login (caso comum no FTP): contém tudo que não sobe com ".."
+		if dir != "." && dir != ".." && !strings.HasPrefix(dir, "../") && !path.IsAbs(dir) {
+			g.rel = dir
+		}
+	} else if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
 		g.rel = rel
 	}
 	return g, false

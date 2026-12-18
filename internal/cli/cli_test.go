@@ -289,6 +289,13 @@ func TestStateGuardContainment(t *testing.T) {
 		{"estado relativo, path absoluto, com home", config.Target{Type: "sftp", Path: "/home/u/app"}, state.Location{Remote: true, Dir: "app/.st/id"}, "/home/u", nil, ".st/id", false},
 		{"fora de path", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "/home/u/.local/state/id"}, "/home/u", nil, "", false},
 		{"sem home: não decide", config.Target{Type: "ftp", Path: "app"}, state.Location{Remote: true, Dir: "/srv/state/id"}, "", transport.ErrUnsupported, "", true},
+		{"raiz . com estado relativo", config.Target{Type: "ftp", Path: "."}, state.Location{Remote: true, Dir: ".st/id"}, "", transport.ErrUnsupported, ".st/id", false},
+		{"raiz ./ com estado relativo", config.Target{Type: "ftp", Path: "./"}, state.Location{Remote: true, Dir: ".st/id"}, "", transport.ErrUnsupported, ".st/id", false},
+		{"raiz . com estado que sobe", config.Target{Type: "ftp", Path: "."}, state.Location{Remote: true, Dir: "../x"}, "", transport.ErrUnsupported, "", false},
+		{"raiz a/./b", config.Target{Type: "sftp", Path: "a/./b"}, state.Location{Remote: true, Dir: "a/b/.st"}, "", transport.ErrUnsupported, ".st", false},
+		{"raiz relativa, estado relativo fora", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "outro/.st"}, "", transport.ErrUnsupported, "", false},
+		{"raiz relativa, estado irmão com prefixo parecido", config.Target{Type: "sftp", Path: "app"}, state.Location{Remote: true, Dir: "app2/.st"}, "", transport.ErrUnsupported, "", false},
+		{"raiz . e estado absoluto, com home", config.Target{Type: "ftp", Path: "."}, state.Location{Remote: true, Dir: "/home/u/.st"}, "/home/u", nil, ".st", false},
 		{"estado só na origem", config.Target{Type: "ftp", Path: "app"}, state.Location{Dir: "C:/Users/x/state/id"}, "", transport.ErrUnsupported, "", false},
 	}
 	for _, c := range cases {
@@ -368,14 +375,12 @@ func TestSecondPlanEmptyWithStateInsideTarget(t *testing.T) {
 }
 
 func TestEscapeControlRunes(t *testing.T) {
-	got := esc("a\x1b[2K\r\u0085\u202bb")
-	if !strings.Contains(got, `a\x1b[2K\x0d\x85`) {
-		t.Fatalf("esc = %q", got)
+	got := esc("a\x1b[2K\r\u0085\u202eb\u2028c")
+	if want := `a\x1b[2K\x0d\x85\u202eb\u2028c`; got != want {
+		t.Fatalf("esc = %q, quer %q", got, want)
 	}
-	for _, r := range got {
-		if unicode.IsControl(r) {
-			t.Fatalf("sobrou controle em %q", got)
-		}
+	if esc("ação-ok_é.txt") != "ação-ok_é.txt" {
+		t.Fatal("esc alterou texto comum")
 	}
 	// o plano mostrado antes de "Aplicar?" não pode carregar o ESC do destino
 	var out, errb bytes.Buffer

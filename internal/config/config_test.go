@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -144,8 +145,12 @@ func TestLocalPathsResolvedAgainstConfigDir(t *testing.T) {
 	if l.Path != filepath.Join(c.Dir, "..", "dst") || l.StateDir != filepath.Join(c.Dir, "st") {
 		t.Fatalf("local relativo: Path=%q StateDir=%q", l.Path, l.StateDir)
 	}
-	if got := c.Targets["abs"].Path; got != "/x/y" {
-		t.Fatalf("absoluto mudou: %q", got)
+	want := "/x/y"
+	if runtime.GOOS == "windows" { // sem unidade, "/x/y" ganha a do diretório atual
+		want, _ = filepath.Abs(want)
+	}
+	if got := c.Targets["abs"].Path; got != want || !filepath.IsAbs(got) {
+		t.Fatalf("caminho com raiz: %q, quer %q", got, want)
 	}
 	if s := c.Targets["s"]; s.Path != "rel/app" || s.StateDir != "rel/state" {
 		t.Fatalf("sftp deve ficar relativo ao login: %+v", s)

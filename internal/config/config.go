@@ -170,9 +170,16 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// resolve torna p absoluto a partir da pasta do config; "" e caminhos já absolutos ou com raiz ("/x", "\\x") ficam como estão.
+// resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
 func (c *Config) resolve(p string) string {
-	if p == "" || filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+	switch {
+	case p == "" || filepath.IsAbs(p):
+		return p
+	case strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`):
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
 		return p
 	}
 	return filepath.Join(c.Dir, p)

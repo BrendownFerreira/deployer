@@ -115,16 +115,20 @@ func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
 	}
 }
 
-// esc troca caracteres de controle (ESC, CR, C1...) por \xNN ou \uNNNN: caminhos e erros do destino
-// não podem reescrever o terminal nem forjar linhas do plano antes de "Aplicar?".
+// escapable: controle (ESC, CR, LF, C1), formato (bidi como U+202E, que troca a ordem visual do nome)
+// e separadores de linha/parágrafo.
+func escapable(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
+
+// esc troca esses caracteres por \xNN ou \uNNNN: caminhos e erros do destino não podem reescrever
+// o terminal, forjar linhas nem disfarçar nomes no plano antes de "Aplicar?".
 func esc(s string) string {
-	if !strings.ContainsFunc(s, unicode.IsControl) {
+	if !strings.ContainsFunc(s, escapable) {
 		return s
 	}
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case !unicode.IsControl(r):
+		case !escapable(r):
 			b.WriteRune(r)
 		case r < 0x100:
 			fmt.Fprintf(&b, `\x%02x`, r)
