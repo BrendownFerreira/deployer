@@ -63,15 +63,48 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 	rep := newReport("validate", "")
 	a.skillHint(rep, g.json)
 	cfg, err := config.Load(g.config)
-	if err == nil && !g.json {
-		names := make([]string, 0, len(cfg.Targets))
+	var names []string
+	if err == nil {
 		for n := range cfg.Targets {
 			names = append(names, n)
 		}
 		sort.Strings(names)
+		// o schema não pega glob inválido, defaults relativos nem regra negada: o plan pegaria
+		for _, n := range names {
+			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config); err != nil {
+				err = fmt.Errorf("alvo %q: %w", n, err)
+				break
+			}
+		}
+	}
+	if err == nil && !g.json {
 		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", g.config, len(names), strings.Join(names, ", "))
 	}
 	return a.finish(rep, g, err)
+}
+
+// compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
+// O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
+func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match.Matcher, *perm.Resolver, error) {
+	pats := cfg.Excludes(tg)
+	if abs, err := filepath.Abs(cfgPath); err == nil {
+		if rel, err := filepath.Rel(cfg.Source, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			pats = append(pats, match.Literal(filepath.ToSlash(rel)))
+		}
+	}
+	m, err := match.New(pats)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	var tperm *config.Permissions
+	if tg != nil {
+		tperm = tg.Permissions
+	}
+	r, err := perm.New(cfg.Permissions, tperm)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	return m, r, nil
 }
 
 func (a *app) cmdVersion(ctx context.Context, args []string) int {
@@ -134,20 +167,14 @@ func (a *app) explain(g global, tname, arg string) error {
 		return err
 	}
 	var tg *config.Target
-	var tperm *config.Permissions
 	if tname != "" {
 		if tg, err = cfg.Target(tname); err != nil {
 			return err
 		}
-		tperm = tg.Permissions
 	}
-	m, err := match.New(cfg.Excludes(tg))
+	m, r, err := compileRules(cfg, tg, g.config)
 	if err != nil {
-		return fmt.Errorf("%w: %v", config.ErrConfig, err)
-	}
-	r, err := perm.New(cfg.Permissions, tperm)
-	if err != nil {
-		return fmt.Errorf("%w: %v", config.ErrConfig, err)
+		return err
 	}
 	rel, isDir, err := relToSource(cfg.Source, arg)
 	if err != nil {

@@ -21,7 +21,6 @@ import (
 	"github.com/Br3n0k/deployer/internal/connect"
 	"github.com/Br3n0k/deployer/internal/match"
 	"github.com/Br3n0k/deployer/internal/paths"
-	"github.com/Br3n0k/deployer/internal/perm"
 	"github.com/Br3n0k/deployer/internal/plan"
 	"github.com/Br3n0k/deployer/internal/scan"
 	"github.com/Br3n0k/deployer/internal/state"
@@ -146,14 +145,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
-	bad := func(err error) error { return fmt.Errorf("%w: %v", config.ErrConfig, err) }
-	m, err := match.New(cfg.Excludes(tg))
+	m, r, err := compileRules(cfg, tg, o.config)
 	if err != nil {
-		return bad(err)
-	}
-	r, err := perm.New(cfg.Permissions, tg.Permissions)
-	if err != nil {
-		return bad(err)
+		return err
 	}
 
 	cacheFile := ""

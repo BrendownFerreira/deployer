@@ -626,3 +626,47 @@ func TestCaseOnlyRenameKeepsFile(t *testing.T) {
 		t.Fatalf("plano seguinte apaga: delete=%v remove_dir=%v", del, rd)
 	}
 }
+
+// D1: validate confere também o que só o plan descobria: glob de exclude inválido, defaults
+// relativos e regra de permissão negada, em qualquer alvo.
+func TestValidateChecksExcludeAndPermissions(t *testing.T) {
+	cases := map[string]func(cfg, target map[string]any){
+		"exclude do alvo": func(_, tg map[string]any) { tg["exclude"] = []string{"[abc"} },
+		"defaults relativo": func(cfg, _ map[string]any) {
+			cfg["permissions"] = map[string]any{"defaults": map[string]any{"file": "u+x"}}
+		},
+		"regra negada": func(_, tg map[string]any) {
+			tg["permissions"] = map[string]any{"rules": map[string]any{"!x/**": "0600"}}
+		},
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, mut)
+			code, out, errs := run(t, false, "validate", "--json", "-c", f.cfg)
+			if m := jsonOf(t, out); code != 2 || m["error"] == nil {
+				t.Fatalf("código %d, stdout %s, stderr %s", code, out, errs)
+			}
+		})
+	}
+}
+
+// C1: o arquivo de config passado com -c, quando mora dentro da origem, não sobe (como o deployer.json).
+func TestConfigFileInsideSourceIsNotUploaded(t *testing.T) {
+	f := setup(t, nil)
+	b, _ := os.ReadFile(f.cfg)
+	var cfg map[string]any
+	_ = json.Unmarshal(b, &cfg)
+	cfg["source"] = ".." // o config fica em src/conf; a origem continua sendo src
+	b, _ = json.Marshal(cfg)
+	other := filepath.Join(f.src, "conf", "prod [1].json")
+	write(t, other, string(b))
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", other); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "conf", "prod [1].json")); err == nil {
+		t.Fatal("o arquivo de config subiu")
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "a.txt")); err != nil {
+		t.Fatalf("a.txt não subiu: %v", err)
+	}
+}
