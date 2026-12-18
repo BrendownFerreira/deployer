@@ -328,6 +328,9 @@ func (s *client) Remove(_ context.Context, p string) error { return mapErr(s.c.R
 // Run executa cmd numa nova sessão SSH da mesma conexão, sem pseudo-terminal.
 // Cancelar o contexto fecha a sessão. Exit != 0 volta em exit, com err nil.
 func (s *client) Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
+	if err := ctx.Err(); err != nil { // cancelado: o comando não pode chegar ao servidor
+		return -1, err
+	}
 	sess, err := s.ssh.NewSession()
 	if err != nil {
 		return -1, err

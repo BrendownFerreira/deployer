@@ -80,11 +80,22 @@ func TestLocalExitCode(t *testing.T) {
 
 func TestRunPhaseCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	ex := func(ctx context.Context, _ string, _, _ io.Writer) (int, error) { return -1, ctx.Err() }
+	defer cancel()
+	ex := func(ctx context.Context, _ string, _, _ io.Writer) (int, error) { cancel(); return -1, ctx.Err() }
 	res, err := RunPhase(ctx, ex, "local", "before", []string{"x"}, []string{"x"}, io.Discard, true)
 	if !errors.Is(err, context.Canceled) || len(res) != 1 || res[0].ExitCode != nil {
 		t.Fatalf("err %v res %+v", err, res)
+	}
+}
+
+func TestRunPhasePreCanceledDispatchesNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n := 0
+	ex := func(context.Context, string, io.Writer, io.Writer) (int, error) { n++; return 0, nil }
+	res, err := RunPhase(ctx, ex, "remote", "after", []string{"x"}, []string{"x"}, io.Discard, true)
+	if !errors.Is(err, context.Canceled) || n != 0 || len(res) != 0 {
+		t.Fatalf("err %v n %d res %+v", err, n, res)
 	}
 }
 

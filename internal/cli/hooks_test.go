@@ -221,6 +221,16 @@ func TestPlanListsHooksAndRunsNothing(t *testing.T) {
 	}
 }
 
+func TestHookSecretScrubbedText(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"dump -p${DEP_PW}"}}})
+	fk.echo = true
+	t.Setenv("DEP_PW", "s3cr3t")
+	code, out, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 0 || strings.Contains(out+errs, "s3cr3t") || !strings.Contains(errs, "recebi: ") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
+
 func TestHookSecretScrubbed(t *testing.T) {
 	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"dump -p${DEP_PW}"}}})
 	fk.echo = true
@@ -239,5 +249,103 @@ func TestHookSecretScrubbed(t *testing.T) {
 	h := hs[0].(map[string]any)
 	if h["command"] != "dump -p${DEP_PW}" || !strings.Contains(h["output"].(string), "***") {
 		t.Fatalf("hook: %v", h)
+	}
+}
+
+func TestPushJSONHooksIsEmptyList(t *testing.T) {
+	f := setup(t, nil)
+	code, out, errs := run(t, false, "push", "local", "--yes", "--json", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d %s", code, errs)
+	}
+	if h, ok := jsonOf(t, out)["result"].(map[string]any)["hooks"].([]any); !ok || len(h) != 0 {
+		t.Fatalf("result.hooks = %v", jsonOf(t, out)["result"])
+	}
+}
+
+func TestRemoteBeforeFailureLogsAndUnlocks(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"rb"}}})
+	fk.codes["rb"] = 1
+	if code, _, _ := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 1 {
+		t.Fatalf("código %d", code)
+	}
+	logs, _ := filepath.Glob(filepath.Join(f.stateDir, "*", "deploys.log"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	b, _ := os.ReadFile(logs[0])
+	if l := string(b); !strings.Contains(l, `"hooks":1`) || !strings.Contains(l, `"hooks_ok":false`) || !strings.Contains(l, `"ok":false`) || !strings.Contains(l, `"uploaded":0`) {
+		t.Fatalf("log: %s", l)
+	}
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code == 3 {
+		t.Fatalf("lock ficou preso: %s", errs)
+	}
+}
+
+func TestSecretMultilineScrubbed(t *testing.T) {
+	const l1, l2 = "LINHA-UM-xq7", "LINHA-DOIS-xq7"
+	t.Setenv("DEP_PW", l1+"\n"+l2)
+	for _, js := range []bool{false, true} {
+		f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"dump -p${DEP_PW}"}}})
+		fk.echo = true
+		args := []string{"push", "local", "--yes", "-c", f.cfg}
+		if js {
+			args = append(args, "--json")
+		}
+		code, out, errs := runHk(t, env, args...)
+		if code != 0 || strings.Contains(out+errs, l1) || strings.Contains(out+errs, l2) {
+			t.Fatalf("json=%v código %d, vazou:\n%s\n%s", js, code, out, errs)
+		}
+		if !js && !strings.Contains(errs, "***") {
+			t.Fatalf("sem máscara: %s", errs)
+		}
+	}
+}
+
+func TestDryRunRunsNoHooks(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{
+		"local":  map[string]any{"before": []string{"echo lb>>order.txt"}},
+		"remote": map[string]any{"before": []string{"rb"}, "after": []string{"ra"}},
+	})
+	_, out, errs := runHk(t, env, "push", "local", "--dry-run", "-c", f.cfg)
+	if _, err := os.Stat(filepath.Join(f.src, "order.txt")); err == nil || len(fk.cmds) != 0 {
+		t.Fatal("dry-run executou hooks")
+	}
+	if !strings.Contains(out+errs, "o plano não reflete o build") {
+		t.Fatal("sem o aviso")
+	}
+	_, out, errs = runHk(t, env, "push", "local", "--dry-run", "--no-hooks", "-c", f.cfg)
+	if strings.Contains(out+errs, "o plano não reflete o build") {
+		t.Fatal("aviso com --no-hooks")
+	}
+}
+
+// Ctrl-C durante a gravação do manifesto: nenhum comando remoto depois dele pode ser despachado.
+type cancelOnManifest struct {
+	*fakeRunner
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnManifest) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
+	err := c.fakeRunner.Write(ctx, p, r, mode)
+	if strings.Contains(p, "manifest-") {
+		c.cancel()
+	}
+	return err
+}
+
+func TestCancelDuringManifestSkipsRemoteAfter(t *testing.T) {
+	f, fk, _ := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"restart"}}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, errb bytes.Buffer
+	a := &app{in: strings.NewReader(""), out: &out, err: &errb, env: Env{
+		IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now,
+		Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) {
+			return &cancelOnManifest{fk, cancel}, nil
+		}}}
+	err := a.exec(ctx, opts{global: global{config: f.cfg}, cmd: "push", target: "local", yes: true}, newReport("push", "local"))
+	if err == nil || len(fk.cmds) != 0 {
+		t.Fatalf("err %v, despachados após Ctrl-C: %q", err, fk.cmds)
 	}
 }

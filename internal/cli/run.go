@@ -149,7 +149,16 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			a.secrets = append(a.secrets, a.env.Getenv(e))
 		}
 	}
-	a.secrets = append(a.secrets, tg.HookSecrets...)
+	for _, sec := range tg.HookSecrets {
+		a.secrets = append(a.secrets, sec)
+		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
+			for _, l := range strings.Split(sec, "\n") {
+				if l = strings.TrimSpace(l); l != "" {
+					a.secrets = append(a.secrets, l)
+				}
+			}
+		}
+	}
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	m, r, err := compileRules(cfg, tg, o.config)
 	if err != nil {
@@ -174,6 +183,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		if len(run) == 0 {
 			return nil
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		var out io.Writer = io.Discard
 		var lw *lineWriter
 		if !o.json {
@@ -185,12 +197,16 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			lw.flush()
 		}
 		for i := range res {
+			if len(res[i].Output) >= 64<<10 { // saída cortada: o começo pode ter um pedaço de segredo; descarta até o 1º \n
+				_, rest, _ := strings.Cut(res[i].Output, "\n")
+				res[i].Output = rest
+			}
 			res[i].Output = a.scrub(res[i].Output)
 		}
 		hres = append(hres, res...)
 		return err
 	}
-	if o.cmd == "plan" && len(tg.Hooks.Local.Before) > 0 {
+	if o.cmd == "plan" && len(hk.Local.Before) > 0 {
 		warn("o plano não reflete o build: hooks.local.before só roda no push")
 	}
 	if useHooks {
@@ -360,15 +376,34 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	removeOrphans()
-	if useHooks {
-		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
-			return err
-		}
-	}
 	res := newResult(apply.Result{})
 	rep.Result = res
 	var saveErr error
 	sctx := context.WithoutCancel(ctx)
+	writeLog := func(hooksOK bool) {
+		host, _ := os.Hostname()
+		line := struct {
+			Time     string `json:"time"`
+			Origin   string `json:"origin"`
+			Target   string `json:"target"`
+			Uploaded int    `json:"uploaded"`
+			Deleted  int    `json:"deleted"`
+			Chmodded int    `json:"chmodded"`
+			Failed   int    `json:"failed"`
+			Hooks    int    `json:"hooks"`
+			HooksOK  bool   `json:"hooks_ok"`
+			OK       bool   `json:"ok"`
+		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
+		if err := state.AppendLog(sctx, loc, line); err != nil {
+			saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
+		}
+	}
+	if useHooks {
+		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
+			writeLog(false)
+			return errors.Join(err, saveErr)
+		}
+	}
 	if !p.Empty() {
 		progress := func(op, p string) {
 			if o.verbose && !o.json {
@@ -402,23 +437,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	if !p.Empty() || len(hres) > 0 {
-		host, _ := os.Hostname()
-		hooksOK := hookErr == nil
-		line := struct {
-			Time     string `json:"time"`
-			Origin   string `json:"origin"`
-			Target   string `json:"target"`
-			Uploaded int    `json:"uploaded"`
-			Deleted  int    `json:"deleted"`
-			Chmodded int    `json:"chmodded"`
-			Failed   int    `json:"failed"`
-			Hooks    int    `json:"hooks"`
-			HooksOK  bool   `json:"hooks_ok"`
-			OK       bool   `json:"ok"`
-		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
-		if err := state.AppendLog(sctx, loc, line); err != nil {
-			saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
-		}
+		writeLog(hookErr == nil)
 	}
 	if saveErr != nil {
 		return saveErr
@@ -440,7 +459,7 @@ func (a *app) buildResult(ares apply.Result) *jsonResult {
 }
 
 func newResult(ares apply.Result) *jsonResult {
-	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}}
+	res := &jsonResult{Uploaded: nz(ares.Uploaded), Deleted: nz(ares.Deleted), Chmodded: nz(ares.Chmodded), Failed: []jsonFailure{}, Hooks: []hooks.Result{}}
 	for _, f := range ares.Failed {
 		res.Failed = append(res.Failed, jsonFailure{f.Path, f.Op, f.Err})
 	}

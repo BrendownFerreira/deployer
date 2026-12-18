@@ -103,6 +103,9 @@ func RunPhase(ctx context.Context, ex Exec, where, phase string, shown, run []st
 	}
 	var res []Result
 	for i, cmd := range run {
+		if err := ctx.Err(); err != nil { // Ctrl-C antes de despachar: nada mais roda
+			return res, err
+		}
 		r := Result{Where: where, Phase: phase, Command: shown[i]}
 		var w io.Writer = &lockedWriter{w: out}
 		var t tail

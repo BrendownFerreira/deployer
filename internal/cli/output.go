@@ -214,6 +214,9 @@ type lineWriter struct {
 
 func (l *lineWriter) Write(p []byte) (int, error) {
 	l.buf = append(l.buf, p...)
+	if len(l.buf) > 64<<10 && bytes.IndexByte(l.buf, '\n') < 0 { // linha sem fim não pode crescer sem limite
+		l.flush()
+	}
 	for {
 		i := bytes.IndexByte(l.buf, '\n')
 		if i < 0 {
