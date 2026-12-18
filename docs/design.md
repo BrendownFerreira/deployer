@@ -20,9 +20,9 @@ O porquê: deploys do dia a dia em projetos diferentes (Laravel, Node, sites est
 - Utilizável por agentes automatizados sem que eles reinventem o deploy: uma skill embutida no binário e instalada por comando (§7.9).
 
 **Não-objetivos (v1)**
-- Executar comandos no remoto (migrations, restart de serviço, `storage:link`). Fica para uma versão futura, via `hooks` em SSH.
+- Executar comandos no remoto (migrations, restart de serviço, `storage:link`). Fica para uma versão futura, via `hooks` em SSH. *(Feito depois: ver [design-hooks.md](design-hooks.md).)*
 - Deploy atômico com `releases/` e troca de symlink, e o rollback. O estado já guarda o histórico que isso vai precisar.
-- Build do projeto (npm, composer). O deployer envia o que está na pasta; o build vem antes.
+- Build do projeto (npm, composer). O deployer envia o que está na pasta; o build vem antes. *(O build continua fora do deployer, mas um hook local pode disparar o comando: ver [design-hooks.md](design-hooks.md).)*
 - Interface gráfica.
 
 **Anti-objetivos (falha mesmo que funcione)**

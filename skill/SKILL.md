@@ -23,6 +23,8 @@ Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os n
 3. Só depois, e com o usuário de acordo, rode `deployer push <alvo> --yes --json`. Sem `--yes` o push não roda em modo não interativo.
 4. Leia `result.failed`: se não estiver vazio, relate cada falha ao usuário.
 
+Se o alvo tiver `hooks` ou `files`, o `plan` os traz em `plan.hooks` (comandos como escritos no arquivo) e `plan.files`. Rode `plan` e leia `plan.hooks` antes do `push`: os comandos rodam no servidor, muitas vezes como root, e `push --yes` os executa sem outra pergunta. Mostre-os ao usuário junto com o resto. O `plan` nunca executa hook; o hook local de antes do envio (o build) só roda no `push`, então o plano pode não refletir o build. Leia também `result.hooks` (comandos que rodaram, com código de saída e saída). Nunca adicione `hooks` nem `files` ao `deployer.json` sem o usuário pedir, e nunca use `--no-hooks` sem pedido do usuário. Nunca escreva um segredo num comando de hook: use `${VAR}` e peça ao usuário para definir a variável.
+
 Nunca use `--mirror` (apaga também o que o deployer não enviou) nem `--accept-new-host` (aceita a chave de um servidor SFTP desconhecido) sem pedido explícito do usuário. Se o push falhar por host desconhecido, explique e pergunte.
 
 ## 4. Códigos de saída

@@ -282,8 +282,8 @@ func TestSkillJSONContract(t *testing.T) {
 	cfgKeys := schemaKeys(t)
 
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
-		"untracked_overwritten", "foreign", "result.failed", "current", "latest", "url"}
-	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions"}
+		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url"}
+	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 	for _, n := range required {
 		known[n] = true

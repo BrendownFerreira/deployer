@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `hooks` on a target: `local.before`, `local.after`, `remote.before` and `remote.after` command lists (`remote` on SFTP only). `plan` lists them and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips them. An empty plan with remote hooks still runs them.
+- `files` on a target: send a local file outside `source` (for example the production `.env`) to a path on the destination, with mode `600`, never deleted (not even with `--mirror`) and never shown in the output.
+- `${VAR}` expansion of environment variables in the text fields of `deployer.json`; an undefined variable is a configuration error. `validate --target <name>` also requires that target's variables.
+- `--json`: `plan.files`, `plan.hooks` and `result.hooks` (always a list). Output of hook commands keeps the last 64 KiB, with expanded `${VAR}` values replaced by `***`.
+- `deploys.log` lines carry `hooks` and `hooks_ok`; `ok` also requires `hooks_ok`.
+- Example config `docs/examples/node-hooks.json`, and a rule in the agent guide: read `plan.hooks` before `push`, never add hooks or `files` unasked.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

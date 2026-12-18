@@ -42,6 +42,8 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `concurrency` | all | no | 8 (sftp, local); 4 (ftp) | Parallel transfers (at least 1) |
 | `exclude` | all | no | `[]` | Extra patterns, **added after** the root ones |
 | `permissions` | all | no | none | Extra permission settings, applied **after** the root ones |
+| `files` | all | no | none | Per-environment files, `destination: local file`. See [Files](#files) |
+| `hooks` | all (`hooks.remote`: sftp only) | no | none | Commands before and after the push. See [Hooks](#hooks) |
 
 The schema checks field names, types and ranges. Fields that do not apply to a type (for example `tls` on an `sftp` target) are accepted by the schema and have no effect.
 
@@ -137,6 +139,62 @@ The `laravel` preset is `g+w` on `storage/` and `bootstrap/cache/` and everythin
 How modes are applied: SFTP always applies them. FTP applies them with `SITE CHMOD`; if the server refuses, `deployer` warns and carries on without them, and records them as not applied, so the next push tries again. On a `local` target they are applied where the operating system supports it, and not applied on Windows. The source file's own mode is never used.
 
 The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. Excluded paths are never touched. Owner and group (`chown`) are out of scope.
+
+## Files
+
+`files` sends a local file that is not part of `source` (typically the production `.env`) to a path on the destination.
+
+```json
+"files": { ".env": "${SECRETS_DIR}/friend-cine.prod.env" }
+```
+
+- **Key (destination)**: a path relative to the target's `path`, with `/`. It cannot be absolute, contain `..` or end in `/`. It is always a file.
+- **Value (origin)**: a local file, relative to the folder that holds `deployer.json`. It may live outside `source` and outside the repository. It must exist and be a regular file at `plan` and `push`; otherwise it is a configuration error (exit 2).
+- A destination that also exists in `source` and is not excluded is a configuration error (two origins for one file).
+- Entries go in the plan as ordinary uploads (`plan.files` in [`--json`](json-output.md)), compared by hash: they are sent only when they changed or the destination does not match the manifest.
+- Each destination is **implicitly excluded**: `deployer` never deletes it, not with `--mirror` and not after you remove the entry from `files`. If the destination is inside an excluded folder, existing parent folders are left alone (no `mkdir`, no `chmod`); missing ones are created.
+- Mode: `600` where the target supports chmod. `defaults` and `preset` do not apply to these destinations; only the `permissions.rules` that match them do, evaluated on top of `600`.
+- A destination that already exists and that `deployer` never uploaded is overwritten, with a warning in `plan` and in the `push` question.
+- The content and the local origin path never appear in the output, in `--json`, in `deploys.log` or in an error message.
+
+## Hooks
+
+```json
+"hooks": {
+  "local":  { "before": ["npm run build"], "after": [] },
+  "remote": { "before": ["sh scripts/backup.sh"], "after": ["npm ci --omit=dev", "rc-service app restart"] }
+}
+```
+
+`hooks` lives inside a target, never at the root. The four lists (`local.before`, `local.after`, `remote.before`, `remote.after`) are optional; each item is a non-empty command string. `hooks.remote` on a target that is not `sftp` is a configuration error (exit 2).
+
+| Phase | When |
+|---|---|
+| `local.before` | Before the source is scanned, so a build can produce what gets uploaded. It runs before the confirmation question |
+| `remote.before` | After you confirm, before any upload; holds the lock |
+| `remote.after` | After the upload, only if nothing failed; holds the lock |
+| `local.after` | After `remote.after`, only if nothing failed |
+
+- **Where they run.** Local: `sh -c` (Linux, macOS) or `cmd /C` (Windows), in the folder of `deployer.json`, with the environment of the `deployer` process. Remote: one SSH session per command, over the transfer connection, as `cd <path> && <command>`, in the user's login shell, without a pseudo-terminal.
+- **Order and failure.** One command at a time, in list order. A non-zero exit stops the rest of the phase and the phases after it (exit 1). A failure in `local.before` happens before anything connects; in `remote.before` nothing is uploaded and the lock is released; in `remote.after` the files are already uploaded and the manifest is saved.
+- **Output.** In text mode, each command is announced as `> [remoto] <command>` / `> [local] <command>` and its output goes to stderr in real time. With `--json` the output is captured into `result.hooks`, keeping the last 64 KiB of each command.
+- **Empty plan.** A push whose plan is empty but that has `remote` hooks or `local.after` still asks (or follows with `--yes`) and runs them: "only restart the service" is a push with no changes. It records no new manifest but writes the `deploys.log` line.
+- **`--no-hooks`** on `push` skips every hook; `files` are still sent. `plan` and `push --dry-run` never run a hook. When `local.before` exists, `plan` warns that the plan does not reflect the build.
+- **Ctrl-C** stops before the next hook command (a running remote command is cut by closing its session, but the server may keep the process for a while), and `after` hooks never run after a cancel. A failure or Ctrl-C in `remote.before` still writes the `deploys.log` line, with `hooks_ok` and `ok` false.
+- **Trust.** Hooks run arbitrary commands, often as `root`, from a file you can version. `plan` and the `push` question list every command before any remote execution. Do not add hooks to a config you do not trust.
+
+## Variables
+
+Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replaced by the environment variable. `$$` is a literal `$`. A bare `$NAME` is **not** expanded, so shell variables in hook commands (`echo $HOME`) reach the shell unchanged.
+
+- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks`. The numeric fields (`port`, `keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
+- **When**: after the schema check and before the other checks, which therefore see the expanded values.
+- **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
+- `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `validate` checks the syntax of every `${...}` but does not require the variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires its variables.
+- **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
+- **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. So `mysqldump -p${DB_PASS}` never prints the password.
+
+Full example: [examples/node-hooks.json](examples/node-hooks.json). Design and rationale: [design-hooks.md](design-hooks.md).
 
 ## Complete example
 
