@@ -1,0 +1,124 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/Br3n0k/deployer/internal/manifest"
+	"github.com/Br3n0k/deployer/internal/plan"
+)
+
+// report é o objeto JSON único de --json (design §7.7, "format": 1). Error só aparece quando o comando falha.
+type report struct {
+	Format   int         `json:"format"`
+	Command  string      `json:"command"`
+	Target   string      `json:"target"`
+	Plan     *jsonPlan   `json:"plan"`
+	Result   *jsonResult `json:"result"`
+	Warnings []string    `json:"warnings"`
+	Update   any         `json:"update"` // preenchido pelo aviso de versão (Tarefa 13)
+	Error    string      `json:"error,omitempty"`
+}
+
+type jsonChmod struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+}
+
+type jsonPlan struct {
+	FirstDeploy          bool        `json:"first_deploy"`
+	Mkdir                []string    `json:"mkdir"`
+	Upload               []string    `json:"upload"`
+	Chmod                []jsonChmod `json:"chmod"`
+	Delete               []string    `json:"delete"`
+	RemoveDir            []string    `json:"remove_dir"`
+	Drift                []string    `json:"drift"`
+	Foreign              []string    `json:"foreign"`
+	UntrackedOverwritten []string    `json:"untracked_overwritten"`
+}
+
+type jsonFailure struct {
+	Path string `json:"path"`
+	Op   string `json:"op"`
+	Err  string `json:"error"`
+}
+
+type jsonResult struct {
+	Uploaded []string      `json:"uploaded"`
+	Deleted  []string      `json:"deleted"`
+	Chmodded []string      `json:"chmodded"`
+	Failed   []jsonFailure `json:"failed"`
+}
+
+// nz troca nil por lista vazia, para o JSON nunca ter null onde o contrato diz lista.
+func nz(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func toJSONPlan(p plan.Plan) *jsonPlan {
+	ch := make([]jsonChmod, 0, len(p.Chmod))
+	for _, c := range p.Chmod {
+		ch = append(ch, jsonChmod{c.Path, manifest.ModeString(c.Mode)})
+	}
+	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten)}
+}
+
+func (a *app) writeJSON(r *report) {
+	enc := json.NewEncoder(a.out)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(r)
+}
+
+const listLimit = 20
+
+func (a *app) section(title, mark string, items []string, verbose bool) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(a.out, "%s (%d):\n", title, len(items))
+	for i, it := range items {
+		if i == listLimit && !verbose {
+			fmt.Fprintf(a.out, "  ... e mais %d (use -v para listar tudo)\n", len(items)-listLimit)
+			break
+		}
+		fmt.Fprintf(a.out, "  %s %s\n", mark, it)
+	}
+}
+
+func (a *app) printPlan(target string, p plan.Plan, verbose bool) {
+	first := ""
+	if p.FirstDeploy {
+		first = " (primeiro deploy)"
+	}
+	fmt.Fprintf(a.out, "Plano para %s%s: enviar %d, apagar %d, chmod %d, pastas novas %d, pastas a remover %d, divergências %d, estrangeiros %d, sobrescritos não rastreados %d\n",
+		target, first, len(p.Upload), len(p.Delete), len(p.Chmod), len(p.Mkdir), len(p.RemoveDir), len(p.Drift), len(p.Foreign), len(p.UntrackedOverwritten))
+	a.section("Divergências (alterados no destino, serão sobrescritos)", "!", p.Drift, verbose)
+	a.section("Pastas novas", "+", p.Mkdir, verbose)
+	a.section("Enviar", "+", p.Upload, verbose)
+	ch := make([]string, len(p.Chmod))
+	for i, c := range p.Chmod {
+		ch[i] = fmt.Sprintf("%s %s", manifest.ModeString(c.Mode), c.Path)
+	}
+	a.section("Permissões (chmod)", "~", ch, verbose)
+	a.section("Apagar", "-", p.Delete, verbose)
+	a.section("Pastas a remover", "-", p.RemoveDir, verbose)
+	a.section("Estrangeiros (no destino, desconhecidos; use --mirror para apagar)", "?", p.Foreign, verbose)
+	a.section("Não rastreados que serão sobrescritos", "!", p.UntrackedOverwritten, verbose)
+	if p.Empty() {
+		fmt.Fprintln(a.out, "Nada a fazer.")
+	}
+}
+
+func (a *app) scrub(s string) string {
+	for _, sec := range a.secrets {
+		if sec != "" {
+			s = strings.ReplaceAll(s, sec, "***")
+		}
+	}
+	return s
+}

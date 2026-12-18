@@ -1,14 +1,11 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
-	"github.com/Br3n0k/deployer/internal/buildinfo"
+	"github.com/Br3n0k/deployer/internal/cli"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(buildinfo.String())
-	}
+	os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
