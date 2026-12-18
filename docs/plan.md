@@ -43,7 +43,7 @@ Situações que o design implica mas que nenhum teste "natural" cobriria. Cada u
 
 ---
 
-### Tarefa 1: Esqueleto, versão e CI
+### Task 1: Esqueleto, versão e CI
 
 **Arquivos:**
 - Criar: `go.mod`, `cmd/deployer/main.go`, `internal/buildinfo/buildinfo.go`, `.gitignore`, `.github/workflows/ci.yml`. O `LICENSE` entra na Tarefa 16.
@@ -76,7 +76,7 @@ func TestStringRelease(t *testing.T) {
 
 ---
 
-### Tarefa 2: Padrões de exclusão (`internal/match`)
+### Task 2: Padrões de exclusão (`internal/match`)
 
 **Arquivos:** criar `internal/match/match.go`. Teste: `internal/match/match_test.go`.
 
@@ -116,7 +116,7 @@ Semântica (§5.2), implementada sobre `doublestar.Match`:
 
 ---
 
-### Tarefa 3: Configuração e JSON Schema (`internal/config`, `schema/`)
+### Task 3: Configuração e JSON Schema (`internal/config`, `schema/`)
 
 **Arquivos:**
 - Criar: `schema/deployer.schema.json`, `schema/schema.go` (`package schema`, `//go:embed deployer.schema.json`, `var JSON []byte`), `internal/config/config.go`
@@ -174,7 +174,7 @@ var ErrConfig = errors.New("config")               // todo erro de Load/Target e
 
 ---
 
-### Tarefa 4: Permissões (`internal/perm`)
+### Task 4: Permissões (`internal/perm`)
 
 **Arquivos:** criar `internal/perm/perm.go`. Teste: `internal/perm/perm_test.go`.
 
@@ -215,7 +215,7 @@ func (r *Resolver) Explain(rel string, isDir bool) []Step
 
 ---
 
-### Tarefa 5: Manifesto e varredura da origem (`internal/manifest`, `internal/scan`, `internal/paths`)
+### Task 5: Manifesto e varredura da origem (`internal/manifest`, `internal/scan`, `internal/paths`)
 
 **Arquivos:**
 - Criar: `internal/manifest/manifest.go`, `internal/paths/paths.go`, `internal/scan/scan.go`, `internal/scan/hashcache.go`
@@ -278,7 +278,7 @@ var ErrCaseCollision = errors.New("case collision")
 
 ---
 
-### Tarefa 6: Contrato de transporte, transporte local e estado (`internal/transport`, `internal/transport/local`, `internal/state`)
+### Task 6: Contrato de transporte, transporte local e estado (`internal/transport`, `internal/transport/local`, `internal/state`)
 
 **Arquivos:**
 - Criar: `internal/transport/transport.go`, `internal/transport/contract/contract.go` (suíte reutilizável), `internal/transport/local/local.go`, `internal/state/state.go`, `internal/state/lock.go`
@@ -369,7 +369,7 @@ func Peek(ctx context.Context, l Location) (*LockInfo, error) // nil, nil quando
 
 ---
 
-### Tarefa 7: Transporte SFTP (`internal/transport/sftp`)
+### Task 7: Transporte SFTP (`internal/transport/sftp`)
 
 **Arquivos:**
 - Criar: `internal/transport/sftp/sftp.go`, `internal/transport/sftp/auth.go`, `internal/transport/sftp/hostkey.go`, `internal/transport/sftp/agent_unix.go`, `internal/transport/sftp/agent_windows.go`
@@ -424,7 +424,7 @@ type ErrUnknownHost struct{ Host, Fingerprint string } // a mensagem sugere --ac
 
 ---
 
-### Tarefa 8: Transporte FTP/FTPS (`internal/transport/ftp`)
+### Task 8: Transporte FTP/FTPS (`internal/transport/ftp`)
 
 **Arquivos:** criar `internal/transport/ftp/ftp.go` e `internal/transport/ftp/pool.go`. Teste: `internal/transport/ftp/ftp_test.go`.
 
@@ -451,7 +451,7 @@ type ErrUnknownHost struct{ Host, Fingerprint string } // a mensagem sugere --ac
 
 ---
 
-### Tarefa 9: Conexão por tipo (`internal/connect`)
+### Task 9: Conexão por tipo (`internal/connect`)
 
 **Arquivos:** criar `internal/connect/connect.go`. Teste: `internal/connect/connect_test.go`.
 
@@ -463,7 +463,7 @@ type ErrUnknownHost struct{ Host, Fingerprint string } // a mensagem sugere --ac
 
 ---
 
-### Tarefa 10: Plano (`internal/plan`)
+### Task 10: Plano (`internal/plan`)
 
 **Arquivos:** criar `internal/plan/plan.go`. Teste: `internal/plan/plan_test.go`.
 
@@ -536,7 +536,7 @@ func (p Plan) Empty() bool
 
 ---
 
-### Tarefa 11: Aplicação do plano (`internal/apply`)
+### Task 11: Aplicação do plano (`internal/apply`)
 
 **Arquivos:** criar `internal/apply/apply.go`. Teste: `internal/apply/apply_test.go`.
 
@@ -583,7 +583,7 @@ func Run(ctx context.Context, p Params) (Result, *manifest.Manifest)
 
 ---
 
-### Tarefa 12: CLI (`internal/cli`, `cmd/deployer`)
+### Task 12: CLI (`internal/cli`, `cmd/deployer`)
 
 **Arquivos:**
 - Criar: `internal/cli/cli.go` (despacho e flags globais), `internal/cli/run.go` (`plan`/`push`), `internal/cli/output.go` (texto e JSON), `internal/cli/cmds.go` (`init`, `validate`, `explain`, `version`), `internal/cli/example.json` (embutido, usado pelo `init`)
@@ -641,7 +641,7 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 
 ---
 
-### Tarefa 13: Aviso de versão nova (`internal/update`)
+### Task 13: Aviso de versão nova (`internal/update`)
 
 **Arquivos:**
 - Criar: `internal/update/update.go`. Teste: `internal/update/update_test.go`.
@@ -677,7 +677,7 @@ func (c *Checker) Check(ctx context.Context, current string) (*Info, error) // u
 
 ---
 
-### Tarefa 14: Skill para agentes (`skill/`)
+### Task 14: Skill para agentes (`skill/`)
 
 **Arquivos:**
 - Criar: `skill/SKILL.md`, `skill/skill.go` (`package skill`, `//go:embed SKILL.md`)
@@ -709,7 +709,7 @@ func InstalledVersion(rootDir string) (string, bool)
 
 ---
 
-### Tarefa 15: Release
+### Task 15: Release
 
 **Arquivos:** criar `.goreleaser.yaml` e `.github/workflows/release.yml`.
 
@@ -728,7 +728,7 @@ func InstalledVersion(rootDir string) (string, bool)
 
 ---
 
-### Tarefa 16: Documentação
+### Task 16: Documentação
 
 **Pendente de decisão do dono antes de começar:** idioma do README (§12), licença e canais extras de instalação. As respostas entram aqui com a data.
 
