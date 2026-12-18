@@ -349,3 +349,19 @@ func TestCancelDuringManifestSkipsRemoteAfter(t *testing.T) {
 		t.Fatalf("err %v, despachados após Ctrl-C: %q", err, fk.cmds)
 	}
 }
+
+func TestLineWriterForcedFlushKeepsSecretWhole(t *testing.T) {
+	const sec = "SEGREDO-LONGO-xq7"
+	var errb bytes.Buffer
+	a := &app{err: &errb, secrets: []string{sec}}
+	lw := &lineWriter{a: a}
+	head := strings.Repeat("x", 64<<10-5)
+	lw.Write([]byte(head + sec[:5]))
+	lw.Write([]byte(sec[5:]))
+	lw.Write([]byte(strings.Repeat("y", 64<<10-3) + sec[:5]))
+	lw.Write([]byte(sec[5:]))
+	lw.flush()
+	if got := errb.String(); strings.Contains(got, sec) || strings.Contains(got, sec[:5]) || !strings.Contains(got, "***") {
+		t.Fatalf("segredo vazou ou sem máscara: %q", got[len(got)-40:])
+	}
+}

@@ -215,7 +215,16 @@ type lineWriter struct {
 func (l *lineWriter) Write(p []byte) (int, error) {
 	l.buf = append(l.buf, p...)
 	if len(l.buf) > 64<<10 && bytes.IndexByte(l.buf, '\n') < 0 { // linha sem fim não pode crescer sem limite
-		l.flush()
+		// guarda a cauda (maior segredo - 1 bytes): um segredo cortado ao meio não seria mascarado em nenhuma das metades
+		k := 0
+		for _, s := range l.a.secrets {
+			k = max(k, len(s)-1)
+		}
+		buf := []byte(l.a.scrub(string(l.buf))) // mascara o que já chegou inteiro antes de cortar
+		k = min(k, len(buf))
+		cut := len(buf) - k
+		l.emit(buf[:cut])
+		l.buf = append([]byte(nil), buf[cut:]...)
 	}
 	for {
 		i := bytes.IndexByte(l.buf, '\n')

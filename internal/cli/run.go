@@ -153,7 +153,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		a.secrets = append(a.secrets, sec)
 		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
 			for _, l := range strings.Split(sec, "\n") {
-				if l = strings.TrimSpace(l); l != "" {
+				if l = strings.TrimSpace(l); len(l) >= 4 { // linhas curtas ("{", "a") mascarariam saída legítima
 					a.secrets = append(a.secrets, l)
 				}
 			}
