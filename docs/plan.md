@@ -730,7 +730,7 @@ func InstalledVersion(rootDir string) (string, bool)
 
 ### Task 16: Documentação
 
-**Pendente de decisão do dono antes de começar:** idioma do README (§12), licença e canais extras de instalação. As respostas entram aqui com a data.
+**Decisões do dono (2026-12-18, §12 do design):** README e docs só em inglês; licença GPL-3.0; instalação por download da release e por `go install`, sem outros canais.
 
 **Arquivos:** criar `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/schema.md`, `docs/json-output.md`, `docs/examples/laravel.json`, `docs/examples/node.json` e `docs/examples/static.json`.
 

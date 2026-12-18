@@ -354,8 +354,8 @@ A interface de transporte é pequena: `Stat`, `List` (recursivo, com função de
 - Formato exato do texto da saída humana.
 - Barra de progresso.
 
-## 12. Em aberto (decisão do dono)
+## 12. Decisões do dono (respondidas em 2026-12-18)
 
-- Idioma do README e das docs (português, inglês ou ambos).
-- Licença (ex.: MIT).
-- Canais extras de instalação além do GitHub Releases (Scoop, Homebrew tap, script `install.sh`/`install.ps1`).
+- Idioma do README e das docs: **só inglês**. As mensagens do binário e a skill continuam em português.
+- Licença: **GPL-3.0**.
+- Canais de instalação além do download pelo GitHub Releases: **só `go install`** (`go install github.com/Br3n0k/deployer/cmd/deployer@latest`). Sem Scoop, Homebrew ou script de instalação.
