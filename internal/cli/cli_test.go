@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +21,7 @@ import (
 	"github.com/Br3n0k/deployer/internal/plan"
 	"github.com/Br3n0k/deployer/internal/state"
 	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/Br3n0k/deployer/internal/update"
 )
 
 type fx struct{ src, dst, stateDir, cfg string }
@@ -470,5 +474,80 @@ func TestUsageErrorsStillPrintJSON(t *testing.T) {
 		if m := jsonOf(t, out); code != 2 || m["error"] == nil {
 			t.Fatalf("%v: código %d, stdout %s", args, code, out)
 		}
+	}
+}
+
+// updEnv monta um Env com um Checker apontando para um servidor de teste que anuncia latest.
+func updEnv(t *testing.T, latest string) Env {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://github.com/Br3n0k/deployer/releases/tag/%s"}`, latest, latest)
+	}))
+	t.Cleanup(srv.Close)
+	buildinfo.Version = "1.2.0"
+	t.Cleanup(func() { buildinfo.Version = "dev" })
+	return Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now, Update: &update.Checker{
+		Endpoint: srv.URL, CacheFile: filepath.Join(t.TempDir(), "update.json"), Client: srv.Client(),
+		Getenv: func(string) string { return "" },
+	}}
+}
+
+func runEnv(env Env, args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := MainEnv(args, strings.NewReader(""), &out, &errb, env)
+	return code, out.String(), errb.String()
+}
+
+func TestJSONHasUpdate(t *testing.T) {
+	f := setup(t, nil)
+	code, out, _ := runEnv(updEnv(t, "v1.4.0"), "plan", "local", "-c", f.cfg, "--json")
+	if code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	u, _ := jsonOf(t, out)["update"].(map[string]any)
+	if u["current"] != "1.2.0" || u["latest"] != "1.4.0" || u["url"] != "https://github.com/Br3n0k/deployer/releases/tag/v1.4.0" {
+		t.Fatalf("update: %v", u)
+	}
+}
+
+func TestTextUpdateNoticeOnStderr(t *testing.T) {
+	f := setup(t, nil)
+	code, out, errb := runEnv(updEnv(t, "v1.4.0"), "plan", "local", "-c", f.cfg)
+	want := "deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/Br3n0k/deployer/releases/tag/v1.4.0\n"
+	if code != 0 || !strings.HasSuffix(errb, want) || strings.Contains(out, "disponível") {
+		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errb)
+	}
+}
+
+func TestNoUpdateKeyWhenUpToDate(t *testing.T) {
+	f := setup(t, nil)
+	_, out, errb := runEnv(updEnv(t, "v1.2.0"), "plan", "local", "-c", f.cfg, "--json")
+	if jsonOf(t, out)["update"] != nil || errb != "" {
+		t.Fatalf("out %s err %s", out, errb)
+	}
+}
+
+func TestVersionCheck(t *testing.T) {
+	code, out, _ := runEnv(updEnv(t, "v1.4.0"), "version", "--check")
+	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(out, "v1.4.0 disponível") {
+		t.Fatalf("code %d out %s", code, out)
+	}
+	code, out, _ = runEnv(updEnv(t, "v1.2.0"), "version", "--check")
+	if code != 0 || !strings.Contains(out, "atualizado") {
+		t.Fatalf("code %d out %s", code, out)
+	}
+	code, out, _ = runEnv(updEnv(t, "v1.4.0"), "version", "--check", "--json")
+	m := jsonOf(t, out)
+	if code != 0 || m["update"].(map[string]any)["latest"] != "1.4.0" || m["version"] != "1.2.0" {
+		t.Fatalf("code %d out %s", code, out)
+	}
+}
+
+func TestVersionCheckFailureKeepsExit0(t *testing.T) {
+	env := updEnv(t, "v1.4.0")
+	env.Update.Endpoint = "http://127.0.0.1:1/"
+	code, out, errb := runEnv(env, "version", "--check")
+	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(errb, "consulta") {
+		t.Fatalf("code %d out %s err %s", code, out, errb)
 	}
 }

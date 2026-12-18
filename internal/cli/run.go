@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Br3n0k/deployer/internal/apply"
+	"github.com/Br3n0k/deployer/internal/buildinfo"
 	"github.com/Br3n0k/deployer/internal/config"
 	"github.com/Br3n0k/deployer/internal/connect"
 	"github.com/Br3n0k/deployer/internal/match"
@@ -25,6 +26,7 @@ import (
 	"github.com/Br3n0k/deployer/internal/scan"
 	"github.com/Br3n0k/deployer/internal/state"
 	"github.com/Br3n0k/deployer/internal/transport"
+	"github.com/Br3n0k/deployer/internal/update"
 )
 
 const (
@@ -96,7 +98,21 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 		o.cmd = "plan"
 	}
 	rep := newReport(o.cmd, o.target)
-	return a.finish(rep, o.global, a.exec(ctx, o, rep))
+	// O aviso de versão roda em paralelo ao comando e nunca muda o código de saída (design §7.8).
+	uctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var upd <-chan *update.Info
+	if a.env.Update != nil {
+		upd = a.env.Update.Start(uctx, buildinfo.Version)
+	}
+	err := a.exec(ctx, o, rep)
+	info := waitUpdate(upd)
+	rep.Update = info
+	code = a.finish(rep, o.global, err)
+	if info != nil && !o.json {
+		fmt.Fprintln(a.err, notice(info))
+	}
+	return code
 }
 
 // warn registra um aviso (sem duplicar, sem segredos) e, em modo texto, o imprime em stderr.

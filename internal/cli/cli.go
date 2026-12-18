@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Br3n0k/deployer/internal/update"
 )
 
 // Env reúne o que os testes precisam trocar; campos nil recebem o valor real.
@@ -19,6 +21,7 @@ type Env struct {
 	IsTTY  func() bool
 	Getenv func(string) string
 	Now    func() time.Time
+	Update *update.Checker // nil = sem aviso de versão (nenhum acesso à rede)
 }
 
 func (e Env) withDefaults() Env {
@@ -40,7 +43,7 @@ func stdinIsTTY() bool {
 }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return MainEnv(args, stdin, stdout, stderr, Env{})
+	return MainEnv(args, stdin, stdout, stderr, Env{Update: update.Default()})
 }
 
 type app struct {
@@ -58,7 +61,7 @@ comandos:
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
   push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock)
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
-  version              mostra a versão
+  version              mostra a versão (--check consulta a última release)
 
 opções globais: -c/--config <arquivo> (padrão deployer.json), --json, -v/--verbose
 códigos de saída: 0 ok, 1 erro, 2 configuração ou uso, 3 alvo em uso
@@ -86,7 +89,7 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 	case "explain":
 		return a.cmdExplain(rest)
 	case "version":
-		return a.cmdVersion(rest)
+		return a.cmdVersion(ctx, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

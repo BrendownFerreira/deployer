@@ -12,6 +12,7 @@ require (
 	github.com/spf13/afero v1.16.1
 	github.com/zeebo/xxh3 v1.2.1
 	golang.org/x/crypto v0.62.0
+	golang.org/x/mod v0.44.0
 )
 
 require (

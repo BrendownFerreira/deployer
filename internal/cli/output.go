@@ -4,22 +4,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Br3n0k/deployer/internal/manifest"
 	"github.com/Br3n0k/deployer/internal/plan"
+	"github.com/Br3n0k/deployer/internal/update"
 )
 
 // report é o objeto JSON único de --json (design §7.7, "format": 1). Error só aparece quando o comando falha.
 type report struct {
-	Format   int         `json:"format"`
-	Command  string      `json:"command"`
-	Target   string      `json:"target"`
-	Plan     *jsonPlan   `json:"plan"`
-	Result   *jsonResult `json:"result"`
-	Warnings []string    `json:"warnings"`
-	Update   any         `json:"update"` // preenchido pelo aviso de versão (Tarefa 13)
-	Error    string      `json:"error,omitempty"`
+	Format   int          `json:"format"`
+	Command  string       `json:"command"`
+	Target   string       `json:"target"`
+	Plan     *jsonPlan    `json:"plan"`
+	Result   *jsonResult  `json:"result"`
+	Warnings []string     `json:"warnings"`
+	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
+	Error    string       `json:"error,omitempty"`
+	Version  string       `json:"version,omitempty"` // só em version --check
 }
 
 type jsonChmod struct {
@@ -146,4 +149,22 @@ func (a *app) scrub(s string) string {
 		}
 	}
 	return s
+}
+
+// notice é a linha do aviso de versão (design §7.8). Passa por esc: o texto vem de fora.
+func notice(i *update.Info) string {
+	return esc(fmt.Sprintf("deployer v%s disponível (você usa v%s): %s", i.Latest, i.Current, i.URL))
+}
+
+// waitUpdate espera a consulta por no máximo 2 s depois do fim do trabalho; ch nil ou vazio devolve nil.
+func waitUpdate(ch <-chan *update.Info) *update.Info {
+	if ch == nil {
+		return nil
+	}
+	select {
+	case i := <-ch:
+		return i
+	case <-time.After(2 * time.Second):
+		return nil
+	}
 }

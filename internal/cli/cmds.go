@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Br3n0k/deployer/internal/buildinfo"
 	"github.com/Br3n0k/deployer/internal/config"
@@ -70,7 +71,7 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 	return a.finish(rep, g, err)
 }
 
-func (a *app) cmdVersion(args []string) int {
+func (a *app) cmdVersion(ctx context.Context, args []string) int {
 	var g global
 	var check bool
 	f := a.newFlagSet("version")
@@ -79,8 +80,31 @@ func (a *app) cmdVersion(args []string) int {
 	if _, code, ok := a.parseCmd(f, args, 0); !ok {
 		return code
 	}
+	if !check || a.env.Update == nil {
+		fmt.Fprintln(a.out, buildinfo.String())
+		return 0
+	}
+	// A falha da consulta não muda o código de saída: vira aviso.
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := a.env.Update.Check(cctx, buildinfo.Version)
+	rep := newReport("version", "")
+	rep.Version, rep.Update = buildinfo.Version, info
+	if err != nil {
+		a.warn(rep, g.json, "consulta da última versão falhou: "+err.Error())
+	}
+	if g.json {
+		a.writeJSON(rep)
+		return 0
+	}
 	fmt.Fprintln(a.out, buildinfo.String())
-	return 0 // --check é ligado na Tarefa 13
+	switch {
+	case info != nil:
+		fmt.Fprintln(a.out, notice(info))
+	case err == nil:
+		fmt.Fprintln(a.out, "atualizado")
+	}
+	return 0
 }
 
 func (a *app) cmdExplain(args []string) int {
