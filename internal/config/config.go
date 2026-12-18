@@ -56,6 +56,10 @@ type Target struct {
 	Permissions   *Permissions
 	Hooks         Hooks             `json:"hooks"`
 	Files         map[string]string `json:"files"`
+
+	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
+	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
+	err         error    // variável não definida neste alvo
 }
 
 // HookList são comandos executados antes e depois do envio.
@@ -172,6 +176,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	if c.Source, _, err = expand(c.Source, os.LookupEnv); err != nil {
+		return nil, fmt.Errorf("%w: source: %v", ErrConfig, err)
+	}
 	switch {
 	case c.Source == "":
 		c.Source = c.Dir
@@ -180,6 +187,12 @@ func Load(path string) (*Config, error) {
 	}
 	for name, t := range c.Targets {
 		t.Name = name
+		if err := expandTarget(t, os.LookupEnv); err != nil {
+			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+		}
+		if t.err != nil {
+			t.err = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, t.err)
+		}
 		applyDefaults(t)
 		for k := range t.Files {
 			if !validDest(k) {
@@ -189,7 +202,7 @@ func Load(path string) (*Config, error) {
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
-			if t.Path != "" && overlaps(c.Source, t.Path) {
+			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
 				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
 			}
 		}
@@ -266,7 +279,7 @@ func applyDefaults(t *Target) {
 
 func (c *Config) Target(name string) (*Target, error) {
 	if t, ok := c.Targets[name]; ok {
-		return t, nil
+		return t, t.err
 	}
 	names := make([]string, 0, len(c.Targets))
 	for n := range c.Targets {
@@ -274,6 +287,17 @@ func (c *Config) Target(name string) (*Target, error) {
 	}
 	sort.Strings(names)
 	return nil, fmt.Errorf("%w: alvo %q não existe (alvos: %s)", ErrConfig, name, strings.Join(names, ", "))
+}
+
+// TargetErrors lista os alvos com variável de ambiente não definida (para o validate).
+func (c *Config) TargetErrors() map[string]error {
+	out := map[string]error{}
+	for n, t := range c.Targets {
+		if t.err != nil {
+			out[n] = t.err
+		}
+	}
+	return out
 }
 
 // Excludes devolve os padrões da raiz seguidos dos do alvo.
