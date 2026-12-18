@@ -54,10 +54,27 @@ func ParseMode(s string) (uint32, error) {
 	return uint32(v), nil
 }
 
+// Encode serializa o manifesto, forçando Format=1.
+func (m *Manifest) Encode() ([]byte, error) {
+	m.Format = 1
+	return json.MarshalIndent(m, "", "  ")
+}
+
+// Decode lê um manifesto e rejeita formatos desconhecidos. name só aparece nas mensagens de erro.
+func Decode(b []byte, name string) (*Manifest, error) {
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("manifesto %s: %w", name, err)
+	}
+	if m.Format != 1 {
+		return nil, fmt.Errorf("manifesto %s: formato %d não suportado", name, m.Format)
+	}
+	return &m, nil
+}
+
 // Save grava o manifesto em path, forçando Format=1.
 func (m *Manifest) Save(path string) error {
-	m.Format = 1
-	b, err := json.MarshalIndent(m, "", "  ")
+	b, err := m.Encode()
 	if err != nil {
 		return err
 	}
@@ -73,12 +90,5 @@ func Load(path string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	var m Manifest
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("manifesto %s: %w", path, err)
-	}
-	if m.Format != 1 {
-		return nil, fmt.Errorf("manifesto %s: formato %d não suportado", path, m.Format)
-	}
-	return &m, nil
+	return Decode(b, path)
 }
