@@ -191,7 +191,7 @@ func (r *Resolver) Explain(rel string, isDir bool) []Step
 ```
 
 - Ordem (§5.4): defaults (0644/0755, ou `defaults` da raiz e depois do alvo), as regras do preset e as `rules` da raiz e do alvo, na ordem escrita. Casamento de padrão com a mesma semântica do `match` (Tarefa 2), via `match.New([]string{pattern}).Excluded`.
-- Preset `laravel`, nesta ordem: `storage/**` → `g+w`, `bootstrap/cache/**` → `g+w`, `artisan` → `+x`.
+- Preset `laravel`, nesta ordem: `/storage/` → `g+w`, `storage/**` → `g+w`, `/bootstrap/cache/` → `g+w`, `bootstrap/cache/**` → `g+w`, `/artisan` → `+x`. (Como no gitignore, `a/**` casa só o conteúdo de `a`, não a pasta; por isso a pasta entra com regra própria.)
 - Notação relativa: `who` vazio equivale a `a`; `+` liga, `-` desliga, `=` define os bits de `who`; letras `r w x s t`. Octal fixa o valor. `RuleValue.Both` vale para os dois tipos; `File`/`Dir` só para o tipo correspondente.
 
 - [ ] **Passo 1: testes que falham** (`TestMode`, de tabela, com preset `laravel` e sem regras extras):
