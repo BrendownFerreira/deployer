@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -165,9 +166,26 @@ func Load(path string) (*Config, error) {
 		applyDefaults(t)
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
+			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
+			if t.Path != "" && overlaps(c.Source, t.Path) {
+				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
+			}
 		}
 	}
 	return c, nil
+}
+
+// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
+// macOS o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
+func overlaps(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		a, b = strings.ToLower(a), strings.ToLower(b)
+	}
+	under := func(child, parent string) bool {
+		return strings.HasPrefix(child, strings.TrimSuffix(parent, string(filepath.Separator))+string(filepath.Separator))
+	}
+	return a == b || under(a, b) || under(b, a)
 }
 
 // resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;

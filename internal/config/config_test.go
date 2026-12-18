@@ -173,3 +173,23 @@ func TestExamplesValidate(t *testing.T) {
 		})
 	}
 }
+
+// I6: um alvo local que se sobrepõe à origem cresce um nível por push (dentro dela) ou, com
+// --mirror, apaga o projeto (contendo-a). Irmãos com prefixo comum ("app", "app2") valem.
+func TestLocalTargetOverlappingSource(t *testing.T) {
+	cases := map[string]bool{"app/public": false, ".": false, "app": false, "app/": false, "app2": true, "../outro": true}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		cases["APP"] = false
+	}
+	for path, ok := range cases {
+		t.Run(path, func(t *testing.T) {
+			_, err := Load(write(t, `{"source":"app","targets":{"l":{"type":"local","path":"`+path+`"}}}`))
+			if ok && err != nil {
+				t.Fatalf("deveria aceitar: %v", err)
+			}
+			if !ok && (!errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "origem")) {
+				t.Fatalf("deveria recusar com ErrConfig: %v", err)
+			}
+		})
+	}
+}
