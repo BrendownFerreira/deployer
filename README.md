@@ -94,7 +94,8 @@ curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag
 **Windows (PowerShell)**
 
 ```powershell
-$tag = (Invoke-RestMethod https://api.github.com/repos/BrendownFerreira/deployer/releases | Where-Object prerelease | Select-Object -First 1).tag_name
+$releases = Invoke-RestMethod https://api.github.com/repos/BrendownFerreira/deployer/releases   # a variable first: Windows PowerShell 5.1 does not unroll the list in a pipe
+$tag = ($releases | Where-Object { $_.prerelease } | Select-Object -First 1).tag_name
 $zip = "deployer_$($tag.TrimStart('v'))_windows_amd64.zip"
 Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/$zip" -OutFile $zip
 Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt" -OutFile checksums.txt
