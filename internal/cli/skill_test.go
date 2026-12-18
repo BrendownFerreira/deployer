@@ -172,6 +172,7 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 		"explain":       {"--target"},
 		"version":       {"--check"},
 		"validate":      {"--json"},
+		"trust":         {"-c", "--json"},
 		"skill install": {"--dir", "--project"},
 		"skill show":    {},
 	} {

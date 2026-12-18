@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/trust"
 )
 
 //go:embed example.json
@@ -162,6 +164,47 @@ func (a *app) cmdVersion(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.out, notice(info))
 	case err == nil:
 		fmt.Fprintln(a.out, "atualizado")
+	}
+	return 0
+}
+
+// cmdTrust grava a confiança no config atual: rodar o comando é a decisão, sem pergunta.
+func (a *app) cmdTrust(args []string) int {
+	var o opts
+	f := a.newFlagSet("trust")
+	bindFlags("trust", f, &o)
+	if _, code, ok := a.parseCmd(f, args, 0); !ok {
+		return code
+	}
+	g := o.global
+	rep := newReport("trust", "")
+	cfg, err := config.Load(g.config)
+	if err != nil {
+		return a.finish(rep, g, err)
+	}
+	data, sum, dir, err := assessConfig(g.config, cfg)
+	if err != nil {
+		return a.finish(rep, g, err)
+	}
+	hash := trust.Hash(data)
+	if sum.Sensitive {
+		if !g.json {
+			printTrust(a.out, g.config, sum)
+		}
+		if err := trust.Record(dir, g.config, hash); err != nil {
+			return a.finish(rep, g, fmt.Errorf("%w: não consegui gravar a confiança: %v", config.ErrConfig, err))
+		}
+	}
+	switch {
+	case g.json:
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(map[string]any{"format": 1, "command": "trust", "config": g.config, "sha256": hash, "sensitive": sum.Sensitive})
+	case sum.Sensitive:
+		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
+	default:
+		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, ${VAR} nem source fora da pasta")
 	}
 	return 0
 }

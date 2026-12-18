@@ -211,3 +211,43 @@ func TestTrustMessageQuotesPath(t *testing.T) {
 		t.Fatalf("stderr: %s", errs)
 	}
 }
+
+func TestTrustCmdRecords(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	code, out, errs := runIn(t, false, "", env, "trust", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "confiado:") || !strings.Contains(out, "echo x>marker.txt") {
+		t.Fatalf("trust: código %d\n%s\n%s", code, out, errs)
+	}
+	if code, _, errs := runIn(t, false, "", env, "plan", "local", "-c", f.cfg); code != 0 {
+		t.Errorf("plan depois de trust: código %d: %s", code, errs)
+	}
+}
+
+func TestTrustCmdJSON(t *testing.T) {
+	f, _, env := untrustedFx(t)
+	code, out, errs := runIn(t, false, "", env, "trust", "-c", f.cfg, "--json")
+	if code != 0 {
+		t.Fatalf("código %d: %s", code, errs)
+	}
+	m := jsonOf(t, out)
+	data, _ := os.ReadFile(f.cfg)
+	if m["format"] != float64(1) || m["command"] != "trust" || m["sensitive"] != true || m["sha256"] != trust.Hash(data) {
+		t.Errorf("JSON inesperado: %v", m)
+	}
+}
+
+func TestTrustCmdNotSensitive(t *testing.T) {
+	f := setup(t, func(_ map[string]any, tg map[string]any) { // alvo local fora da pasta do config já é sensível
+		tg["type"], tg["host"], tg["user"] = "sftp", "h.example", "u"
+		tg["path"] = "/var/www"
+	})
+	untrust(t)
+	code, out, errs := run(t, false, "trust", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "nada a confiar") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	dir, _ := paths.StateDir()
+	if _, err := os.Stat(filepath.Join(dir, "trust.json")); err == nil {
+		t.Error("trust.json não deveria existir")
+	}
+}

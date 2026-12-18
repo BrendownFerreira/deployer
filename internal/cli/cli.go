@@ -75,6 +75,7 @@ comandos:
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
   push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks)
+  trust                confia no deployer.json (hooks, files, ${VAR}); plan e push pedem isso
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
   skill install        instala a skill para agentes (--dir <raiz> ou --project)
@@ -103,6 +104,8 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return a.cmdRun(ctx, "plan", rest)
 	case "push":
 		return a.cmdRun(ctx, "push", rest)
+	case "trust":
+		return a.cmdTrust(rest)
 	case "explain":
 		return a.cmdExplain(rest)
 	case "version":
@@ -154,6 +157,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
 		fs.BoolVar(&o.noHooks, "no-hooks", false, "não executa os hooks")
 	},
+	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"explain": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		fs.StringVar(&o.tname, "target", "", "alvo cujas regras somam às da raiz")

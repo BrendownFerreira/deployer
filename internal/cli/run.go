@@ -149,23 +149,29 @@ func (a *app) line() string {
 	return s
 }
 
+// assessConfig lê o arquivo, resume o que há de sensível nele e acha a pasta de estado (só quando sensível).
+func assessConfig(path string, cfg *config.Config) (data []byte, sum trust.Summary, dir string, err error) {
+	if data, err = os.ReadFile(path); err != nil {
+		return nil, sum, "", fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	if sum, err = trust.Assess(cfg, data); err != nil {
+		return nil, sum, "", fmt.Errorf("%w: %v", config.ErrConfig, err)
+	}
+	if !sum.Sensitive {
+		return data, sum, "", nil
+	}
+	if dir, err = paths.StateDir(); err != nil {
+		return nil, sum, "", fmt.Errorf("%w: não encontrei a pasta de estado: %v", config.ErrConfig, err)
+	}
+	return data, sum, dir, nil
+}
+
 // gate para antes de qualquer conexão ou comando se o config é sensível e ninguém confiou nele.
 // shortcut: o arquivo é lido de novo depois do Load; quem troca o arquivo entre as duas leituras já pode escrever nele.
 func (a *app) gate(o opts, cfg *config.Config) error {
-	data, err := os.ReadFile(o.config)
-	if err != nil {
-		return fmt.Errorf("%w: %v", config.ErrConfig, err)
-	}
-	sum, err := trust.Assess(cfg, data)
-	if err != nil {
-		return fmt.Errorf("%w: %v", config.ErrConfig, err)
-	}
-	if !sum.Sensitive {
-		return nil
-	}
-	dir, derr := paths.StateDir()
-	if derr != nil {
-		return fmt.Errorf("%w: não encontrei a pasta de estado: %v", config.ErrConfig, derr)
+	data, sum, dir, err := assessConfig(o.config, cfg)
+	if err != nil || !sum.Sensitive {
+		return err
 	}
 	hash := trust.Hash(data)
 	if trust.Trusted(dir, o.config, hash) {
