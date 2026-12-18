@@ -175,3 +175,17 @@ func TestTrailingSlashObjectRule(t *testing.T) {
 		t.Errorf("child file = %04o", got)
 	}
 }
+
+func TestFilesMode(t *testing.T) {
+	r, err := New(&config.Permissions{Preset: "laravel", Defaults: &config.ModePair{File: "0664"},
+		Rules: []config.Rule{{Pattern: ".env", Value: config.RuleValue{Both: "g+r"}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := r.FilesMode(".env"); m != 0o640 {
+		t.Fatalf(".env = %04o, quer 0640", m)
+	}
+	if m := r.FilesMode("config.prod.json"); m != 0o600 {
+		t.Fatalf("sem regra = %04o, quer 0600", m)
+	}
+}

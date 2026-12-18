@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,8 +39,9 @@ type Result struct {
 
 type Params struct {
 	T           transport.Transport
-	Root        string // tg.Path
-	Src         string // origem absoluta
+	Root        string            // tg.Path
+	Src         string            // origem absoluta
+	Files       map[string]string // destino -> origem local absoluta (entradas de "files")
 	Plan        plan.Plan
 	Local       []manifest.Entry // com Mode já resolvido por perm
 	Prev        *manifest.Manifest
@@ -252,8 +254,16 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		mode = m
 	}
 	r.progress(opUpload, p)
-	f, err := os.Open(filepath.Join(r.Src, filepath.FromSlash(p)))
+	srcPath := filepath.Join(r.Src, filepath.FromSlash(p))
+	fromFiles := false
+	if s, ok := r.Files[p]; ok {
+		srcPath, fromFiles = s, true
+	}
+	f, err := os.Open(srcPath)
 	if err != nil {
+		if pe, ok := errors.AsType[*fs.PathError](err); fromFiles && ok { // o caminho local não pode sair
+			err = fmt.Errorf("arquivo de files para %q: %w", p, pe.Err)
+		}
 		r.fail(p, opUpload, err)
 		return
 	}
@@ -351,6 +361,10 @@ func (r *runner) manifest() *manifest.Manifest {
 	if r.Prev != nil {
 		for _, pe := range r.Prev.Entries {
 			if seen[pe.Path] || r.gone[pe.Path] {
+				continue
+			}
+			if pe.Files { // "files" é mantido sempre: o deployer não o apaga
+				out = append(out, pe)
 				continue
 			}
 			if rm, ok := r.Remote[pe.Path]; planned[pe.Path] || (pe.Kind == manifest.Dir && ok && rm.Dir) {

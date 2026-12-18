@@ -160,6 +160,10 @@ func Build(in Input) Plan {
 		if _, ok := local[path]; ok {
 			continue
 		}
+		if pe, ok := prev(path); ok && pe.Files { // "files" nunca é apagado, nem com --mirror
+			p.Foreign = append(p.Foreign, path)
+			continue
+		}
 		if _, ok := folded[strings.ToLower(path)]; !ok {
 			drop(r, owned(r))
 		}
