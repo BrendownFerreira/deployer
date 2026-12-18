@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Br3n0k/deployer/main/schema/deployer.schema.json",
+  "title": "deployer.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "source": { "type": "string", "minLength": 1, "description": "Pasta de origem, relativa ao deployer.json (padrão \".\")." },
+    "exclude": { "$ref": "#/$defs/exclude" },
+    "permissions": { "$ref": "#/$defs/permissions" },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/target" }
+    }
+  },
+  "required": ["targets"],
+  "$defs": {
+    "exclude": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Padrões no estilo gitignore. O alvo soma aos da raiz."
+    },
+    "modeString": {
+      "type": "string",
+      "pattern": "^(0?[0-7]{3,4}|[ugoa]*[+\\-=][rwxst]+(,[ugoa]*[+\\-=][rwxst]+)*)$"
+    },
+    "modeValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/modeString" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": { "$ref": "#/$defs/modeString" },
+            "dir": { "$ref": "#/$defs/modeString" }
+          }
+        }
+      ]
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preset": { "enum": ["laravel"] },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": { "$ref": "#/$defs/modeString" },
+            "dir": { "$ref": "#/$defs/modeString" }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/modeValue" }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["sftp", "ftp", "local"] },
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "user": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "key": { "type": "string", "minLength": 1 },
+        "passphrase_env": { "type": "string", "minLength": 1 },
+        "password_env": { "type": "string", "minLength": 1 },
+        "tls": { "enum": ["explicit", "implicit", "none"] },
+        "state_dir": { "type": "string", "minLength": 1 },
+        "keep": { "type": "integer", "minimum": 1 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "exclude": { "$ref": "#/$defs/exclude" },
+        "permissions": { "$ref": "#/$defs/permissions" }
+      },
+      "required": ["type", "path"],
+      "if": {
+        "properties": { "type": { "enum": ["sftp", "ftp"] } },
+        "required": ["type"]
+      },
+      "then": { "required": ["host", "user"] }
+    }
+  }
+}

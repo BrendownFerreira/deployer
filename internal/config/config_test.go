@@ -1,0 +1,110 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load("testdata/min.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg, err := c.Target("prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg.Port != 22 || tg.Keep != 5 || tg.Concurrency != 8 || tg.Name != "prod" {
+		t.Fatalf("padrões errados: %+v", tg)
+	}
+	abs, _ := filepath.Abs("testdata")
+	if c.Source != abs || c.Dir != abs {
+		t.Fatalf("Source=%q Dir=%q, quer %q", c.Source, c.Dir, abs)
+	}
+}
+
+func TestLoadFTPDefaults(t *testing.T) {
+	c, err := Load("testdata/ftp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := c.Targets["f"]
+	if tg.Port != 21 || tg.Concurrency != 4 || tg.TLS != "explicit" {
+		t.Fatalf("padrões errados: %+v", tg)
+	}
+}
+
+func TestUnknownField(t *testing.T) {
+	_, err := Load(write(t, `{"targets":{"a":{"type":"local","path":"/x","hots":"y"}}}`))
+	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "hots") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRulesOrder(t *testing.T) {
+	c, err := Load(write(t, `{"permissions":{"preset":"laravel","rules":{"b/**":"g+w","a":"+x","c":{"dir":"2775"}}},
+"targets":{"a":{"type":"local","path":"/x"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Permissions.Rules
+	if len(r) != 3 || r[0].Pattern != "b/**" || r[1].Pattern != "a" || r[2].Value.Dir != "2775" || r[0].Value.Both != "g+w" {
+		t.Fatalf("rules = %+v", r)
+	}
+}
+
+func TestBadMode(t *testing.T) {
+	_, err := Load(write(t, `{"permissions":{"rules":{"x":"0999"}},"targets":{"a":{"type":"local","path":"/x"}}}`))
+	if !errors.Is(err, ErrConfig) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRequiredHostForSFTP(t *testing.T) {
+	_, err := Load(write(t, `{"targets":{"a":{"type":"sftp","path":"/x"}}}`))
+	if !errors.Is(err, ErrConfig) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTargetMissing(t *testing.T) {
+	c, err := Load("testdata/min.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Target("nope")
+	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "prod") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestExcludesAndSource(t *testing.T) {
+	c, err := Load(write(t, `{"source":"src","exclude":["a"],"targets":{"a":{"type":"local","path":"/x","exclude":["b"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.Excludes(c.Targets["a"]), ","); got != "a,b" {
+		t.Fatalf("excludes = %s", got)
+	}
+	if c.Source != filepath.Join(c.Dir, "src") {
+		t.Fatalf("source = %s", c.Source)
+	}
+}
+
+func TestMissingFile(t *testing.T) {
+	if _, err := Load(filepath.Join(t.TempDir(), "x.json")); !errors.Is(err, ErrConfig) {
+		t.Fatalf("err = %v", err)
+	}
+}
