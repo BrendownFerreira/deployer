@@ -39,7 +39,7 @@ type Transport interface {
 	// Stat devolve fs.ErrNotExist (via errors.Is) quando p não existe.
 	Stat(ctx context.Context, p string) (Info, error)
 	Read(ctx context.Context, p string) (io.ReadCloser, error)
-	// Write é atômico: grava p+".deployer-tmp" e renomeia. mode 0 = padrão do servidor.
+	// Write é atômico: grava <p>.<aleatório>.deployer-tmp (ver IsTemp) e renomeia. mode 0 = padrão do servidor.
 	// A pasta pai precisa existir (use Mkdir antes).
 	Write(ctx context.Context, p string, r io.Reader, mode uint32) error
 	Chmod(ctx context.Context, p string, mode uint32) error // ErrUnsupported quando não há
@@ -49,6 +49,17 @@ type Transport interface {
 }
 
 var ErrUnsupported = errors.New("unsupported")
+
+// IsTemp diz se o nome (ou caminho) é um temporário de Write: <nome>.<hex ou dígitos>.deployer-tmp.
+// Fora de um Write em andamento é um órfão de envio interrompido.
+func IsTemp(p string) bool {
+	rest, ok := strings.CutSuffix(path.Base(p), ".deployer-tmp")
+	i := strings.LastIndexByte(rest, '.')
+	if !ok || i < 1 || i == len(rest)-1 {
+		return false
+	}
+	return strings.Trim(rest[i+1:], "0123456789abcdef") == ""
+}
 
 // Join une elementos de caminho de transporte (sempre "/"). Um "//" inicial (e não "///") fica:
 // é a raiz UNC de um alvo local no Windows (//nas/share), que path.Join reduziria a "/".

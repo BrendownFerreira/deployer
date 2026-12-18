@@ -26,3 +26,19 @@ func TestJoinKeepsUNCPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestIsTemp(t *testing.T) {
+	for p, want := range map[string]bool{
+		"a.txt.0a1b2c3d4e5f6789.deployer-tmp":     true, // sftp, ftp
+		"d/config.php.3141592653.deployer-tmp":    true, // local (os.CreateTemp)
+		"sobra.deployer-tmp":                      false,
+		".0a1b.deployer-tmp":                      false,
+		"a..deployer-tmp":                         false,
+		"a.txt.xyz.deployer-tmp":                  false,
+		"a.txt.0a1b2c3d4e5f6789.deployer-tmp.bak": false,
+	} {
+		if got := IsTemp(p); got != want {
+			t.Errorf("IsTemp(%q) = %v, quer %v", p, got, want)
+		}
+	}
+}

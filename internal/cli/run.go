@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -225,8 +226,23 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 	remote := make(map[string]transport.Info, len(infos))
+	var orphans []string // temporários de envios interrompidos: fora do plano, apagados em todo push
 	for _, i := range infos {
+		if !i.Dir && transport.IsTemp(i.Path) {
+			orphans = append(orphans, i.Path)
+			continue
+		}
 		remote[i.Path] = i
+	}
+	if len(orphans) > 0 {
+		warn(fmt.Sprintf("temporários órfãos no destino: %d", len(orphans)))
+	}
+	removeOrphans := func() { // só com o lock; falha vira aviso
+		for _, o := range orphans {
+			if err := t.Remove(ctx, transport.Join(tg.Path, o)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				warn(fmt.Sprintf("temporário órfão não apagado: %s: %v", o, err))
+			}
+		}
 	}
 
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
@@ -237,6 +253,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 	if o.cmd == "plan" || p.Empty() {
 		if o.cmd == "push" {
+			removeOrphans()
 			rep.Result = newResult(apply.Result{})
 		}
 		transportWarnings()
@@ -257,6 +274,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 
+	removeOrphans()
 	progress := func(op, p string) {
 		if o.verbose && !o.json {
 			fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
@@ -365,10 +383,10 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 	return g, false
 }
 
-// prune é o filtro da listagem do destino: exclude, restos de envio (*.deployer-tmp) e a pasta do estado.
+// prune é o filtro da listagem do destino: exclude e a pasta do estado.
 func (g stateGuard) prune(m *match.Matcher) func(string, bool) bool {
 	return func(rel string, dir bool) bool {
-		return strings.HasSuffix(rel, ".deployer-tmp") || m.Excluded(rel, dir) || (g.rel != "" && g.fold(rel) == g.rel)
+		return m.Excluded(rel, dir) || (g.rel != "" && g.fold(rel) == g.rel)
 	}
 }
 

@@ -205,8 +205,8 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// R-listing: o estado dentro do destino e os *.deployer-tmp nunca entram na listagem,
-// senão o --mirror os apagaria.
+// R-listing: o estado dentro do destino nunca entra na listagem, senão o --mirror o apagaria.
+// Um temporário órfão (<nome>.<hex>.deployer-tmp) não vai para o plano: é aviso e o push o apaga.
 func TestMirrorKeepsStateAndTmp(t *testing.T) {
 	f := setup(t, nil)
 	st := f.dst + "/.deployer-state"
@@ -214,25 +214,61 @@ func TestMirrorKeepsStateAndTmp(t *testing.T) {
 	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
-	write(t, filepath.Join(f.dst, "sobra.deployer-tmp"), "x")
+	orphan := filepath.Join(f.dst, "sobra.txt.0a1b2c3d4e5f6789.deployer-tmp")
+	write(t, orphan, "x")
 	write(t, filepath.Join(f.dst, "estrangeiro.txt"), "x")
 	code, out, errs := run(t, false, "push", "local", "--mirror", "--dry-run", "--json", "-c", f.cfg)
 	if code != 0 {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
-	del := planList(t, jsonOf(t, out), "delete")
+	m := jsonOf(t, out)
+	del := planList(t, m, "delete")
 	if !slices.Equal(del, []string{"estrangeiro.txt"}) {
 		t.Fatalf("delete = %v", del)
 	}
-	if rd := planList(t, jsonOf(t, out), "remove_dir"); len(rd) != 0 {
+	if rd := planList(t, m, "remove_dir"); len(rd) != 0 {
 		t.Fatalf("remove_dir = %v", rd)
 	}
-	// o push de verdade também preserva o estado
+	if !slices.Contains(m["warnings"].([]any), any("temporários órfãos no destino: 1")) {
+		t.Fatalf("warnings = %v", m["warnings"])
+	}
+	if _, err := os.Stat(orphan); err != nil {
+		t.Fatal("--dry-run não pode apagar o temporário")
+	}
+	// o push de verdade preserva o estado e apaga o temporário
 	if code, _, errs := run(t, false, "push", "local", "--mirror", "--yes", "-c", f.cfg); code != 0 {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
 	if m, _ := filepath.Glob(filepath.Join(filepath.FromSlash(st), "*", "manifest-*.json")); len(m) == 0 {
 		t.Fatal("manifesto sumiu")
+	}
+	if _, err := os.Stat(orphan); err == nil {
+		t.Fatal("temporário órfão ficou")
+	}
+}
+
+// I4: temporários órfãos (de um envio interrompido) somem em qualquer push com o lock, mesmo sem
+// --mirror e mesmo com o plano vazio; um config.php.<hex>.deployer-tmp seria servido como texto.
+func TestPushRemovesOrphanTempWithoutMirror(t *testing.T) {
+	f := setup(t, nil)
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	orphan := filepath.Join(f.dst, "sub", "config.php.3141592653.deployer-tmp")
+	write(t, orphan, "<?php $senha = 'x';")
+	code, out, errs := run(t, false, "plan", "local", "--json", "-c", f.cfg)
+	if m := jsonOf(t, out); code != 0 || !slices.Contains(m["warnings"].([]any), any("temporários órfãos no destino: 1")) {
+		t.Fatalf("código %d, plan = %s, stderr %s", code, out, errs)
+	}
+	code, out, errs = run(t, false, "push", "local", "--yes", "--json", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	if _, err := os.Stat(orphan); err == nil {
+		t.Fatalf("temporário órfão ficou: %s", out)
+	}
+	if fo := planList(t, jsonOf(t, out), "foreign"); !slices.Equal(fo, []string{"sub"}) {
+		t.Fatalf("foreign = %v (o temporário não é estrangeiro)", fo)
 	}
 }
 
