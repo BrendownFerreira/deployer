@@ -100,7 +100,7 @@ Fica na raiz do projeto de origem. Exemplo:
 | `source` | raiz | não (padrão `.`) | Pasta de origem, relativa ao `deployer.json` |
 | `exclude` | raiz e alvo | não | Padrões no estilo gitignore. O alvo **soma** aos da raiz |
 | `targets.<nome>.type` | alvo | sim | `sftp`, `ftp` ou `local` |
-| `host`, `port`, `user` | sftp/ftp | host e user sim | Porta padrão 22 (sftp) / 21 (ftp) |
+| `host`, `port`, `user` | sftp/ftp | host e user sim | Porta padrão 22 (sftp) / 21 (ftp) / 990 (ftp com `tls: implicit`) |
 | `path` | alvo | sim | Pasta do projeto no destino |
 | `key` | sftp | não | Caminho da chave privada (`~` expandido) |
 | `passphrase_env` | sftp | não | Nome da variável de ambiente com a passphrase da chave |
