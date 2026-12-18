@@ -106,7 +106,10 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 		upd = a.env.Update.Start(uctx, buildinfo.Version)
 	}
 	err := a.exec(ctx, o, rep)
-	info := waitUpdate(upd)
+	var info *update.Info
+	if err == nil { // comando que falhou não espera pela consulta
+		info = waitUpdate(upd)
+	}
 	rep.Update = info
 	code = a.finish(rep, o.global, err)
 	if info != nil && !o.json {

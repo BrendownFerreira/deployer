@@ -484,8 +484,9 @@ func updEnv(t *testing.T, latest string) Env {
 		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://github.com/Br3n0k/deployer/releases/tag/%s"}`, latest, latest)
 	}))
 	t.Cleanup(srv.Close)
+	prev := buildinfo.Version
 	buildinfo.Version = "1.2.0"
-	t.Cleanup(func() { buildinfo.Version = "dev" })
+	t.Cleanup(func() { buildinfo.Version = prev })
 	return Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now, Update: &update.Checker{
 		Endpoint: srv.URL, CacheFile: filepath.Join(t.TempDir(), "update.json"), Client: srv.Client(),
 		Getenv: func(string) string { return "" },
@@ -519,7 +520,7 @@ func TestTextUpdateNoticeOnStderr(t *testing.T) {
 	}
 }
 
-func TestNoUpdateKeyWhenUpToDate(t *testing.T) {
+func TestUpdateIsNullWhenUpToDate(t *testing.T) {
 	f := setup(t, nil)
 	_, out, errb := runEnv(updEnv(t, "v1.2.0"), "plan", "local", "-c", f.cfg, "--json")
 	if jsonOf(t, out)["update"] != nil || errb != "" {
@@ -549,5 +550,46 @@ func TestVersionCheckFailureKeepsExit0(t *testing.T) {
 	code, out, errb := runEnv(env, "version", "--check")
 	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(errb, "consulta") {
 		t.Fatalf("code %d out %s err %s", code, out, errb)
+	}
+}
+
+// hangEnv é um updEnv cujo servidor nunca responde.
+func hangEnv(t *testing.T) Env {
+	t.Helper()
+	env := updEnv(t, "v1.4.0")
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(done) }) // roda antes de srv.Close: libera o handler
+	env.Update.Endpoint, env.Update.Client = srv.URL, srv.Client()
+	return env
+}
+
+func TestFailedCommandDoesNotWaitForUpdate(t *testing.T) {
+	t0 := time.Now()
+	code, out, errb := runEnv(hangEnv(t), "plan", "local", "-c", filepath.Join(t.TempDir(), "nao-existe.json"))
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("esperou %v pela consulta", d)
+	}
+	if code != 2 || strings.Contains(out+errb, "disponível") {
+		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errb)
+	}
+}
+
+func TestHangingUpdateIsBoundedAndHarmless(t *testing.T) {
+	f := setup(t, nil)
+	t0 := time.Now()
+	code, out, _ := runEnv(hangEnv(t), "plan", "local", "-c", f.cfg, "--json")
+	if d := time.Since(t0); d > 3*time.Second {
+		t.Fatalf("demorou %v", d)
+	}
+	m := jsonOf(t, out)
+	if v, present := m["update"]; code != 0 || !present || v != nil {
+		t.Fatalf("code %d update %v (presente=%v)", code, v, present)
 	}
 }

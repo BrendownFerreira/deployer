@@ -122,9 +122,10 @@ func TestSkips(t *testing.T) {
 		cur string
 		env map[string]string
 	}{
-		"dev": {"dev", nil},
-		"CI":  {"1.2.0", map[string]string{"CI": "true"}},
-		"env": {"1.2.0", map[string]string{"DEPLOYER_NO_UPDATE_CHECK": "1"}},
+		"dev":      {"dev", nil},
+		"CI":       {"1.2.0", map[string]string{"CI": "true"}},
+		"env":      {"1.2.0", map[string]string{"DEPLOYER_NO_UPDATE_CHECK": "1"}},
+		"inválida": {"não-semver", nil},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -183,6 +184,9 @@ func TestUntrustedRelease(t *testing.T) {
 		"url sem https":  {release("v1.4.0", "http://github.com/Br3n0k/deployer/x"), fallbackURL, true},
 		"url com escape": {release("v1.4.0", "\x1b]0;pwn\x07"), fallbackURL, true},
 		"corpo enorme":   {release("v1.4.0", goodURL+strings.Repeat("a", 2<<20)), "", false},
+		"url não ASCII":  {release("v1.4.0", goodURL+"é"), fallbackURL, true},
+		"url com espaço": {release("v1.4.0", goodURL+" x"), fallbackURL, true},
+		"tag longa":      {release("v1.4.0-"+strings.Repeat("a", 60), goodURL), "", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

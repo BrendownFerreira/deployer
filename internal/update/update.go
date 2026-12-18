@@ -25,6 +25,7 @@ const (
 	fallbackURL = urlPrefix + "releases/latest"
 	cacheTTL    = 24 * time.Hour
 	maxBody     = 1 << 20
+	maxTag      = 64
 )
 
 type Info struct {
@@ -75,7 +76,7 @@ func (c *Checker) Start(ctx context.Context, current string) <-chan *Info {
 	ch := make(chan *Info, 1)
 	go func() {
 		defer close(ch)
-		if current == "dev" || c.getenv("CI") != "" || c.getenv("DEPLOYER_NO_UPDATE_CHECK") == "1" {
+		if !semver.IsValid("v"+current) || c.getenv("CI") != "" || c.getenv("DEPLOYER_NO_UPDATE_CHECK") == "1" {
 			return
 		}
 		latest, url, ok := c.readCache()
@@ -114,10 +115,10 @@ func compare(current, latest, url string) *Info {
 
 // clean trata a release como não confiável: só tag semver e só link do próprio repositório.
 func clean(tag, url string) (latest, safeURL string, ok bool) {
-	if !semver.IsValid(tag) {
+	if len(tag) > maxTag || !semver.IsValid(tag) {
 		return "", "", false
 	}
-	if !strings.HasPrefix(url, urlPrefix) || strings.ContainsFunc(url, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+	if !strings.HasPrefix(url, urlPrefix) || strings.ContainsFunc(url, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 		url = fallbackURL
 	}
 	return strings.TrimPrefix(tag, "v"), url, true

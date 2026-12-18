@@ -85,7 +85,7 @@ func (a *app) cmdVersion(ctx context.Context, args []string) int {
 		return 0
 	}
 	// A falha da consulta não muda o código de saída: vira aviso.
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	info, err := a.env.Update.Check(cctx, buildinfo.Version)
 	rep := newReport("version", "")
