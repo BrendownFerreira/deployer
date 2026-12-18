@@ -19,7 +19,7 @@ Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os n
 ## 3. Planejar, mostrar, enviar
 
 1. Rode sempre `deployer plan <alvo> --json` primeiro. O plano não altera nada.
-2. Mostre ao usuário, antes de qualquer envio: `delete` (arquivos que serão apagados), `remove_dir` (pastas que serão removidas; com `--mirror` inclui pastas vazias que não são do deployer), `drift` (arquivos alterados ou ausentes no destino por fora do deployer, que serão sobrescritos ou reenviados) e `untracked_overwritten` (arquivos do destino que o deployer não conhecia e serão sobrescritos). Os itens de `foreign` não são tocados, a menos que se use `--mirror`. Repasse também o que vier em `warnings`.
+2. Mostre ao usuário, antes de qualquer envio: `delete` (arquivos que serão apagados), `remove_dir` (pastas que serão removidas; com `--mirror` inclui pastas vazias que não são do deployer), `drift` (itens alterados no destino por fora do deployer: arquivos mudados ou ausentes, que serão reenviados, modos trocados à mão, que voltam por chmod, e pastas trocadas por symlink) e `untracked_overwritten` (arquivos do destino que o deployer não conhecia e serão sobrescritos). Os itens de `foreign` não são tocados, a menos que se use `--mirror`. Repasse também o que vier em `warnings`.
 3. Só depois, e com o usuário de acordo, rode `deployer push <alvo> --yes --json`. Sem `--yes` o push não roda em modo não interativo.
 4. Leia `result.failed`: se não estiver vazio, relate cada falha ao usuário.
 

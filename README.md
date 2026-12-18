@@ -54,7 +54,7 @@ The binaries are not code-signed. If macOS refuses a file you downloaded with a 
 
 ```powershell
 (Get-FileHash .\deployer_<version>_windows_amd64.zip -Algorithm SHA256).Hash.ToLower()   # compare with the line in checksums.txt
-Expand-Archive .\deployer_<version>_windows_amd64.zip -DestinationPath "$env:LOCALAPPDATA\Programs\deployer"
+Expand-Archive .\deployer_<version>_windows_amd64.zip -DestinationPath "$env:LOCALAPPDATA\Programs\deployer" -Force
 $bin  = "$env:LOCALAPPDATA\Programs\deployer"
 $path = [Environment]::GetEnvironmentVariable("Path", "User")
 if (($path -split ";") -notcontains $bin) { [Environment]::SetEnvironmentVariable("Path", "$path;$bin", "User") }
@@ -70,7 +70,7 @@ With Go 1.27.4 or newer:
 go install github.com/Br3n0k/deployer/cmd/deployer@latest
 ```
 
-The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it.
+The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it, and `deployer version --check` only prints the warning `consulta da última versão falhou: versão "dev" não é comparável` ("version \"dev\" cannot be compared") and exits 0.
 
 ## Quick start
 
@@ -84,13 +84,15 @@ deployer init
 
 This writes an example `deployer.json` (it refuses to overwrite an existing one unless you pass `--force`) with three sample targets: `prod` (SFTP), `hostinger` (FTP) and `nas` (local). Edit it: keep the targets you need, and set `host`, `user` and `path`. See [docs/examples](docs/examples) for Laravel, Node and static-site configs, and [docs/schema.md](docs/schema.md) for every field.
 
+The steps below use the `prod` target.
+
 **2. Provide secrets through the environment, never the file.**
 
 ```sh
-export HOSTINGER_FTP_PASS='...'      # PowerShell: $env:HOSTINGER_FTP_PASS = '...'
+export DEPLOY_KEY_PASS='...'      # PowerShell: $env:DEPLOY_KEY_PASS = '...'
 ```
 
-The config only holds the *name* of the variable (`"password_env": "HOSTINGER_FTP_PASS"`).
+The config only holds the *name* of the variable (`"passphrase_env": "DEPLOY_KEY_PASS"` for the key of `prod`; the `hostinger` target reads its password from `HOSTINGER_FTP_PASS` the same way). A key without a passphrase, or a key in the SSH agent, needs no variable.
 
 **3. Validate.**
 
@@ -99,7 +101,7 @@ $ deployer validate
 deployer.json é válido (3 alvo(s): hostinger, nas, prod)
 ```
 
-(`é válido (3 alvo(s): ...)` = "is valid (3 target(s): ...)".) An invalid file exits with code 2 and says which field is wrong; the schema is strict, so a typo in a field name is an error.
+(`é válido (3 alvo(s): ...)` = "is valid (3 target(s): ...)".) An invalid file exits with code 2 and says what is wrong; the schema is strict, so a typo in a field name is an error. Besides the schema, `validate` compiles every `exclude` pattern and permission rule of every target, so an invalid glob, a relative value in `defaults` or a `!` rule in `permissions` fails here and not only at `plan`. A `local` target whose `path` is the `source` folder, is inside it or contains it is also an error.
 
 **4. Plan.** Nothing is changed.
 
@@ -139,7 +141,7 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 
 | Situation | What happens |
 |---|---|
-| No TTY and no `--yes` | `push` fails (`push precisa de --yes quando não há terminal`) instead of waiting for an answer |
+| No TTY and no `--yes` | `push` fails (`push precisa de --yes quando não há terminal`) instead of waiting for an answer. Input redirected from `NUL` or `/dev/null` counts as no terminal |
 | `--json` and no `--yes` | `push` fails (`push --json precisa de --yes`), because with `--json` the plan is not printed for a human to confirm. This applies when there is something to apply; an empty plan ends before the question |
 | `--yes` | Applies without asking; use it in scripts and CI |
 
@@ -149,7 +151,7 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 
 `exclude` takes gitignore-style patterns relative to `source`: `dir/` matches folders, `*` and `**` work, `!pattern` re-includes. A target's `exclude` is added to the root one. Full rules are in [docs/schema.md](docs/schema.md#exclude-semantics).
 
-The rule that matters most: **an excluded path is neither uploaded nor ever deleted or overwritten on the server.** That is why `.env`, logs, caches and user uploads survive a deploy. `deployer.json` and `.git/` are always excluded. `deployer explain <path>` tells you whether a path is excluded, by which pattern, and what its final permission is.
+The rule that matters most: **an excluded path is neither uploaded nor ever deleted or overwritten on the server.** That is why `.env`, logs, caches and user uploads survive a deploy. Always excluded: `.git/`, the `deployer.json` at the root of `source` (a `deployer.json` in a subfolder is a normal file), and the config file given with `-c` when it lives inside `source`. `deployer explain <path>` tells you whether a path is excluded, by which pattern, and what its final permission is.
 
 ### Deletion only of what it owns
 
@@ -178,19 +180,19 @@ State is what lets the next deploy be incremental and safe. It is kept **outside
 | `ftp`, `local` (and `sftp` without a usable home) | On your machine: Windows `%LOCALAPPDATA%\deployer\state\`, macOS `~/Library/Application Support/deployer/state/`, Linux `$XDG_STATE_HOME/deployer/` (default `~/.local/state/deployer/`) |
 | any, with `state_dir` set | The `state_dir` folder, on the target |
 
-`plan` warns `estado guardado só nesta máquina` ("state stored only on this machine") when the state is local: another machine would see no history, treat the deploy as a first deploy (re-upload everything, delete nothing). To share one FTP target between several machines, set `state_dir` to a folder on the server **outside** the public root.
+`plan` warns `estado guardado só nesta máquina` ("state stored only on this machine") when the state is local: another machine would see no history, treat the deploy as a first deploy (re-upload everything, delete nothing unless `--mirror`). To share one FTP target between several machines, set `state_dir` to a folder on the server **outside** the public root.
 
-Each target gets its own `<target-id>` subfolder (a short hash of type, host, port and path). Inside: the last `keep` manifests (default 5, `manifest-<timestamp>.json`), `deploys.log` (one JSON line per deploy, last 200 kept) and a `lock` file that exists only during a push. A second `push` on the same target exits with code 3; a lock older than 30 minutes counts as abandoned and `plan` says so. `push --force-unlock` takes over a lock; use it only when you know the other push is dead.
+Each target gets its own `<target-id>` subfolder (a short hash of type, host, port, path and user, so two accounts on the same host and folder never share state). Inside: the last `keep` manifests (default 5, `manifest-<timestamp>.json`), `deploys.log` (one JSON line per deploy, last 200 kept) and a `lock` file that exists only during a push. A second `push` on the same target exits with code 3. A lock older than 30 minutes counts as abandoned: `plan` says so, and `push` takes it over by itself with the warning `assumindo lock anterior (...)` ("taking over the previous lock"). `push --force-unlock` is only needed for a younger lock; use it only when you know the other push is dead.
 
 A small hash cache for the source files lives in your user cache folder (`<cache>/deployer/hash-cache/`). It is disposable: deleting it only makes the next `plan` slower.
 
 ### Drift
 
-When a file `deployer` uploaded has changed or vanished on the server since, the plan lists it under **Divergências** and the next push overwrites it. SFTP and local targets compare size and modification time. FTP uses `MLSD`/`MDTM` when the server offers it; otherwise it compares **size only**, and `plan` warns (`a detecção de divergência neste alvo é só por tamanho (sem data de modificação)`).
+When a file `deployer` uploaded has changed or vanished on the server since, the plan lists it under **Divergências** and the next push overwrites it. The same list also holds a folder replaced by a symlink on the server, and an entry whose mode was changed by hand (the push sets it back). SFTP and local targets compare size and modification time. FTP uses the modification time only when the server offers `MLST`/`MLSD` (`MDTM` is not used); otherwise it compares **size only**, and `plan` warns (`a detecção de divergência neste alvo é só por tamanho (sem data de modificação)`).
 
 ### Safe uploads
 
-Each file is written as `<name>.deployer-tmp` and renamed into place, so a web server never serves half a file. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. Symlinks in the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
+Each file is written as `<name>.<random>.deployer-tmp` and renamed into place, so a web server never serves half a file. A temporary file left behind by an interrupted push is an orphan: `plan` warns `temporários órfãos no destino: <N>` ("orphan temporary files on the destination"), and every `push` deletes them before uploading, with or without `--mirror`. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. Symlinks in the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
 
 ## Targets and authentication
 
@@ -201,7 +203,7 @@ Credentials never go in `deployer.json`. The schema has no field for a password 
 Authentication is tried in this order:
 
 1. `key`: the private key in `deployer.json` (`~` is expanded). If the key is encrypted, its passphrase comes from the variable named by `passphrase_env`; if that variable is missing, the key is skipped with a warning.
-2. `DEPLOYER_SSH_KEY`: an environment variable holding the path of a private key.
+2. `DEPLOYER_SSH_KEY`: an environment variable holding the path of a private key. An encrypted key here also takes its passphrase from `passphrase_env`.
 3. The SSH agent: `SSH_AUTH_SOCK` on Linux and macOS, the OpenSSH Agent pipe on Windows.
 4. Default keys in `~/.ssh/`: `id_ed25519`, `id_ecdsa`, `id_rsa` (only those that need no passphrase).
 5. A password from the variable named by `password_env`.
@@ -214,7 +216,7 @@ With an agent or a default key, `host`, `user` and `path` are enough.
 host example.com não está no known_hosts (chave SHA256:...); confira a impressão digital e use --accept-new-host para confiar nele
 ```
 
-("host is not in known_hosts (key ...); check the fingerprint and use --accept-new-host to trust it"). Check the fingerprint with the server's owner, then run `deployer push <target> --accept-new-host` once; it records the key and carries on, like OpenSSH's `StrictHostKeyChecking=accept-new`. A *changed* key is always an error. There is no option that skips the check.
+("host is not in known_hosts (key ...); check the fingerprint and use --accept-new-host to trust it"). Check the fingerprint with the server's owner, then run `deployer push <target> --accept-new-host` once; it records the key and carries on, like OpenSSH's `StrictHostKeyChecking=accept-new`. `plan` has no `--accept-new-host`: to trust the host without pushing, run `deployer push <target> --dry-run --accept-new-host`, which records the key and only shows the plan. A *changed* key is always an error. There is no option that skips the check.
 
 ### FTP and FTPS
 
@@ -226,13 +228,15 @@ host example.com não está no known_hosts (chave SHA256:...); confira a impress
 
 A `port` in the config always wins over these defaults. With `"tls": "none"` the username, password and files cross the network in clear text, so every run prints the warning `tls none: usuário, senha e arquivos trafegam sem criptografia em <host:port>`. Use `none` only on a network you trust.
 
-FTP specifics: concurrency defaults to 4 (each worker has its own connection); change detection falls back to size-only when the server does not offer `MLST`/`MLSD` (see [Drift](#drift)); and permissions are applied with `SITE CHMOD`. If the server rejects `SITE CHMOD`, `deployer` stops trying for that target, continues the upload, and warns once (`SITE CHMOD recusado pelo servidor (<code>): as permissões não serão aplicadas neste alvo`).
+FTP specifics: concurrency defaults to 4 (each worker has its own connection); change detection falls back to size-only when the server does not offer `MLST`/`MLSD` (see [Drift](#drift)); and permissions are applied with `SITE CHMOD`. If the server rejects `SITE CHMOD`, `deployer` stops trying for that target, continues the upload, and warns once (`SITE CHMOD recusado pelo servidor (<code>): as permissões não serão aplicadas neste alvo`). The modes that were not applied are not recorded as applied, so the next push tries them again.
 
 The FTP root is usually the web root itself, so state is never written to an FTP server unless you set `state_dir` to a folder outside it.
 
 ### Local
 
 `"type": "local"` copies to a folder on this machine or a mounted/network path (for example `//nas/sites/app` or `D:\sites\app`). No credentials are involved. On Windows there are no Unix permission bits, so permission rules are not applied there.
+
+The `path` of a local target must not be the `source` folder, sit inside it, or contain it (a target inside the source would grow by one level on every push; one that contains it would be wiped by `--mirror`). `deployer` refuses such a config with exit code 2. On Windows and macOS the comparison ignores letter case.
 
 ## Permissions
 
@@ -260,7 +264,7 @@ Unix modes on the server are set by `permissions`, never by the source files (Wi
 Use `deployer explain <path>` (add `--target <name>` to include that target's rules) to see the rule chain that produced a mode:
 
 ```console
-$ deployer explain css/ --target demo
+$ deployer explain css/ --target prod
 css
   incluído
   permissão:
@@ -269,6 +273,22 @@ css
 ```
 
 (`incluído` = "included"; `permissão` = "permission"; `modo final` = "final mode".)
+
+## Troubleshooting
+
+| Symptom | What it means |
+|---|---|
+| `aviso: manifesto <file>: ...; tratado como primeiro deploy` | The newest manifest of the target cannot be read (for example a truncated file). It is ignored with this warning and the plan is a first deploy: everything is re-uploaded and nothing is deleted unless you pass `--mirror`. The next push writes a new manifest |
+| `aviso: lock abandonado (...)` on `plan` | A push died more than 30 minutes ago. The next `push` takes the lock over by itself |
+| `aviso: temporários órfãos no destino: <N>` | An earlier push was interrupted mid-upload. The next `push` deletes those files |
+| exit code 3 | Another push is running on the target; the message says which machine and since when |
+
+## Known limitations
+
+- **Case-only renames on case-sensitive servers.** Renaming `Foo.txt` to `foo.txt` uploads `foo.txt` but never deletes `Foo.txt`, because on a case-insensitive destination (Windows, macOS, many FTP servers) both names are the same file and deleting one would delete the other. On a Linux server the old name stays; delete it by hand.
+- **SFTP account without a writable home.** By default the state of an SFTP target lives in the login's home (`~/.local/state/deployer/`). On a chrooted account whose home cannot be written, set `state_dir` to a folder the account can write.
+- **No I/O timeout on FTP transfers.** A server that stops answering mid-transfer can hang a push. Press Ctrl-C twice to exit; the lock left behind counts as abandoned after 30 minutes and the next push takes it over.
+- **`push --json` needs `--yes`.** Without it, `push --json` exits 1 whenever there is something to apply, because the plan is not shown for a person to confirm.
 
 ## Using with agents
 
@@ -281,7 +301,7 @@ deployer skill install --project       # the skills folder of the current projec
 deployer skill show                    # print the guide to stdout instead
 ```
 
-`--dir` and `--project` cannot be combined. Installing again overwrites only that one file. The installed file records the `deployer` version that wrote it; when the binary is newer than the guide installed in the default folder, commands warn (`skill do deployer desatualizada (v<x>); rode: deployer skill install`, "deployer skill is out of date; run: ...") and tell you to install again. The same file is also published as `SKILL.md` on each release.
+`--dir` and `--project` cannot be combined. Installing again overwrites only that one file. The installed file records the `deployer` version that wrote it; when the binary is newer than the guide installed in the default folder, commands warn (`skill do deployer desatualizada (v<x>); rode: deployer skill install`, "deployer skill is out of date; run: ...") and tell you to install again. The same file, stamped with that release's version, is also published as `SKILL.md` on each release.
 
 For agents and scripts, the useful parts are `--json` and the exit codes. See [docs/json-output.md](docs/json-output.md).
 

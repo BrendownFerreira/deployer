@@ -18,3 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - JSON Schema for `deployer.json`, and example configs for Laravel, Node and static sites.
 - Multi-platform release archives (Windows, Linux, macOS; amd64 and arm64) with `checksums.txt`.
 - Documentation: README, config reference and `--json` reference.
+- `validate` also compiles the `exclude` patterns and permission rules of every target.
+- Orphan `*.deployer-tmp` files left on the destination by an interrupted push are reported and deleted by the next push, with or without `--mirror`.
+- Gitignore details in `exclude`: `#` comments, trailing-space trimming and a bare `**`.
+- Safety checks: a `local` target that equals, contains or is inside `source` is a configuration error; the config file given with `-c` is never uploaded; a rename that only changes letter case never deletes the uploaded file; the state of a target is keyed by type, host, port, path and user.
+- An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
+- The release `SKILL.md` carries the release version.

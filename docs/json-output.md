@@ -17,9 +17,9 @@ Every command except `skill` accepts `--json`, but not all of them write the obj
 | `explain <path>` | Only when it fails. On success it prints text |
 | `version --check` | Always; carries `update` and `version`. A failed check is a warning, not an error |
 | `version` (without `--check`) | Never: prints the version as text |
-| `skill install`, `skill show` | Never: `--json` is not an option of `skill` |
+| `skill install`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
 
-A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2.
+A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2. This includes `skill install --json` and `skill show --json`, whose `command` is `skill install` / `skill show`.
 
 ## Shape
 
@@ -56,13 +56,13 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 
 | Field | Type | Meaning |
 |---|---|---|
-| `first_deploy` | boolean | No earlier manifest exists for this target: everything in the source is uploaded and nothing is deleted |
+| `first_deploy` | boolean | No earlier manifest exists for this target (or the newest one cannot be read, which is also a warning): everything in the source is uploaded and nothing is deleted unless `--mirror` |
 | `mkdir` | string[] | Folders to create, shallowest first |
 | `upload` | string[] | Files to upload |
 | `chmod` | object[] | `{ "path": "storage/app", "mode": "0775" }`: entries whose mode must change without being re-uploaded. `mode` is four octal digits |
 | `delete` | string[] | Files (and symlinks) to delete. With `--mirror` this also holds the foreign files |
 | `remove_dir` | string[] | Folders to remove once empty, deepest first |
-| `drift` | string[] | Files `deployer` uploaded earlier that changed or vanished on the destination since. They will be overwritten or re-uploaded |
+| `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (re-uploaded), modes changed by hand (set back by a `chmod`), and folders replaced by a symlink |
 | `foreign` | string[] | On the destination, not excluded, unknown to the last manifest. They are not touched. With `--mirror` they move to `delete` and this list is empty |
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
 
