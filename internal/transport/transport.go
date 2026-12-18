@@ -48,6 +48,12 @@ type Transport interface {
 	Close() error
 }
 
+// Runner executa um comando no destino. err é só falha de transporte;
+// código de saída diferente de 0 vem em exit, com err == nil.
+type Runner interface {
+	Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (exit int, err error)
+}
+
 var ErrUnsupported = errors.New("unsupported")
 
 // IsTemp diz se o nome (ou caminho) é um temporário de Write: <nome>.<hex ou dígitos>.deployer-tmp.
