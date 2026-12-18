@@ -167,6 +167,18 @@ On an SFTP target a deploy rarely ends at the upload: the service must restart, 
 
 Hooks run arbitrary commands with the SSH user's rights. Read the commands in `plan` before every `push`, and do not add them to a config you do not trust. Values expanded inside hooks are shown as `***` in the command output.
 
+### Trust
+
+A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `source` outside the config's folder (symlinks resolved), or a `local` target whose `path` is outside that folder.
+
+- `plan` and `push` (also with `--dry-run`) ask `Confiar neste deployer.json? [s/N]` before connecting or running anything. The summary shows the raw text of the config (variables are not expanded) and, for `files`, the local origin, which is shown nowhere else. `--yes` does not count as trust.
+- Without a terminal, or with `--json`, they fail with exit 2: `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"`.
+- `deployer trust [-c file] [--json]` records trust without asking: running it is the decision. On a config that is not sensitive it prints `nada a confiar` and records nothing. With `--json` it prints `{format, command, config, sha256, sensitive}`.
+- Trust is kept in `trust.json` in the state folder, per absolute path, with the sha256 of the whole file (CRLF normalized). Any edit asks again.
+- In CI, run `deployer trust` before `push` (the pipeline's own checkout is the config you reviewed).
+- `validate` and `explain` never ask. Treat a third-party `deployer.json` like a script: read it before you trust it.
+- Upgrading from v0.1.0: configs that use these features ask for trust once.
+
 ## How it works
 
 ### Excluding files

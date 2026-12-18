@@ -15,6 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `deploys.log` lines carry `hooks` and `hooks_ok`; `ok` also requires `hooks_ok`.
 - Example config `docs/examples/node-hooks.json`, and a rule in the agent guide: read `plan.hooks` before `push`, never add hooks or `files` unasked.
 
+- `deployer trust [-c file] [--json]`: records trust in the current `deployer.json`. `plan` and `push` ask `Confiar neste deployer.json? [s/N]` first when the config is sensitive (hooks, `files`, `${VAR}` in `source` or target fields, `password_env`, `source` or a `local` path outside the config folder); without a terminal or with `--json` they fail with exit 2. Trust is stored per path with the sha256 of the file in `trust.json` in the state folder. See `docs/design-trust.md`.
+
+### Changed
+
+- Configs that use hooks, `files`, `${VAR}`, `password_env` or paths outside the config folder now ask for trust once (and again after each edit); CI must run `deployer trust` before `push`. `--yes` does not replace trust.
+- `config.Load` rejects duplicate JSON keys at any level (configuration error, exit 2). This affects every command, `validate` included.
+
 ### Notes
 
 - Downgrading to v0.1.0 after using `files` is unsafe: v0.1.0 ignores the `files` flag in the manifest, so any `push` with v0.1.0 deletes those destinations (with or without `--mirror`).

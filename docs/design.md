@@ -203,6 +203,7 @@ Para não recalcular hashes de projetos grandes a cada `plan`, a origem guarda e
 |---|---|
 | `deployer init` | Cria um `deployer.json` de exemplo com `$schema` |
 | `deployer validate` | Valida o `deployer.json` contra o schema |
+| `deployer trust` | Grava a confiança no `deployer.json` atual, sem perguntar ([design-trust.md](design-trust.md)) |
 | `deployer plan <alvo>` | Calcula e mostra o que seria enviado, apagado e o que divergiu. Não altera nada |
 | `deployer push <alvo>` | Calcula, mostra o plano, pede confirmação e aplica |
 | `deployer explain <caminho>` | Mostra exclusão e permissão final de um caminho, com as regras que decidiram (§5.4) |
