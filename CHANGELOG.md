@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.3] - 2026-12-18
+
+### Fixed
+
+- `hooks.remote.before` failed on every first deploy: the command runs as `cd <path> || exit 1; ...` and `path` did not exist yet. `push` now creates `path` before the first remote hook (`plan` and `--dry-run` still create nothing).
+
 ## [0.2.0-beta.2] - 2026-12-18
 
 ### Added
@@ -57,6 +63,7 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0-beta.3]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.1
 [0.1.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.1.0

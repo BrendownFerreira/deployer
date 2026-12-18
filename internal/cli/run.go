@@ -462,6 +462,13 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	if useHooks {
+		// o hook remoto roda com "cd <path> || exit 1": no 1º deploy o path ainda não existe (o envio o criaria)
+		if rex != nil {
+			if err := t.Mkdir(ctx, tg.Path); err != nil {
+				writeLog(false)
+				return errors.Join(fmt.Errorf("não consegui criar o path antes dos hooks remotos: %w", err), saveErr)
+			}
+		}
 		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
 			writeLog(false)
 			return errors.Join(err, saveErr)

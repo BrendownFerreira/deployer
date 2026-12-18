@@ -24,6 +24,7 @@ type fakeRunner struct {
 	codes    map[string]int // por trecho do comando
 	echo     bool
 	exists   map[string]bool // a.txt existia no destino quando o comando rodou
+	dstDir   map[string]bool // a pasta do destino existia quando o comando rodou
 	failPath string          // Write de um caminho com este sufixo falha
 	warns    []string
 }
@@ -41,6 +42,8 @@ func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (in
 	f.cmds = append(f.cmds, cmd)
 	_, err := os.Stat(filepath.Join(filepath.FromSlash(f.dst), "a.txt"))
 	f.exists[cmd] = err == nil
+	fi, err := os.Stat(filepath.FromSlash(f.dst))
+	f.dstDir[cmd] = err == nil && fi.IsDir()
 	if f.echo {
 		io.WriteString(stdout, "recebi: "+cmd+"\n")
 	}
@@ -53,7 +56,7 @@ func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (in
 }
 
 func newFake(f fx) *fakeRunner {
-	return &fakeRunner{Transport: local.New(8), dst: f.dst, codes: map[string]int{}, exists: map[string]bool{}}
+	return &fakeRunner{Transport: local.New(8), dst: f.dst, codes: map[string]int{}, exists: map[string]bool{}, dstDir: map[string]bool{}}
 }
 
 func runHk(t *testing.T, env Env, args ...string) (int, string, string) {
@@ -99,6 +102,38 @@ func TestHookOrder(t *testing.T) {
 	rb, ra := "cd '"+f.dst+"' || exit 1; rb", "cd '"+f.dst+"' || exit 1; ra"
 	if !slices.Equal(fk.cmds, []string{rb, ra}) || fk.exists[rb] || !fk.exists[ra] {
 		t.Fatalf("remotos %q, a.txt existia: %v", fk.cmds, fk.exists)
+	}
+}
+
+// No 1º deploy o path ainda não existe; o hook roda com "cd <path> || exit 1", então o push cria a pasta antes.
+func TestRemoteBeforeFirstDeployCreatesPath(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"rb"}}})
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	if len(fk.cmds) != 1 || !fk.dstDir[fk.cmds[0]] {
+		t.Fatalf("cmds %q, pasta existia: %v", fk.cmds, fk.dstDir)
+	}
+	if _, err := os.Stat(f.dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanCreatesNoPath(t *testing.T) {
+	f, _, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"rb"}}})
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--dry-run", "--yes"}} {
+		if code, _, errs := runHk(t, env, append(args, "-c", f.cfg)...); code != 0 {
+			t.Fatalf("%v: código %d, stderr: %s", args, code, errs)
+		}
+		if _, err := os.Stat(f.dst); !os.IsNotExist(err) {
+			t.Fatalf("%v criou o path: %v", args, err)
+		}
 	}
 }
 

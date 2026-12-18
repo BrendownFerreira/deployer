@@ -131,7 +131,7 @@ Isso desfaz dois não-objetivos da v1 (design.md §2): "executar comandos no rem
 
 ### 5.3 Execução dos comandos
 
-- **Remoto**: uma sessão SSH nova por comando, na mesma conexão da transferência. O comando enviado é `cd <path> || exit 1; <comando>` (o `exit` impede que um `;`, `||` ou quebra de linha no comando rode na home do usuário quando o `path` ainda não existe), com `path` entre aspas simples para o shell (aspas simples internas escapadas). Roda no shell de login do usuário. Sem pseudo-terminal.
+- **Remoto**: uma sessão SSH nova por comando, na mesma conexão da transferência. O comando enviado é `cd <path> || exit 1; <comando>` (o `exit` impede que um `;`, `||` ou quebra de linha no comando rode na home do usuário quando o `path` ainda não existe), com `path` entre aspas simples para o shell (aspas simples internas escapadas). Roda no shell de login do usuário. Sem pseudo-terminal. Antes do primeiro hook remoto, o `push` cria o `path` se ele ainda não existe (o envio o criaria de qualquer jeito); sem isso, o `remote.before` falhava em todo primeiro deploy. `plan` e `--dry-run` não criam nada.
 - **Local**: Linux e macOS usam `sh -c <comando>`; Windows usa `cmd /S /C "<comando>"`. A pasta de trabalho é a do `deployer.json`. O ambiente é o do processo do deployer.
 - **Ordem**: um comando por vez, na ordem da lista. O código de saída diferente de 0 para a lista: os comandos seguintes da fase não rodam.
 - **Saída do comando**: no modo texto, stdout e stderr do comando vão para o stderr do deployer, em tempo real, precedidos de uma linha `> [remoto] <comando>` ou `> [local] <comando>`. Com `--json`, a saída é capturada e vai para `result.hooks` (§5.5), com o fim de cada saída limitado a 64 KiB.
