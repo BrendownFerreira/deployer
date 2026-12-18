@@ -60,6 +60,22 @@
         }
       }
     },
+    "hookList": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "before": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "after": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "local": { "$ref": "#/$defs/hookList" },
+        "remote": { "$ref": "#/$defs/hookList" }
+      }
+    },
     "target": {
       "type": "object",
       "additionalProperties": false,
@@ -77,14 +93,31 @@
         "keep": { "type": "integer", "minimum": 1 },
         "concurrency": { "type": "integer", "minimum": 1 },
         "exclude": { "$ref": "#/$defs/exclude" },
-        "permissions": { "$ref": "#/$defs/permissions" }
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "hooks": { "$ref": "#/$defs/hooks" },
+        "files": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
       },
       "required": ["type", "path"],
-      "if": {
-        "properties": { "type": { "enum": ["sftp", "ftp"] } },
-        "required": ["type"]
-      },
-      "then": { "required": ["host", "user"] }
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "enum": ["sftp", "ftp"] } },
+            "required": ["type"]
+          },
+          "then": { "required": ["host", "user"] }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "sftp" } },
+            "required": ["type"]
+          },
+          "else": { "properties": { "hooks": { "properties": { "remote": false } } } }
+        }
+      ]
     }
   }
 }

@@ -54,6 +54,23 @@ type Target struct {
 	Concurrency   int    `json:"concurrency"`
 	Exclude       []string
 	Permissions   *Permissions
+	Hooks         Hooks             `json:"hooks"`
+	Files         map[string]string `json:"files"`
+}
+
+// HookList são comandos executados antes e depois do envio.
+type HookList struct {
+	Before []string `json:"before"`
+	After  []string `json:"after"`
+}
+
+type Hooks struct {
+	Local  HookList `json:"local"`
+	Remote HookList `json:"remote"`
+}
+
+func (h Hooks) Empty() bool {
+	return len(h.Local.Before)+len(h.Local.After)+len(h.Remote.Before)+len(h.Remote.After) == 0
 }
 
 type Config struct {
@@ -164,6 +181,11 @@ func Load(path string) (*Config, error) {
 	for name, t := range c.Targets {
 		t.Name = name
 		applyDefaults(t)
+		for k := range t.Files {
+			if !validDest(k) {
+				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
+			}
+		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.resolve(t.Path), c.resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
@@ -173,6 +195,19 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// validDest aceita só caminho relativo ao path do alvo, com "/", sem segmentos vazios nem "..".
+func validDest(k string) bool {
+	if k == "" || k[0] == '/' || strings.ContainsRune(k, '\\') || (len(k) > 1 && k[1] == ':') || strings.HasSuffix(k, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(k, "/") {
+		if seg == "" || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
