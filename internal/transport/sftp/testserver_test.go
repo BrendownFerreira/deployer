@@ -23,9 +23,10 @@ type srvOpts struct {
 	password  string
 	keys      []ssh.PublicKey
 	realFS    string
-	ecdsa     bool                   // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
-	ecdsaOnly bool                   // só chave de host ECDSA
-	onCmd     func(r *psftp.Request) // observa pedidos de escrita/atributos (InMem)
+	ecdsa     bool                         // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
+	ecdsaOnly bool                         // só chave de host ECDSA
+	onCmd     func(r *psftp.Request) error // observa pedidos de alteração (InMem); erro aborta o pedido
+	onAuth    func()                       // chamado a cada tentativa de senha
 }
 
 type testServer struct {
@@ -84,6 +85,9 @@ func startServer(t *testing.T, o srvOpts) *testServer {
 	}
 	if o.password != "" {
 		cfg.PasswordCallback = func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			if o.onAuth != nil {
+				o.onAuth()
+			}
 			if string(pw) == o.password {
 				return nil, nil
 			}
@@ -174,15 +178,19 @@ func knownHostsFor(t *testing.T, s *testServer) string {
 // hookCmd observa cada pedido de alteração antes de repassá-lo ao handler em memória.
 type hookCmd struct {
 	psftp.FileCmder
-	on func(*psftp.Request)
+	on func(*psftp.Request) error
 }
 
 func (h hookCmd) Filecmd(r *psftp.Request) error {
-	h.on(r)
+	if err := h.on(r); err != nil {
+		return err
+	}
 	return h.FileCmder.Filecmd(r)
 }
 
 func (h hookCmd) PosixRename(r *psftp.Request) error {
-	h.on(r)
+	if err := h.on(r); err != nil {
+		return err
+	}
 	return h.FileCmder.(psftp.PosixRenameFileCmder).PosixRename(r)
 }

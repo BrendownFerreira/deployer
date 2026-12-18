@@ -427,7 +427,7 @@ func TestWriteTempIsPrivateUntilContentIsIn(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []call
-	hook := func(r *psftp.Request) {
+	hook := func(r *psftp.Request) error {
 		mu.Lock()
 		defer mu.Unlock()
 		c := call{method: r.Method, path: r.Filepath}
@@ -435,6 +435,7 @@ func TestWriteTempIsPrivateUntilContentIsIn(t *testing.T) {
 			c.mode, c.hasMode = r.Attributes().Mode&0o7777, true
 		}
 		calls = append(calls, c)
+		return nil
 	}
 	for _, tc := range []struct {
 		name  string
@@ -493,4 +494,74 @@ func TestDialCancelledDuringHandshake(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// Regressão: o retry de tipo de chave não pode disfarçar outra falha de "chave não confere".
+func TestRetryFailureAfterKeyAcceptedIsNotMismatch(t *testing.T) {
+	s := startServer(t, srvOpts{password: "pw", ecdsa: true})
+	op, _ := env(t, s, map[string]string{"PW": "errada"})
+	tg := target(s)
+	tg.PasswordEnv = "PW"
+	_, err := Dial(bg, tg, op)
+	var ke *knownhosts.KeyError
+	if err == nil || errors.As(err, &ke) || !strings.Contains(err.Error(), "unable to authenticate") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCancelOnRetryPathKeepsContextError(t *testing.T) {
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	// o cancelamento acontece na senha, que só é pedida na segunda tentativa (a do retry)
+	s := startServer(t, srvOpts{password: "pw", ecdsa: true, onAuth: cancel})
+	op, _ := env(t, s, map[string]string{"PW": "pw"})
+	tg := target(s)
+	tg.PasswordEnv = "PW"
+	if _, err := Dial(ctx, tg, op); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDuplicateSignersAreOfferedOnce(t *testing.T) {
+	a, _ := newSigner(t)
+	b, _ := newSigner(t)
+	// o servidor guarda em cache o resultado da mesma chave, então a contagem se prova na lista
+	ag := agent.NewKeyring()
+	_, privA := newSigner(t)
+	if err := ag.Add(agent.AddedKey{PrivateKey: privA}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := signerList([]ssh.Signer{a, a}, ag, []ssh.Signer{b, a})()
+	if err != nil || len(got) != 3 { // a, chave do agente, b
+		t.Fatalf("len = %d, %v", len(got), err)
+	}
+}
+
+func TestRestrictIsBestEffortOnlyForServerDefaultMode(t *testing.T) {
+	refuse := func(r *psftp.Request) error {
+		if r.Method == "Setstat" {
+			return errors.New("recusado")
+		}
+		return nil
+	}
+	t.Run("mode 0 segue com o padrão do servidor", func(t *testing.T) {
+		tr, _ := passwordTransport(t, srvOpts{onCmd: refuse})
+		defer tr.Close()
+		if err := tr.Write(bg, "/a", strings.NewReader("x"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if i, err := tr.Stat(bg, "/a"); err != nil || i.Size != 1 {
+			t.Fatalf("Stat = %+v, %v", i, err)
+		}
+	})
+	t.Run("mode explícito é erro e não deixa temporário", func(t *testing.T) {
+		tr, _ := passwordTransport(t, srvOpts{onCmd: refuse})
+		defer tr.Close()
+		if err := tr.Write(bg, "/a", strings.NewReader("x"), 0o640); err == nil {
+			t.Fatal("deveria falhar")
+		}
+		if infos, err := tr.List(bg, "/", nil); err != nil || len(infos) != 0 {
+			t.Fatalf("sobrou %v, %v", infos, err)
+		}
+	})
 }

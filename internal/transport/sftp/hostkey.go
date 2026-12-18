@@ -26,8 +26,9 @@ type hostKeyChecker struct {
 	accept bool
 	check  ssh.HostKeyCallback // nil: arquivo inexistente, todo host é desconhecido
 
-	mu    sync.Mutex
-	algos []string // tipos de chave que o known_hosts tem para o host, quando o servidor ofereceu outro tipo
+	mu       sync.Mutex
+	algos    []string // tipos de chave que o known_hosts tem para o host, quando o servidor ofereceu outro tipo
+	verified bool     // alguma chamada aceitou a chave (conhecida, ou nova com accept)
 }
 
 func newHostKeyChecker(path string, accept bool) (*hostKeyChecker, error) {
@@ -48,6 +49,22 @@ func newHostKeyChecker(path string, accept bool) (*hostKeyChecker, error) {
 }
 
 func (h *hostKeyChecker) callback(hostname string, remote net.Addr, key ssh.PublicKey) error {
+	err := h.verify(hostname, remote, key)
+	if err == nil {
+		h.mu.Lock()
+		h.verified = true
+		h.mu.Unlock()
+	}
+	return err
+}
+
+func (h *hostKeyChecker) isVerified() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.verified
+}
+
+func (h *hostKeyChecker) verify(hostname string, remote net.Addr, key ssh.PublicKey) error {
 	var err error = &knownhosts.KeyError{}
 	if h.check != nil {
 		if err = h.check(hostname, remote, key); err == nil {

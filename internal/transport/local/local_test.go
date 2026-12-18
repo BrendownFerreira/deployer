@@ -46,7 +46,8 @@ func TestModeKeepsSpecialBits(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	tr := New(1)
-	for _, m := range []uint32{0o2775, 0o1777, 0o4755} {
+	// sticky em arquivo comum é recusado no macOS/BSD: fica no teste de pasta
+	for _, m := range []uint32{0o2775, 0o4755} {
 		p := filepath.ToSlash(filepath.Join(dir, "f"))
 		if err := tr.Write(ctx, p, strings.NewReader("x"), m); err != nil {
 			t.Fatal(err)
@@ -63,5 +64,23 @@ func TestModeKeepsSpecialBits(t *testing.T) {
 		if i, err := tr.Stat(ctx, p); err != nil || i.Mode != m {
 			t.Fatalf("Chmod %o: Stat = %o, %v", m, i.Mode, err)
 		}
+	}
+}
+
+func TestStickyDirKeepsSpecialBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sem bits de modo no Windows")
+	}
+	ctx := context.Background()
+	d := filepath.ToSlash(filepath.Join(t.TempDir(), "d"))
+	tr := New(1)
+	if err := tr.Mkdir(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Chmod(ctx, d, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	if i, err := tr.Stat(ctx, d); err != nil || !i.Dir || i.Mode != 0o1777 {
+		t.Fatalf("Stat = %o, %v", i.Mode, err)
 	}
 }

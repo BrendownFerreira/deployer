@@ -84,9 +84,10 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		// known_hosts tem outro tipo de chave para este host: pede esse tipo e verifica de novo.
 		cfg.HostKeyAlgorithms = algos
 		first := err
-		if cl, err = connect(ctx, addr, cfg); err != nil {
-			// não perde o motivo original ("chave não confere"); o erro do retry é só detalhe.
-			err = fmt.Errorf("%w (nova tentativa com a chave conhecida: %v)", first, err)
+		if cl, err = connect(ctx, addr, cfg); err != nil && !hk.isVerified() {
+			// a chave nem chegou a ser aceita: não perde o "chave não confere" original.
+			// Se foi aceita, a falha é outra (senha, rede, ctx) e vale sozinha.
+			err = fmt.Errorf("%w (nova tentativa com a chave conhecida: %w)", first, err)
 		}
 	}
 	if err != nil {
@@ -252,22 +253,33 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 	}()
 	// Durante o envio o temporário fica 0600; o modo final só entra depois do conteúdo.
 	// Mode 0 = padrão do servidor: lê o modo que ele deu e o restaura no fim.
-	final := transport.FileMode(mode)
+	// Restringir é o melhor esforço: se o servidor recusar, só mode != 0 vira erro; com mode 0
+	// o servidor segue com o padrão dele (sem restringir não há o que restaurar).
+	final, canRestrict := transport.FileMode(mode), true
 	if mode == 0 {
 		fi, serr := f.Stat()
-		if err = serr; err != nil {
-			return err
+		if canRestrict = serr == nil; canRestrict {
+			final = fi.Mode()
 		}
-		final = fi.Mode()
 	}
-	if err = f.Chmod(0o600); err != nil {
-		return err
+	restricted := false
+	if canRestrict {
+		cerr := f.Chmod(0o600)
+		if cerr != nil {
+			cerr = s.c.Chmod(tmp, 0o600)
+		}
+		if cerr != nil && mode != 0 {
+			return cerr
+		}
+		restricted = cerr == nil
 	}
 	if _, err = io.Copy(f, ctxReader{ctx, r}); err != nil {
 		return err
 	}
-	if err = f.Chmod(final); err != nil {
-		return err
+	if restricted || mode != 0 {
+		if err = f.Chmod(final); err != nil {
+			return err
+		}
 	}
 	closed = true
 	if err = f.Close(); err != nil {

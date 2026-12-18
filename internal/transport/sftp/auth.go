@@ -60,15 +60,7 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 		}
 	}
 	if len(explicit)+len(defaults) > 0 || ag != nil {
-		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-			out := append([]ssh.Signer(nil), explicit...)
-			if ag != nil {
-				if s, aerr := ag.Signers(); aerr == nil { // agente vazio ou com erro não bloqueia o resto
-					out = append(out, s...)
-				}
-			}
-			return append(out, defaults...), nil
-		}))
+		methods = append(methods, ssh.PublicKeysCallback(signerList(explicit, ag, defaults)))
 	}
 	// 5: senha
 	if tg.PasswordEnv != "" {
@@ -101,4 +93,29 @@ func expandHome(p, home string) string {
 		return filepath.Join(home, p[1:])
 	}
 	return p
+}
+
+// signerList devolve as chaves a oferecer: explícitas, agente (erro ignorado), padrão.
+// Sem repetidas: cada oferta gasta uma tentativa do MaxAuthTries do servidor.
+func signerList(explicit []ssh.Signer, ag agent.Agent, defaults []ssh.Signer) func() ([]ssh.Signer, error) {
+	return func() ([]ssh.Signer, error) {
+		var out []ssh.Signer
+		seen := map[string]bool{}
+		add := func(ss []ssh.Signer) {
+			for _, s := range ss {
+				if k := string(s.PublicKey().Marshal()); !seen[k] {
+					seen[k] = true
+					out = append(out, s)
+				}
+			}
+		}
+		add(explicit)
+		if ag != nil {
+			if s, err := ag.Signers(); err == nil { // agente vazio ou com erro não bloqueia o resto
+				add(s)
+			}
+		}
+		add(defaults)
+		return out, nil
+	}
 }
