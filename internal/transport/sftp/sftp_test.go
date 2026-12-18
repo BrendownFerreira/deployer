@@ -661,7 +661,7 @@ func TestRemoteCdQuotesPath(t *testing.T) {
 	if _, err := ex(bg, "npm ci", io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if got != `cd '/srv/my app/it'\''s' && npm ci` {
+	if got != `cd '/srv/my app/it'\''s' || exit 1; npm ci` {
 		t.Fatal(got)
 	}
 }

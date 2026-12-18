@@ -62,7 +62,7 @@ func Local(dir string) Exec {
 // Remote executa via r, a partir de root.
 func Remote(r transport.Runner, root string) Exec {
 	return func(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
-		return r.Run(ctx, "cd "+Quote(root)+" && "+cmd, stdout, stderr)
+		return r.Run(ctx, "cd "+Quote(root)+" || exit 1; "+cmd, stdout, stderr)
 	}
 }
 
