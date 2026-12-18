@@ -72,6 +72,36 @@ go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
 
 The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it, and `deployer version --check` only prints the warning `consulta da última versão falhou: versão "dev" não é comparável` ("version \"dev\" cannot be compared") and exits 0.
 
+### Beta releases
+
+Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.1`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
+
+A specific beta with `go install` (reports its version as `dev`, as above):
+
+```sh
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.1
+```
+
+The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
+
+```sh
+tag=$(curl -fsSL https://api.github.com/repos/BrendownFerreira/deployer/releases | grep -m1 -o '"tag_name": *"v[^"]*-[^"]*"' | grep -o 'v[^"]*')
+echo "$tag"
+curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt"
+curl -fsSLO "https://github.com/BrendownFerreira/deployer/releases/download/$tag/deployer_${tag#v}_linux_amd64.tar.gz"
+```
+
+**Windows (PowerShell)**
+
+```powershell
+$tag = (Invoke-RestMethod https://api.github.com/repos/BrendownFerreira/deployer/releases | Where-Object prerelease | Select-Object -First 1).tag_name
+$zip = "deployer_$($tag.TrimStart('v'))_windows_amd64.zip"
+Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/$zip" -OutFile $zip
+Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt" -OutFile checksums.txt
+```
+
+Then check the hash and expand the zip as in [Download a release](#download-a-release). A beta binary does not warn about newer betas; once the stable release with the same number (`v0.2.0`) is out, the update notice shows it. To go back to stable, install the latest release again; read the [CHANGELOG](CHANGELOG.md) notes first, since some changes (for example `files`) are unsafe to downgrade from.
+
 ## Quick start
 
 All commands run from the folder that holds `deployer.json` (use `-c <file>` for another path).

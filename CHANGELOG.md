@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.1] - 2026-12-18
+
+Pre-release: install it as shown in the README, [Beta releases](README.md#beta-releases).
+
 ### Added
 
 - `hooks` on a target: `local.before`, `local.after`, `remote.before` and `remote.after` command lists (`remote` on SFTP only). `plan` lists them and runs none; `push` shows them in the confirmation question. `push --no-hooks` skips them. An empty plan with remote hooks or `local.after` still runs them (unless `--no-hooks`).
@@ -47,4 +51,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.1
 [0.1.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.1.0
