@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -9,6 +10,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/plan"
 	"github.com/BrendownFerreira/deployer/internal/update"
@@ -43,6 +46,23 @@ type jsonPlan struct {
 	Foreign              []string    `json:"foreign"`
 	UntrackedOverwritten []string    `json:"untracked_overwritten"`
 	Files                []jsonFile  `json:"files"`
+	Hooks                jsonHooks   `json:"hooks"`
+}
+
+type jsonHookList struct {
+	Before []string `json:"before"`
+	After  []string `json:"after"`
+}
+
+// jsonHooks são os comandos crus do alvo (nunca os expandidos); as listas nunca são null.
+type jsonHooks struct {
+	Local  jsonHookList `json:"local"`
+	Remote jsonHookList `json:"remote"`
+}
+
+func newJSONHooks(h config.Hooks) jsonHooks {
+	l := func(x config.HookList) jsonHookList { return jsonHookList{nz(x.Before), nz(x.After)} }
+	return jsonHooks{l(h.Local), l(h.Remote)}
 }
 
 type jsonFile struct {
@@ -57,10 +77,11 @@ type jsonFailure struct {
 }
 
 type jsonResult struct {
-	Uploaded []string      `json:"uploaded"`
-	Deleted  []string      `json:"deleted"`
-	Chmodded []string      `json:"chmodded"`
-	Failed   []jsonFailure `json:"failed"`
+	Uploaded []string       `json:"uploaded"`
+	Deleted  []string       `json:"deleted"`
+	Chmodded []string       `json:"chmodded"`
+	Failed   []jsonFailure  `json:"failed"`
+	Hooks    []hooks.Result `json:"hooks"`
 }
 
 // nz troca nil por lista vazia, para o JSON nunca ter null onde o contrato diz lista.
@@ -84,7 +105,7 @@ func toJSONPlan(p plan.Plan, files map[string]string) *jsonPlan {
 		}
 		fl = append(fl, jsonFile{d, act})
 	}
-	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten), fl}
+	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten), fl, newJSONHooks(config.Hooks{})}
 }
 
 func (a *app) writeJSON(r *report) {
@@ -110,7 +131,13 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 	}
 }
 
-func (a *app) printPlan(target string, p plan.Plan, files []string, verbose bool) {
+// needsRun diz se o push tem algo a rodar mesmo com o plano vazio: hooks remotos e local.after.
+// local.before já rodou antes do plano e não conta.
+func needsRun(h config.Hooks) bool {
+	return len(h.Remote.Before)+len(h.Remote.After)+len(h.Local.After) > 0
+}
+
+func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Hooks, verbose bool) {
 	first := ""
 	if p.FirstDeploy {
 		first = " (primeiro deploy)"
@@ -139,7 +166,18 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, verbose bool
 			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(d))
 		}
 	}
-	if p.Empty() {
+	if !hk.Empty() {
+		fmt.Fprintln(a.out, "Comandos:")
+		for _, g := range []struct {
+			label string
+			cmds  []string
+		}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
+			for _, c := range g.cmds {
+				fmt.Fprintf(a.out, "  > %s: %s\n", g.label, esc(c))
+			}
+		}
+	}
+	if p.Empty() && !needsRun(hk) {
 		fmt.Fprintln(a.out, "Nada a fazer.")
 	}
 }
@@ -166,6 +204,35 @@ func esc(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// lineWriter junta a saída de um hook até o \n e a escreve em a.err sem segredos e sem controles de terminal.
+type lineWriter struct {
+	a   *app
+	buf []byte
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	l.buf = append(l.buf, p...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		l.emit(l.buf[:i])
+		l.buf = l.buf[i+1:]
+	}
+}
+
+func (l *lineWriter) emit(b []byte) {
+	fmt.Fprintln(l.a.err, esc(l.a.scrub(strings.TrimSuffix(string(b), "\r"))))
+}
+
+func (l *lineWriter) flush() {
+	if len(l.buf) > 0 {
+		l.emit(l.buf)
+		l.buf = nil
+	}
 }
 
 func (a *app) scrub(s string) string {

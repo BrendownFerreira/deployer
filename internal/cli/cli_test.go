@@ -425,7 +425,7 @@ func TestEscapeControlRunes(t *testing.T) {
 	// o plano mostrado antes de "Aplicar?" não pode carregar o ESC do destino
 	var out, errb bytes.Buffer
 	a := &app{out: &out, err: &errb}
-	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, nil, false)
+	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, nil, config.Hooks{}, false)
 	a.warn(newReport("plan", "x"), false, "aviso com \x1b[31m")
 	a.finish(newReport("plan", "x"), global{}, errors.New("erro com \x1b[31m"))
 	if s := out.String() + errb.String(); strings.ContainsFunc(strings.ReplaceAll(s, "\n", ""), unicode.IsControl) || !strings.Contains(s, `ok.txt\x1b[2K`) {

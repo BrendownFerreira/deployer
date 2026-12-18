@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/apply"
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
-	"github.com/BrendownFerreira/deployer/internal/connect"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
@@ -43,12 +44,12 @@ var errFailed = errors.New("falhas durante o envio")
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
-	cmd, target                                     string
-	yes, mirror, acceptNewHost, dryRun, forceUnlock bool
-	force, check                                    bool   // init --force, version --check
-	tname                                           string // explain --target
-	dir                                             string // skill install --dir
-	project                                         bool   // skill install --project
+	cmd, target                                              string
+	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks bool
+	force, check                                             bool   // init --force, version --check
+	tname                                                    string // explain --target
+	dir                                                      string // skill install --dir
+	project                                                  bool   // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -148,10 +149,54 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			a.secrets = append(a.secrets, a.env.Getenv(e))
 		}
 	}
+	a.secrets = append(a.secrets, tg.HookSecrets...)
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	m, r, err := compileRules(cfg, tg, o.config)
 	if err != nil {
 		return err
+	}
+
+	useHooks := o.cmd == "push" && !o.noHooks
+	hk := tg.Hooks // o que o plano mostra e o push executa
+	if o.noHooks {
+		hk = config.Hooks{}
+	}
+	var hres []hooks.Result
+	defer func() {
+		if len(hres) > 0 {
+			if rep.Result == nil {
+				rep.Result = newResult(apply.Result{})
+			}
+			rep.Result.Hooks = hres
+		}
+	}()
+	runHooks := func(ex hooks.Exec, where, phase string, shown, run []string) error {
+		if len(run) == 0 {
+			return nil
+		}
+		var out io.Writer = io.Discard
+		var lw *lineWriter
+		if !o.json {
+			lw = &lineWriter{a: a}
+			out = lw
+		}
+		res, err := hooks.RunPhase(ctx, ex, where, phase, shown, run, out, o.json)
+		if lw != nil {
+			lw.flush()
+		}
+		for i := range res {
+			res[i].Output = a.scrub(res[i].Output)
+		}
+		hres = append(hres, res...)
+		return err
+	}
+	if o.cmd == "plan" && len(tg.Hooks.Local.Before) > 0 {
+		warn("o plano não reflete o build: hooks.local.before só roda no push")
+	}
+	if useHooks {
+		if err := runHooks(hooks.Local(cfg.Dir), "local", "before", hk.Local.Before, tg.Run.Local.Before); err != nil {
+			return err
+		}
 	}
 
 	cacheFile := ""
@@ -169,7 +214,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 
-	t, err := connect.Open(ctx, tg, o.acceptNewHost)
+	t, err := a.env.Connect(ctx, tg, o.acceptNewHost)
 	if err != nil {
 		return err
 	}
@@ -278,16 +323,26 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
 	rep.Plan = toJSONPlan(p, fsrc)
+	rep.Plan.Hooks = newJSONHooks(hk)
 	if !o.json {
-		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), o.verbose)
+		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
 	}
-	if o.cmd == "plan" || p.Empty() {
+	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
 		if o.cmd == "push" {
 			removeOrphans()
 			rep.Result = newResult(apply.Result{})
 		}
 		transportWarnings()
 		return nil
+	}
+
+	var rex hooks.Exec
+	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After) > 0 {
+		rn, ok := t.(transport.Runner)
+		if !ok {
+			return fmt.Errorf("%w: hooks.remote exige um alvo que execute comandos (sftp)", config.ErrConfig)
+		}
+		rex = hooks.Remote(rn, tg.Path)
 	}
 
 	if !o.yes {
@@ -305,42 +360,65 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	removeOrphans()
-	progress := func(op, p string) {
-		if o.verbose && !o.json {
-			fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
+	if useHooks {
+		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
+			return err
 		}
 	}
-	ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-		Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
-	warn(ares.Warnings...)
-	transportWarnings()
-
-	res := a.buildResult(ares)
+	res := newResult(apply.Result{})
 	rep.Result = res
-	if !o.json {
-		fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
+	var saveErr error
+	sctx := context.WithoutCancel(ctx)
+	if !p.Empty() {
+		progress := func(op, p string) {
+			if o.verbose && !o.json {
+				fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
+			}
+		}
+		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
+			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
+		warn(ares.Warnings...)
+		transportWarnings()
+
+		res = a.buildResult(ares)
+		rep.Result = res
+		if !o.json {
+			fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
+		}
+
+		// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
+		host, _ := os.Hostname()
+		man.Hash, man.Origin = hashAlgo, host
+		if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
+			saveErr = fmt.Errorf("manifesto não gravado: %w", err)
+		}
 	}
 
-	// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
-	sctx := context.WithoutCancel(ctx)
-	host, _ := os.Hostname()
-	man.Hash, man.Origin = hashAlgo, host
-	var saveErr error
-	if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
-		saveErr = fmt.Errorf("manifesto não gravado: %w", err)
+	// Falha de envio ou de gravação do manifesto: os hooks after não rodam.
+	var hookErr error
+	if useHooks && len(res.Failed) == 0 && saveErr == nil {
+		if hookErr = runHooks(rex, "remote", "after", hk.Remote.After, tg.Run.Remote.After); hookErr == nil {
+			hookErr = runHooks(hooks.Local(cfg.Dir), "local", "after", hk.Local.After, tg.Run.Local.After)
+		}
 	}
-	line := struct {
-		Time     string `json:"time"`
-		Origin   string `json:"origin"`
-		Target   string `json:"target"`
-		Uploaded int    `json:"uploaded"`
-		Deleted  int    `json:"deleted"`
-		Chmodded int    `json:"chmodded"`
-		Failed   int    `json:"failed"`
-		OK       bool   `json:"ok"`
-	}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(res.Failed) == 0}
-	if err := state.AppendLog(sctx, loc, line); err != nil {
-		saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
+	if !p.Empty() || len(hres) > 0 {
+		host, _ := os.Hostname()
+		hooksOK := hookErr == nil
+		line := struct {
+			Time     string `json:"time"`
+			Origin   string `json:"origin"`
+			Target   string `json:"target"`
+			Uploaded int    `json:"uploaded"`
+			Deleted  int    `json:"deleted"`
+			Chmodded int    `json:"chmodded"`
+			Failed   int    `json:"failed"`
+			Hooks    int    `json:"hooks"`
+			HooksOK  bool   `json:"hooks_ok"`
+			OK       bool   `json:"ok"`
+		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
+		if err := state.AppendLog(sctx, loc, line); err != nil {
+			saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
+		}
 	}
 	if saveErr != nil {
 		return saveErr
@@ -348,7 +426,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if len(res.Failed) > 0 {
 		return errFailed
 	}
-	return nil
+	return hookErr
 }
 
 // buildResult monta o result do JSON e imprime cada falha em stderr, sem segredos.

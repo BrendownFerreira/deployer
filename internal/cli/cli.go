@@ -15,6 +15,9 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/connect"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/update"
 	"github.com/BrendownFerreira/deployer/skill"
 )
@@ -28,6 +31,8 @@ type Env struct {
 	// SkillDir é a raiz de skills conferida pelo aviso de skill desatualizada e usada por
 	// `skill install` sem --dir. Vazio = sem aviso (nenhuma leitura da pasta do usuário).
 	SkillDir string
+	// Connect abre o destino; nil = connect.Open. Os testes trocam por um transporte falso.
+	Connect func(ctx context.Context, tg *config.Target, acceptNewHost bool) (transport.Transport, error)
 }
 
 func (e Env) withDefaults() Env {
@@ -36,6 +41,9 @@ func (e Env) withDefaults() Env {
 	}
 	if e.Getenv == nil {
 		e.Getenv = os.Getenv
+	}
+	if e.Connect == nil {
+		e.Connect = connect.Open
 	}
 	if e.Now == nil {
 		e.Now = time.Now
@@ -64,7 +72,7 @@ comandos:
   init                 cria um deployer.json de exemplo (--force sobrescreve)
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
-  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock)
+  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks)
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
   skill install        instala a skill para agentes (--dir <raiz> ou --project)
@@ -142,6 +150,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
+		fs.BoolVar(&o.noHooks, "no-hooks", false, "não executa os hooks")
 	},
 	"explain": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)

@@ -1,0 +1,243 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
+)
+
+// fakeRunner é um transporte local que também executa comandos: grava cada um e devolve o código configurado.
+type fakeRunner struct {
+	transport.Transport
+	dst      string
+	cmds     []string
+	codes    map[string]int // por trecho do comando
+	echo     bool
+	exists   map[string]bool // a.txt existia no destino quando o comando rodou
+	failPath string          // Write de um caminho com este sufixo falha
+}
+
+func (f *fakeRunner) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
+	if f.failPath != "" && strings.Contains(p, f.failPath) {
+		return os.ErrPermission
+	}
+	return f.Transport.Write(ctx, p, r, mode)
+}
+
+func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (int, error) {
+	f.cmds = append(f.cmds, cmd)
+	_, err := os.Stat(filepath.Join(filepath.FromSlash(f.dst), "a.txt"))
+	f.exists[cmd] = err == nil
+	if f.echo {
+		io.WriteString(stdout, "recebi: "+cmd+"\n")
+	}
+	for k, c := range f.codes {
+		if strings.Contains(cmd, k) {
+			return c, nil
+		}
+	}
+	return 0, nil
+}
+
+func newFake(f fx) *fakeRunner {
+	return &fakeRunner{Transport: local.New(8), dst: f.dst, codes: map[string]int{}, exists: map[string]bool{}}
+}
+
+func runHk(t *testing.T, env Env, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	env.IsTTY, env.Getenv, env.Now = func() bool { return false }, os.Getenv, time.Now
+	code := MainEnv(args, strings.NewReader(""), &out, &errb, env)
+	return code, out.String(), errb.String()
+}
+
+// hooksFx monta um alvo sftp (a conexão é o fake) com os hooks dados.
+func hooksFx(t *testing.T, h map[string]any) (fx, *fakeRunner, Env) {
+	t.Helper()
+	f := setup(t, func(_ map[string]any, tg map[string]any) {
+		tg["type"], tg["host"], tg["user"], tg["hooks"] = "sftp", "h.example", "u", h
+	})
+	fk := newFake(f)
+	return f, fk, Env{Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) { return fk, nil }}
+}
+
+func lines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestHookOrder(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{
+		"local":  map[string]any{"before": []string{"echo lb>>order.txt"}, "after": []string{"echo la>>order.txt"}},
+		"remote": map[string]any{"before": []string{"rb"}, "after": []string{"ra"}},
+	})
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	b, _ := os.ReadFile(filepath.Join(f.src, "order.txt"))
+	if got := lines(string(b)); !slices.Equal(got, []string{"lb", "la"}) {
+		t.Fatalf("order.txt = %q", got)
+	}
+	rb, ra := "cd '"+f.dst+"' && rb", "cd '"+f.dst+"' && ra"
+	if !slices.Equal(fk.cmds, []string{rb, ra}) || fk.exists[rb] || !fk.exists[ra] {
+		t.Fatalf("remotos %q, a.txt existia: %v", fk.cmds, fk.exists)
+	}
+}
+
+func TestHooksRunOnEmptyPlan(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"restart"}}})
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	fk.cmds = nil
+	if code, _, errs := runHk(t, env, "push", "local", "-c", f.cfg); code != 1 || !strings.Contains(errs, "push precisa de --yes") {
+		t.Fatalf("sem --yes: %d %s", code, errs)
+	}
+	code, out, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 0 || strings.Contains(out, "Nada a fazer.") || len(fk.cmds) != 1 || !strings.HasSuffix(fk.cmds[0], "restart") {
+		t.Fatalf("código %d cmds %q\n%s\n%s", code, fk.cmds, out, errs)
+	}
+}
+
+func TestEmptyPlanOnlyLocalBefore(t *testing.T) {
+	f, _, env := hooksFx(t, map[string]any{"local": map[string]any{"before": []string{"echo x"}}})
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	code, out, errs := runHk(t, env, "push", "local", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "Nada a fazer.") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+func TestRemoteBeforeFailureSendsNothing(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"rb"}, "after": []string{"ra"}}})
+	fk.codes["rb"] = 1
+	if code, _, _ := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 1 {
+		t.Fatalf("código %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "a.txt")); err == nil {
+		t.Fatal("enviou apesar do before")
+	}
+	if len(fk.cmds) != 1 {
+		t.Fatalf("cmds %q", fk.cmds)
+	}
+}
+
+func TestRemoteAfterFailure(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{
+		"local":  map[string]any{"after": []string{"echo la>>order.txt"}},
+		"remote": map[string]any{"after": []string{"a1", "a2"}},
+	})
+	fk.codes["a1"] = 4
+	code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 1 || !strings.Contains(errs, "a1") || !strings.Contains(errs, "(saída 4)") {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "a.txt")); err != nil {
+		t.Fatal("a.txt devia estar no destino")
+	}
+	if len(fk.cmds) != 1 {
+		t.Fatalf("cmds %q", fk.cmds)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "order.txt")); err == nil {
+		t.Fatal("local.after rodou")
+	}
+	logs, _ := filepath.Glob(filepath.Join(f.stateDir, "*", "deploys.log"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	b, _ := os.ReadFile(logs[0])
+	last := lines(string(b))
+	if l := last[len(last)-1]; !strings.Contains(l, `"hooks_ok":false`) || !strings.Contains(l, `"ok":false`) {
+		t.Fatalf("log: %s", l)
+	}
+}
+
+func TestUploadFailureSkipsAfterHooks(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"ra"}}})
+	fk.failPath = "a.txt"
+	if code, _, _ := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 1 {
+		t.Fatalf("código %d", code)
+	}
+	if len(fk.cmds) != 0 {
+		t.Fatalf("after rodou: %q", fk.cmds)
+	}
+}
+
+func TestNoHooksFlag(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{
+		"local":  map[string]any{"before": []string{"echo lb>>order.txt"}},
+		"remote": map[string]any{"before": []string{"rb"}, "after": []string{"ra"}},
+	})
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "--no-hooks", "-c", f.cfg); code != 0 {
+		t.Fatalf("código %d %s", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "order.txt")); err == nil || len(fk.cmds) != 0 {
+		t.Fatalf("hooks rodaram: %q", fk.cmds)
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, "a.txt")); err != nil {
+		t.Fatal("o envio devia acontecer")
+	}
+}
+
+func TestPlanListsHooksAndRunsNothing(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{
+		"local":  map[string]any{"before": []string{"echo lb>>order.txt"}},
+		"remote": map[string]any{"after": []string{"ra"}},
+	})
+	code, out, errs := runHk(t, env, "plan", "local", "--json", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d %s", code, errs)
+	}
+	h := jsonOf(t, out)["plan"].(map[string]any)["hooks"].(map[string]any)
+	if got := h["local"].(map[string]any)["before"].([]any); len(got) != 1 || got[0] != "echo lb>>order.txt" {
+		t.Fatalf("hooks: %v", h)
+	}
+	if h["local"].(map[string]any)["after"] == nil || h["remote"].(map[string]any)["before"] == nil {
+		t.Fatalf("lista null: %v", h)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "order.txt")); err == nil || len(fk.cmds) != 0 {
+		t.Fatal("plan executou hooks")
+	}
+	_, out, errs = runHk(t, env, "plan", "local", "-c", f.cfg)
+	if !strings.Contains(out+errs, "o plano não reflete o build") {
+		t.Fatalf("sem aviso:\n%s\n%s", out, errs)
+	}
+}
+
+func TestHookSecretScrubbed(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"before": []string{"dump -p${DEP_PW}"}}})
+	fk.echo = true
+	t.Setenv("DEP_PW", "s3cr3t")
+	code, out, errs := runHk(t, env, "push", "local", "--yes", "--json", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d %s", code, errs)
+	}
+	if len(fk.cmds) != 1 || !strings.HasSuffix(fk.cmds[0], "dump -ps3cr3t") {
+		t.Fatalf("cmds %q", fk.cmds)
+	}
+	if strings.Contains(out+errs, "s3cr3t") {
+		t.Fatalf("vazou:\n%s\n%s", out, errs)
+	}
+	hs := jsonOf(t, out)["result"].(map[string]any)["hooks"].([]any)
+	h := hs[0].(map[string]any)
+	if h["command"] != "dump -p${DEP_PW}" || !strings.Contains(h["output"].(string), "***") {
+		t.Fatalf("hook: %v", h)
+	}
+}
