@@ -179,6 +179,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			rep.Result.Hooks = hres
 		}
 	}()
+	for dest := range tg.Files { // antes de qualquer hook: origem ausente não pode deixar o build rodar
+		if _, err := filesSource(cfg, tg, dest); err != nil {
+			return err
+		}
+	}
 	runHooks := func(ex hooks.Exec, where, phase string, shown, run []string) error {
 		if len(run) == 0 {
 			return nil
@@ -427,6 +432,8 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
 			saveErr = fmt.Errorf("manifesto não gravado: %w", err)
 		}
+	} else {
+		transportWarnings() // plano vazio com hooks: os avisos do transporte também valem
 	}
 
 	// Falha de envio ou de gravação do manifesto: os hooks after não rodam.
@@ -526,6 +533,15 @@ func (g stateGuard) filter(p *plan.Plan) {
 	p.Foreign = slices.DeleteFunc(p.Foreign, func(s string) bool { return !notAncestor(s) })
 }
 
+// filesSource confere que a origem de files para dest existe e é um arquivo comum.
+func filesSource(cfg *config.Config, tg *config.Target, dest string) (os.FileInfo, error) {
+	st, err := os.Stat(cfg.Resolve(tg.Files[dest]))
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+	}
+	return st, nil
+}
+
 // addFiles põe as entradas de tg.Files (e as pastas de destino que a origem não tem) em sc e devolve
 // destino -> origem absoluta e as pastas acrescentadas. Nenhum erro carrega o caminho da origem nem o conteúdo (segredos).
 func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.Result) (files map[string]string, dirs []string, err error) {
@@ -539,9 +555,9 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 	}
 	for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
 		src := cfg.Resolve(tg.Files[dest])
-		st, err := os.Stat(src)
-		if err != nil || !st.Mode().IsRegular() {
-			return nil, nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+		st, err := filesSource(cfg, tg, dest)
+		if err != nil {
+			return nil, nil, err
 		}
 		h, err := scan.HashFile(src)
 		if err != nil {

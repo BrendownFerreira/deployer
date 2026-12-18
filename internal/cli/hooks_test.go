@@ -25,7 +25,10 @@ type fakeRunner struct {
 	echo     bool
 	exists   map[string]bool // a.txt existia no destino quando o comando rodou
 	failPath string          // Write de um caminho com este sufixo falha
+	warns    []string
 }
+
+func (f *fakeRunner) Warnings() []string { return f.warns }
 
 func (f *fakeRunner) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
 	if f.failPath != "" && strings.Contains(p, f.failPath) {
@@ -93,7 +96,7 @@ func TestHookOrder(t *testing.T) {
 	if got := lines(string(b)); !slices.Equal(got, []string{"lb", "la"}) {
 		t.Fatalf("order.txt = %q", got)
 	}
-	rb, ra := "cd '"+f.dst+"' && rb", "cd '"+f.dst+"' && ra"
+	rb, ra := "cd '"+f.dst+"' || exit 1; rb", "cd '"+f.dst+"' || exit 1; ra"
 	if !slices.Equal(fk.cmds, []string{rb, ra}) || fk.exists[rb] || !fk.exists[ra] {
 		t.Fatalf("remotos %q, a.txt existia: %v", fk.cmds, fk.exists)
 	}
@@ -363,5 +366,30 @@ func TestLineWriterForcedFlushKeepsSecretWhole(t *testing.T) {
 	lw.flush()
 	if got := errb.String(); strings.Contains(got, sec) || strings.Contains(got, sec[:5]) || !strings.Contains(got, "***") {
 		t.Fatalf("segredo vazou ou sem máscara: %q", got[len(got)-40:])
+	}
+}
+
+func TestFilesSourceMissingFailsBeforeLocalBefore(t *testing.T) {
+	f := setup(t, func(_ map[string]any, tg map[string]any) {
+		tg["files"] = map[string]any{".env": filepath.Join(t.TempDir(), "nao-existe.env")}
+		tg["hooks"] = map[string]any{"local": map[string]any{"before": []string{"echo x>marker.txt"}}}
+	})
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 2 {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(f.src, "marker.txt")); err == nil {
+		t.Fatal("local.before rodou apesar do files ausente")
+	}
+}
+
+func TestTransportWarningsOnEmptyPlanWithHooks(t *testing.T) {
+	f, fk, env := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"restart"}}})
+	fk.warns = []string{"AVISO-DO-TRANSPORTE"}
+	if code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg) // plano vazio, hook remoto roda
+	if code != 0 || strings.Count(errs, "AVISO-DO-TRANSPORTE") != 1 {
+		t.Fatalf("código %d stderr: %s", code, errs)
 	}
 }
