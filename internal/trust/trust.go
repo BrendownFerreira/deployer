@@ -123,8 +123,15 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				g.LocalPath = r
 			}
 		}
-		if t.Type == "sftp" && t.Key != "" && paths.Remote(cfg.Dir, t.Key) {
-			g.RemoteKey, _ = fields["key"].(string)
+		if t.Type == "sftp" && t.Key != "" {
+			home, _ := os.UserHomeDir()
+			base, k := cfg.Dir, paths.ExpandHome(t.Key, home)
+			if k != t.Key {
+				base = home // a própria home pode morar na rede: não é isso que o config escolheu
+			}
+			if paths.Remote(base, k) {
+				g.RemoteKey, _ = fields["key"].(string)
+			}
 		}
 		for name := range t.Files {
 			if g.Files == nil {

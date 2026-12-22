@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 )
 
 var defaultKeyNames = []string{"id_ed25519", "id_ecdsa", "id_rsa"}
@@ -28,7 +28,7 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 		if p == "" {
 			continue
 		}
-		p = expandHome(p, o.HomeDir)
+		p = paths.ExpandHome(p, o.HomeDir)
 		s, perr := loadKey(p, o.Getenv(tg.PassphraseEnv))
 		var missing *ssh.PassphraseMissingError
 		switch {
@@ -86,13 +86,6 @@ func loadKey(path, passphrase string) (ssh.Signer, error) {
 		return nil, fmt.Errorf("chave %s: %w", path, err)
 	}
 	return s, err
-}
-
-func expandHome(p, home string) string {
-	if home != "" && (p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) {
-		return filepath.Join(home, p[1:])
-	}
-	return p
 }
 
 // signerList devolve as chaves a oferecer: explícitas, agente (erro ignorado), padrão.

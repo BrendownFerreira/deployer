@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -46,5 +47,24 @@ func TestAssessProjectBehindJunction(t *testing.T) {
 	}
 	if s, err := Assess(cfg, data); err != nil || s.Sensitive {
 		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+// "~" na key vale a home, como no transporte: um link do repositório clonado lá pode levar a outra máquina.
+func TestAssessHomeKey(t *testing.T) {
+	cfg, data := load(t, "", `{"source":"src","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"~/repo/rede/k"}}}`)
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	if s, err := Assess(cfg, data); err != nil || s.Sensitive {
+		t.Errorf("key comum na home: %+v, %v", s, err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "repo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(`\\host.invalid\share`, filepath.Join(home, "repo", "rede")); err != nil {
+		t.Skip("symlink não permitido:", err)
+	}
+	if s, err := Assess(cfg, data); err != nil || !s.Sensitive || s.Targets[0].RemoteKey != "~/repo/rede/k" {
+		t.Errorf("key por link de rede: %+v, %v", s, err)
 	}
 }

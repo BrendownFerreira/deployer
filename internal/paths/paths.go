@@ -159,3 +159,11 @@ func Under(parent, child string) (rel string, ok bool) {
 		rel = filepath.Join(filepath.Base(d), rel)
 	}
 }
+
+// ExpandHome troca o "~" inicial de p por home; o transporte e a confiança precisam ver o mesmo caminho.
+func ExpandHome(p, home string) string {
+	if home != "" && (p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) {
+		return filepath.Join(home, p[1:])
+	}
+	return p
+}

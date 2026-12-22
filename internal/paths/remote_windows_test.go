@@ -26,8 +26,8 @@ func TestRemote(t *testing.T) {
 		{base, `\\?\UNC\host\share\x`, true},
 		{base, `\??\UNC\host\share\x`, true},
 		{base, "//./pipe/x", true},
-		{`\\nas\sites\app`, `\\NAS\sites\app\dist`, false}, // o projeto já mora no compartilhamento
-		{`\\nas\sites\app`, `\\outro\sites\app`, true},
+		{`\\localhost\nao-existe\app`, `\\LOCALHOST\nao-existe\app\dist`, false}, // o projeto já mora no compartilhamento
+		{`\\localhost\nao-existe\app`, `\\outro\nao-existe\app`, true},
 	} {
 		if got := Remote(c.base, c.p); got != c.want {
 			t.Errorf("Remote(%q, %q) = %v", c.base, c.p, got)
