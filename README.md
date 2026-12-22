@@ -70,13 +70,13 @@ With Go 1.27.5 or newer:
 go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
 ```
 
-The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. A binary built this way reports its version as `dev`, so the [update notice](#update-notice-and-privacy) never shows for it, and `deployer version --check` only prints the warning `consulta da última versão falhou: versão "dev" não é comparável` ("version \"dev\" cannot be compared") and exits 0.
+The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is unset; that folder must be on your `PATH`. Up to `v0.2.0`, a binary built this way reports its version as `dev` and never shows the [update notice](#update-notice-and-privacy); later versions report the version you installed.
 
 ### Beta releases
 
 Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. There is no beta newer than the stable `v0.2.0` right now, so the commands below install an older version until the next one is out.
 
-A specific beta with `go install` (reports its version as `dev`, as above):
+A specific beta with `go install`:
 
 ```sh
 go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.5
@@ -406,7 +406,7 @@ What the check does, exactly:
 - **What is sent:** one `GET` to `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest` with the header `User-Agent: deployer/<version>`. Nothing about your project, your targets or your files is sent. Like any HTTPS request, GitHub also sees your IP address.
 - **How often:** a successful answer is cached for 24 hours, so the request is made at most once a day. The cache file is `<user cache folder>/deployer/update.json` (Windows `%LocalAppData%\deployer\`, macOS `~/Library/Caches/deployer/`, Linux `$XDG_CACHE_HOME/deployer/` or `~/.cache/deployer/`).
 - **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded.
-- **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary is not a release build (version `dev`, as with `go install`).
+- **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary has no version (`deployer version` prints `dev`).
 - **Turn it off:** `export DEPLOYER_NO_UPDATE_CHECK=1` (PowerShell: `$env:DEPLOYER_NO_UPDATE_CHECK = "1"`; put it in your profile to make it permanent).
 
 `deployer version --check` is the explicit version of this: it asks GitHub right now, ignoring the cache and those skip rules, and prints `atualizado` ("up to date") or the notice.

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
+
 ## [0.2.0] - 2026-12-22
 
 Same code as v0.2.0-beta.5. This is what changed since v0.1.0; the beta sections below have the details.

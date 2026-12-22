@@ -15,3 +15,17 @@ func TestStringRelease(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestModuleVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"v0.2.0":        "0.2.0",
+		"v0.3.0-beta.1": "0.3.0-beta.1",
+		"v0.2.1-0.20261222120000-849e16fabcde+dirty": "0.2.1-0.20261222120000-849e16fabcde+dirty",
+		"(devel)": "dev",
+		"":        "dev",
+	} {
+		if got := moduleVersion(in); got != want {
+			t.Errorf("moduleVersion(%q) = %q, quero %q", in, got, want)
+		}
+	}
+}
