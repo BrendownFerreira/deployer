@@ -3,6 +3,7 @@ package match
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -22,10 +23,16 @@ type Matcher struct{ rules []rule }
 // trailing spaces are dropped, and "\#", "\!" and "\ " match those characters literally.
 // deployer.json and .git/ are always excluded first.
 func New(patterns []string) (*Matcher, error) {
-	all := append([]string{"/deployer.json", ".git/"}, patterns...)
+	return compile([]string{"/deployer.json", ".git/"}, patterns)
+}
+
+// NewBare is New without the fixed exclusions (sources of the pull command).
+func NewBare(patterns []string) (*Matcher, error) { return compile(nil, patterns) }
+
+func compile(fixed, patterns []string) (*Matcher, error) {
 	m := &Matcher{}
-	for i, p := range all {
-		i -= 2 // index counts only the user's patterns
+	for i, p := range slices.Concat(fixed, patterns) {
+		i -= len(fixed) // index counts only the user's patterns
 		if strings.HasPrefix(p, "#") {
 			continue
 		}

@@ -84,7 +84,15 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 			if err != nil {
 				break
 			}
-			if bad[n] != nil {
+			// o exclude das origens não tem variável: vale também para o alvo que ficou em bad
+			pull := cfg.Targets[n].Pull
+			for _, s := range slices.Sorted(maps.Keys(pull)) {
+				if _, e := match.NewBare(pull[s].Exclude); e != nil {
+					err = fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, n, s, e)
+					break
+				}
+			}
+			if err != nil || bad[n] != nil {
 				continue
 			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config, false); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/BrendownFerreira/deployer/schema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -65,9 +67,95 @@ type Target struct {
 	Hooks         Hooks             `json:"hooks"`
 	Files         map[string]string `json:"files"`
 
+	Pull map[string]*PullSource `json:"pull"`
+
 	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
 	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
 	err         error    // variável não definida neste alvo
+	connErr     error    // idem, só nos campos de conexão
+	excErr      error    // idem, só no exclude
+}
+
+// PullSource é uma origem do bloco pull.
+type PullSource struct {
+	Name    string   `json:"-"`
+	Path    string   `json:"path"`
+	To      string   `json:"to"`
+	Latest  int      `json:"latest"`
+	Exclude []string `json:"exclude"`
+	Hooks   Hooks    `json:"hooks"`
+
+	Run         Hooks    `json:"-"` // como em Target
+	HookSecrets []string `json:"-"`
+	err         error    // variável não definida nos hooks desta origem
+}
+
+// ExcludeErr diz se algum exclude do alvo usa variável não definida.
+func (t *Target) ExcludeErr() error { return t.excErr }
+
+// PullTarget devolve o alvo e as origens pedidas (todas, se sources for vazio), em ordem de nome.
+// Só falha por variável de conexão do alvo ou dos hooks dessas origens.
+func (c *Config) PullTarget(name string, sources []string) (*Target, []*PullSource, error) {
+	t, ok := c.Targets[name]
+	if !ok {
+		_, err := c.Target(name)
+		return nil, nil, err
+	}
+	if len(t.Pull) == 0 {
+		return nil, nil, fmt.Errorf("%w: alvo %q não tem pull", ErrConfig, name)
+	}
+	if t.connErr != nil {
+		return nil, nil, t.connErr
+	}
+	all := slices.Sorted(maps.Keys(t.Pull))
+	if len(sources) == 0 {
+		sources = all
+	}
+	var out []*PullSource
+	for _, n := range slices.Compact(slices.Sorted(slices.Values(sources))) {
+		s, ok := t.Pull[n]
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: alvo %q: origem %q não existe (origens: %s)", ErrConfig, name, n, strings.Join(all, ", "))
+		}
+		if s.err != nil {
+			return nil, nil, s.err
+		}
+		out = append(out, s)
+	}
+	return t, out, nil
+}
+
+// checkPull aplica as regras das origens que o schema não cobre e preenche Name e To.
+func (c *Config) checkPull(t *Target) error {
+	names := slices.Sorted(maps.Keys(t.Pull))
+	for i, n := range names {
+		s := t.Pull[n]
+		s.Name = n
+		bad := func(format string, args ...any) error {
+			return fmt.Errorf("%w: alvo %q: origem %q: "+format, append([]any{ErrConfig, t.Name, n}, args...)...)
+		}
+		if strings.HasPrefix(n, "-") || strings.ContainsAny(n, `/\`) || strings.ContainsFunc(n, unicode.IsControl) {
+			return bad("nome com /, \\, caractere de controle ou que começa com -")
+		}
+		if s.To == "" {
+			s.To = s.Path
+		}
+		// o trust vale pelo hash do arquivo: uma variável mudaria onde se lê e grava sem nova pergunta
+		for _, f := range []struct{ name, value string }{{"path", s.Path}, {"to", s.To}, {"exclude", strings.Join(s.Exclude, "\n")}} {
+			if strings.Contains(f.value, "${") {
+				return bad("%s: ${VAR} só vale em hooks", f.name)
+			}
+			if f.name != "exclude" && !validDest(f.value) {
+				return bad("%s: use um caminho relativo, com /", f.name)
+			}
+		}
+		for _, o := range names[:i] {
+			if overlaps(filepath.Join(c.Dir, t.Pull[o].To), filepath.Join(c.Dir, s.To)) {
+				return fmt.Errorf("%w: alvo %q: os destinos das origens %q e %q se sobrepõem (um contém o outro)", ErrConfig, t.Name, o, n)
+			}
+		}
+	}
+	return nil
 }
 
 // HookList são comandos executados antes e depois do envio.
@@ -212,8 +300,13 @@ func Load(path string) (*Config, error) {
 		if err := expandTarget(t, os.LookupEnv); err != nil {
 			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
-		if t.err != nil {
-			t.err = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, t.err)
+		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {
+			if *e != nil {
+				*e = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, *e)
+			}
+		}
+		if err := c.checkPull(t); err != nil {
+			return nil, err
 		}
 		applyDefaults(t)
 		for k := range t.Files {

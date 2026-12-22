@@ -114,3 +114,16 @@ func TestLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestNewBare(t *testing.T) {
+	m, err := NewBare([]string{"*.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Excluded("deployer.json", false) || m.Excluded(".git", true) || !m.Excluded("a/x.log", false) {
+		t.Fatal("NewBare só exclui o que foi pedido")
+	}
+	if _, err := NewBare([]string{"["}); err == nil || !strings.Contains(err.Error(), "#0") {
+		t.Fatal(err)
+	}
+}

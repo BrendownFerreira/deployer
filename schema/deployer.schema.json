@@ -68,6 +68,18 @@
         "after": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
+    "pullSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "description": "Arquivo ou pasta no servidor, relativo ao path do alvo." },
+        "to": { "type": "string", "minLength": 1, "description": "Destino, relativo à pasta do deployer.json. Padrão: igual a path." },
+        "latest": { "type": "integer", "minimum": 1, "description": "Só os N arquivos de data mais nova." },
+        "exclude": { "$ref": "#/$defs/exclude" },
+        "hooks": { "$ref": "#/$defs/hooks" }
+      }
+    },
     "hooks": {
       "type": "object",
       "additionalProperties": false,
@@ -100,6 +112,13 @@
         "exclude": { "$ref": "#/$defs/exclude" },
         "permissions": { "$ref": "#/$defs/permissions" },
         "hooks": { "$ref": "#/$defs/hooks" },
+        "pull": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/pullSource" },
+          "description": "O que o comando pull traz do servidor, por nome."
+        },
         "files": {
           "type": "object",
           "propertyNames": { "minLength": 1 },
@@ -120,7 +139,12 @@
             "properties": { "type": { "const": "sftp" } },
             "required": ["type"]
           },
-          "else": { "properties": { "hooks": { "properties": { "remote": false } } } }
+          "else": {
+            "properties": {
+              "hooks": { "properties": { "remote": false } },
+              "pull": { "additionalProperties": { "properties": { "hooks": { "properties": { "remote": false } } } } }
+            }
+          }
         }
       ]
     }

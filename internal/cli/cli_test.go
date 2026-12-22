@@ -763,3 +763,26 @@ func trustCfg(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidatePull(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "deployer.json")
+	validate := func(pull string) (int, string) {
+		write(t, cfg, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","pull":`+pull+`}}}`)
+		code, _, errs := run(t, false, "validate", "-c", cfg)
+		return code, errs
+	}
+	if code, errs := validate(`{"logs":{"path":"storage/logs","exclude":["["]}}`); code != 2 || !strings.Contains(errs, `origem "logs"`) {
+		t.Fatalf("%d %s", code, errs)
+	}
+	// o bloco da §4 do desenho
+	if code, errs := validate(`{
+	  "database": { "path": "storage/app/private/backups/database", "latest": 1 },
+	  "files":    { "path": "storage/app/private/backups/system", "latest": 1 },
+	  "logs":     { "path": "storage/logs", "to": "storage/logs/prod", "exclude": [".gitignore"] },
+	  "dump": { "path": "storage/app/dump", "hooks": { "remote": {
+	    "before": ["umask 077; rm -rf storage/app/dump && mkdir -p storage/app/dump && ./scripts/dump.sh > storage/app/dump/parcial && mv storage/app/dump/parcial storage/app/dump/banco-$(date +%F-%H%M).sql.gz"],
+	    "after": ["rm -rf storage/app/dump"] } } }
+	}`); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+}
