@@ -186,7 +186,7 @@ func mapErr(err error) error {
 
 func info(rel string, fi fs.FileInfo) transport.Info {
 	return transport.Info{
-		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0,
+		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0, Special: transport.IsSpecial(fi.Mode()),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 		Mode: transport.UnixMode(fi.Mode()), HasMode: true,
 	}
@@ -243,6 +243,71 @@ func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {
 		return transport.Info{}, mapErr(err)
 	}
 	return info(p, fi), nil
+}
+
+func (s *client) Follow(ctx context.Context, p string) (transport.Info, error) {
+	var fi fs.FileInfo
+	err := s.do(ctx, func(l *link) (err error) {
+		fi, err = l.c.Stat(p)
+		return err
+	})
+	if err != nil {
+		return transport.Info{}, mapErr(err)
+	}
+	return info(p, fi), nil
+}
+
+func (s *client) Fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew bool, err error) {
+	err = s.do(ctx, func(l *link) (err error) {
+		grew, err = l.fetch(ctx, p, want, dst)
+		return err
+	})
+	if ctx.Err() != nil {
+		err = ctx.Err() // o motivo, não o "connection lost" que o cancelamento provocou
+	}
+	return grew, err
+}
+
+// blocks percebe o servidor que devolve blocos menores que o pedido: o WriteTo pula o resto de cada um, sem
+// erro. Só o último bloco pode ser curto; no modo sequencial (arquivo de um bloco só) a posição do arquivo
+// acompanha o que chegou.
+type blocks struct {
+	w          io.Writer
+	seen       int64
+	short, gap bool
+}
+
+func (b *blocks) Write(p []byte) (int, error) {
+	b.gap = b.gap || b.short
+	b.short = len(p) < 32<<10 // o tamanho de bloco padrão do pkg/sftp
+	b.seen += int64(len(p))
+	return b.w.Write(p)
+}
+
+func (l *link) fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (bool, error) {
+	stop := context.AfterFunc(ctx, func() { l.ssh.Close() }) // só fechar a conexão solta um pedido sem resposta
+	defer stop()
+	w, err := transport.NewCapped(ctx, dst, want.Size)
+	if err != nil {
+		return false, err
+	}
+	f, err := l.c.Open(p)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	defer f.Close()
+	b := &blocks{w: w}
+	_, err = f.WriteTo(b) // vários blocos de uma vez
+	if pos, serr := f.Seek(0, io.SeekCurrent); serr == nil && b.gap && pos != b.seen {
+		return false, errors.New("o servidor SFTP devolve menos bytes que o pedido por bloco; esta leitura não é atendida")
+	}
+	return w.Settle(want, err, func() (transport.Info, error) {
+		fi, err := l.c.Stat(p) // segue o link: a origem pode ser um link para o arquivo
+		if err != nil {
+			return transport.Info{}, mapErr(err)
+		}
+		return info(p, fi), nil
+	})
 }
 
 // Read traz o arquivo inteiro para a memória (só o estado do deployer passa por aqui), para poder

@@ -197,9 +197,21 @@ func (s *client) do(ctx context.Context, f func(l *link) error) error {
 	for try := 1; ; try++ {
 		l, err := s.get(ctx)
 		if err != nil {
+			if ctx.Err() == nil {
+				err = transport.Lost(err)
+			}
 			return err
 		}
-		if err = f(l); err == nil || try == maxTries || ctx.Err() != nil || !(l.isGone() || netErr(err)) {
+		if err = f(l); err == nil || ctx.Err() != nil || errors.Is(err, transport.ErrSink) {
+			return err
+		}
+		down := l.isGone() || netErr(err)
+		switch {
+		case try == maxTries && down:
+			return transport.Lost(err)
+		case try < maxTries && errors.Is(err, transport.ErrShort) && !down: // só este arquivo: a conexão fica
+			continue
+		case try == maxTries || !down:
 			return err
 		}
 		l.ssh.Close()
