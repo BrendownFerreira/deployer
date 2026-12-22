@@ -239,7 +239,7 @@ func (a *app) cmdTrust(args []string) int {
 	case sum.Sensitive:
 		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
 	default:
-		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, ${VAR} nem source fora da pasta")
+		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, pull, ${VAR} nem source fora da pasta")
 	}
 	return 0
 }

@@ -239,11 +239,36 @@ func TestTrustCmdNotSensitive(t *testing.T) {
 	})
 	untrust(t)
 	code, out, errs := run(t, false, "trust", "-c", f.cfg)
-	if code != 0 || !strings.Contains(out, "nada a confiar") {
+	if code != 0 || !strings.Contains(out, "nada a confiar: o config não tem hooks, files, pull, ${VAR} nem source fora da pasta") {
 		t.Fatalf("código %d\n%s\n%s", code, out, errs)
 	}
 	dir, _ := paths.StateDir()
 	if _, err := os.Stat(filepath.Join(dir, "trust.json")); err == nil {
 		t.Error("trust.json não deveria existir")
+	}
+}
+
+func TestTrustPrintsPull(t *testing.T) {
+	t.Setenv("X", "segredo")
+	f := setup(t, func(_ map[string]any, tg map[string]any) {
+		tg["type"], tg["host"], tg["user"], tg["path"] = "sftp", "h.example", "u", "/srv/app"
+		tg["pull"] = map[string]any{"logs": map[string]any{"path": "storage/logs", "to": "in/logs",
+			"hooks": map[string]any{"local": map[string]any{"after": []string{"eco ${X}"}}}}}
+	})
+	untrust(t)
+	code, out, errs := run(t, false, "trust", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	for _, want := range []string{
+		"  pull logs: /srv/app/storage/logs → " + filepath.Join(filepath.Dir(f.cfg), "in", "logs") + "\n",
+		"  pull logs hooks.local.after: eco ${X}\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sem %q em:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out+errs, "segredo") {
+		t.Errorf("valor vazou:\n%s%s", out, errs)
 	}
 }

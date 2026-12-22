@@ -278,6 +278,17 @@ func waitUpdate(ch <-chan *update.Info) *update.Info {
 	}
 }
 
+func printHooks(w io.Writer, prefix string, hooks config.Hooks) {
+	for _, h := range []struct {
+		n string
+		l []string
+	}{{"hooks.local.before", hooks.Local.Before}, {"hooks.local.after", hooks.Local.After}, {"hooks.remote.before", hooks.Remote.Before}, {"hooks.remote.after", hooks.Remote.After}} {
+		for _, c := range h.l {
+			fmt.Fprintf(w, "  %s%s: %s\n", prefix, h.n, esc(c))
+		}
+	}
+}
+
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
@@ -292,16 +303,13 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		if t.RemoteKey != "" {
 			fmt.Fprintf(w, "  key em outra máquina: %s\n", esc(t.RemoteKey))
 		}
-		for _, h := range []struct {
-			n string
-			l []string
-		}{{"hooks.local.before", t.Hooks.Local.Before}, {"hooks.local.after", t.Hooks.Local.After}, {"hooks.remote.before", t.Hooks.Remote.Before}, {"hooks.remote.after", t.Hooks.Remote.After}} {
-			for _, c := range h.l {
-				fmt.Fprintf(w, "  %s: %s\n", h.n, esc(c))
-			}
-		}
+		printHooks(w, "", t.Hooks)
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
+		}
+		for _, p := range t.Pull {
+			fmt.Fprintf(w, "  pull %s: %s \u2192 %s\n", esc(p.Name), esc(p.From), esc(p.To))
+			printHooks(w, "pull "+esc(p.Name)+" ", p.Hooks)
 		}
 		for _, v := range t.Vars {
 			fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))

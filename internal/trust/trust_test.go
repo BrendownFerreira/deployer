@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -236,5 +237,44 @@ func TestAssessServer(t *testing.T) {
 		if err != nil || len(s.Targets) != 1 || s.Targets[0].Server != want {
 			t.Errorf("%q: %+v, %v", port, s, err)
 		}
+	}
+}
+
+const pullTarget = `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/srv/app","key":"k","pull":{"logs":%s}}}}`
+
+func TestAssessPull(t *testing.T) {
+	t.Setenv("X", "segredo")
+	cfg, data := load(t, "", fmt.Sprintf(pullTarget, `{"path":"storage/logs","to":"in/logs","hooks":{"local":{"after":["eco ${X}"]}}}`))
+	s, err := Assess(cfg, data)
+	if err != nil || !s.Sensitive || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	p := s.Targets[0].Pull[0]
+	if p.Name != "logs" || p.From != "/srv/app/storage/logs" || p.To != filepath.Join(cfg.Dir, "in", "logs") ||
+		len(p.Hooks.Local.After) != 1 || p.Hooks.Local.After[0] != "eco ${X}" {
+		t.Errorf("%+v", p)
+	}
+	if !slices.Contains(s.Targets[0].Vars, Var{"pull.logs.hooks.local.after[0]", "X"}) {
+		t.Errorf("vars = %+v", s.Targets[0].Vars)
+	}
+}
+
+func TestAssessPullAloneIsSensitive(t *testing.T) {
+	cfg, data := load(t, "", fmt.Sprintf(pullTarget, `{"path":"storage/logs"}`))
+	s, err := Assess(cfg, data)
+	if err != nil || !s.Sensitive || len(s.Targets) != 1 || s.Targets[0].Name != "r" {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+func TestAssessPullRawPath(t *testing.T) {
+	t.Setenv("RAIZ", "/segredo")
+	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"${RAIZ}/app","key":"k","pull":{"logs":{"path":"storage/logs"}}}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 || s.Targets[0].Pull[0].From != "${RAIZ}/app/storage/logs" {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", s), "segredo") {
+		t.Error("valor vazou")
 	}
 }

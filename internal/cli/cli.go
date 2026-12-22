@@ -76,7 +76,7 @@ comandos:
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
   push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks --allow-empty --force-delete)
-  trust                confia no deployer.json (hooks, files, ${VAR}); plan e push pedem isso
+  trust                confia no deployer.json (hooks, files, pull, ${VAR}); plan, push e pull pedem isso
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
   skill install        instala a skill para agentes (--dir <raiz> ou --project)

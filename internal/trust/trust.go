@@ -1,4 +1,4 @@
-// Package trust decide se um deployer.json é sensível (hooks, files, ${VAR}, source fora da pasta),
+// Package trust decide se um deployer.json é sensível (hooks, files, pull, ${VAR}, source fora da pasta),
 // calcula seu hash e guarda os hashes confiáveis em trust.json.
 package trust
 
@@ -10,24 +10,34 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 type Var struct{ Field, Name string }
+
+// PullSummary é uma origem do pull: de onde vem, no servidor, e onde é gravada nesta máquina.
+type PullSummary struct {
+	Name, From, To string
+	Hooks          config.Hooks
+}
 
 type TargetSummary struct {
 	Name   string
 	Server string // para onde o alvo sftp/ftp vai, no texto cru; sozinho não torna o config sensível
 	Hooks  config.Hooks
 	Files  map[string]string
+	Pull   []PullSummary // em ordem de nome
 	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
@@ -143,6 +153,17 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 			}
 			g.Files[name] = ""
 		}
+		if len(t.Pull) > 0 {
+			root := t.Path
+			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
+				root = r
+			}
+			for _, name := range slices.Sorted(maps.Keys(t.Pull)) {
+				src := t.Pull[name]
+				// To sem seguir links: ainda não há confiança
+				g.Pull = append(g.Pull, PullSummary{name, transport.Join(root, src.Path), filepath.Join(cfg.Dir, src.To), src.Hooks})
+			}
+		}
 		keys := make([]string, 0, len(fields))
 		for k := range fields {
 			keys = append(keys, k)
@@ -172,7 +193,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
 			s.Targets = append(s.Targets, g)
 		}
 	}
