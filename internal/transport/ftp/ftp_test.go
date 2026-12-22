@@ -338,8 +338,8 @@ func TestPoolBoundedAndReused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := s.connect.Load(); n > 3 {
-		t.Fatalf("o pool abriu %d conexões, limite 3", n)
+	if n := s.connect.Load(); n > 4 {
+		t.Fatalf("o pool abriu %d conexões, limite 3 e a da trava", n)
 	}
 	if got, _ := tr.List(bg, root, nil); len(got) != 20 {
 		t.Fatalf("listou %d", len(got))

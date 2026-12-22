@@ -3,6 +3,7 @@ package ftp
 import (
 	"context"
 	"errors"
+	"net"
 	"net/textproto"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type pool struct {
 	mu     sync.Mutex
 	idle   []*conn
 	closed bool
+	dead   error // o servidor não respondeu a uma conexão nova
 }
 
 func newPool(max int, dial func(context.Context) (*ftp.ServerConn, error)) *pool {
@@ -65,8 +67,20 @@ func (p *pool) get(ctx context.Context) (*conn, error) {
 		}
 		c.Quit()
 	}
-	sc, err := p.dial(ctx)
+	p.mu.Lock()
+	err := p.dead
+	p.mu.Unlock()
+	var sc *ftp.ServerConn
+	if err == nil {
+		sc, err = p.dial(ctx)
+	}
 	if err != nil {
+		var ne net.Error
+		if ctx.Err() == nil && errors.As(err, &ne) && ne.Timeout() { // senão cada arquivo restante esperaria o prazo de novo
+			p.mu.Lock()
+			p.dead = err
+			p.mu.Unlock()
+		}
 		<-p.sem
 		return nil, err
 	}

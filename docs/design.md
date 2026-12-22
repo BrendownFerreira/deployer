@@ -276,7 +276,9 @@ Estado só na origem (FTP e local sem `state_dir`): outra máquina não vê o ma
 
 ### 7.6 Lock
 
-O arquivo `lock` no estado (§6.1) contém a máquina, o PID e o horário. Um segundo `push` no mesmo alvo falha e mostra quem está com o lock. Lock com mais de 30 minutos é considerado abandonado e o `plan` avisa; `push --force-unlock` remove.
+O arquivo `lock` no estado (§6.1) contém a máquina, o PID e o horário. Um segundo `push` no mesmo alvo falha e mostra quem está com o lock. O arquivo é criado com exclusividade (no FTP, que não tem isso, é gravado e relido depois de 2 s) e regravado no lugar a cada minuto. Sem renovação por 30 minutos é considerado abandonado: o `plan` avisa e o `push` seguinte o assume; `push --force-unlock` assume antes disso.
+
+Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovação só grava dentro de 2 s da leitura em que o lock ainda era dela, para uma rede que caiu no meio não passar por cima do novo dono. O push que perde o lock para, sai com 1 e não grava manifesto nem log: o lock é relido logo antes de gravar o estado.
 
 ### 7.7 Saída
 

@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/apply"
@@ -88,6 +89,9 @@ func (a *app) finish(rep *report, g global, err error) int {
 }
 
 func lockedMsg(li state.LockInfo) string {
+	if li.Token == "" { // vazio: a conexão de quem o criava caiu no meio
+		return "alvo em uso por outro push"
+	}
 	return fmt.Sprintf("alvo em uso por %s (pid %d) desde %s", li.Host, li.PID, li.Time.Local().Format(time.DateTime))
 }
 
@@ -205,10 +209,18 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 }
 
 func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var lock *state.Lock
+	var lost atomic.Bool
+	lockLost := func() bool { // confere no destino: a renovação só nota a perda até um minuto depois
+		if !lost.Load() && lock != nil && !lock.Held(context.WithoutCancel(ctx)) {
+			lost.Store(true)
+		}
+		return lost.Load()
+	}
 	defer func() {
-		if context.Cause(ctx) == errLockLost { // o resto dos erros é só consequência do cancelamento
+		if lost.Load() { // o resto dos erros é só consequência do cancelamento
 			err = errLockLost
 		}
 	}()
@@ -366,11 +378,12 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			}
 		}
 	} else {
-		release, stale, err := state.Acquire(ctx, loc, o.forceUnlock, func() { cancel(errLockLost) })
+		var stale *state.LockInfo
+		lock, stale, err = state.Acquire(ctx, loc, o.forceUnlock, func() { lost.Store(true); cancel() })
 		if err != nil {
 			return err
 		}
-		defer release()
+		defer lock.Release()
 		if stale != nil {
 			warn(fmt.Sprintf("assumindo lock anterior (%s)", lockedMsg(*stale)))
 		}
@@ -481,7 +494,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	var saveErr error
 	sctx := context.WithoutCancel(ctx)
 	writeLog := func(hooksOK bool) {
-		if context.Cause(ctx) == errLockLost {
+		if lockLost() {
 			return
 		}
 		host, _ := os.Hostname()
@@ -532,7 +545,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 
 		// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
-		if context.Cause(ctx) == errLockLost {
+		if lockLost() {
 			return errLockLost // o estado agora é do outro push: gravar aqui passaria por cima do dele
 		}
 		host, _ := os.Hostname()

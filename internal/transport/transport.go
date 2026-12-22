@@ -45,6 +45,9 @@ type Transport interface {
 	// Create grava p só se ele ainda não existe: fs.ErrExist quando existe, ErrUnsupported quando o destino
 	// não garante isso. Não é atômico: outro processo pode ler o arquivo ainda vazio.
 	Create(ctx context.Context, p string, data []byte) error
+	// Rewrite grava data por cima do começo de p, sem truncar nem recriar: p nunca some no meio, e
+	// fs.ErrNotExist se não existe. Serve para conteúdo de tamanho fixo. ErrUnsupported quando não há.
+	Rewrite(ctx context.Context, p string, data []byte) error
 	Chmod(ctx context.Context, p string, mode uint32) error // ErrUnsupported quando não há
 	Mkdir(ctx context.Context, p string) error              // como MkdirAll
 	Remove(ctx context.Context, p string) error             // arquivo, symlink ou pasta vazia

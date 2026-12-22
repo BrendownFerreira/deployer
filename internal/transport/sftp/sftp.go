@@ -2,6 +2,7 @@
 package sftp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -191,39 +192,45 @@ func info(rel string, fi fs.FileInfo) transport.Info {
 	}
 }
 
+// List recomeça do zero quando a conexão cai no meio. A consulta final prova que ela estava viva até o
+// fim: a biblioteca devolve uma pasta pela metade, sem erro, se a queda pega o envio de um pedido.
 func (s *client) List(ctx context.Context, root string, prune func(string, bool) bool) ([]transport.Info, error) {
 	var out []transport.Info
-	var walk func(dir, rel string) error
-	walk = func(dir, rel string) error {
-		if err := ctx.Err(); err != nil {
+	err := s.do(ctx, func(l *link) error {
+		out = nil
+		if err := l.walk(ctx, root, "", prune, &out); err != nil {
 			return err
 		}
-		var entries []fs.FileInfo
-		err := s.do(ctx, func(l *link) (err error) {
-			entries, err = l.c.ReadDir(dir)
-			return err
-		})
-		if err != nil {
-			if rel == "" && errors.Is(mapErr(err), fs.ErrNotExist) {
-				return nil // raiz ausente: vazio
-			}
-			return mapErr(err)
-		}
-		for _, fi := range entries {
-			r := path.Join(rel, fi.Name())
-			if prune != nil && prune(r, fi.IsDir()) {
-				continue
-			}
-			out = append(out, info(r, fi))
-			if fi.IsDir() {
-				if err := walk(path.Join(dir, fi.Name()), r); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		_, err := l.c.RealPath(".")
+		return err
+	})
+	return out, err
+}
+
+func (l *link) walk(ctx context.Context, dir, rel string, prune func(string, bool) bool, out *[]transport.Info) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return out, walk(root, "")
+	entries, err := l.c.ReadDir(dir)
+	if err != nil {
+		if rel == "" && errors.Is(mapErr(err), fs.ErrNotExist) {
+			return nil // raiz ausente: vazio
+		}
+		return mapErr(err)
+	}
+	for _, fi := range entries {
+		r := path.Join(rel, fi.Name())
+		if prune != nil && prune(r, fi.IsDir()) {
+			continue
+		}
+		*out = append(*out, info(r, fi))
+		if fi.IsDir() {
+			if err := l.walk(ctx, path.Join(dir, fi.Name()), r, prune, out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {
@@ -238,16 +245,26 @@ func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {
 	return info(p, fi), nil
 }
 
+// Read traz o arquivo inteiro para a memória (só o estado do deployer passa por aqui), para poder
+// recomeçar se a conexão cair no meio. O Stat final prova que ela não caiu (ver List).
 func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
-	var f *sftp.File
-	err := s.do(ctx, func(l *link) (err error) {
-		f, err = l.c.Open(p)
+	var b []byte
+	err := s.do(ctx, func(l *link) error {
+		f, err := l.c.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if b, err = io.ReadAll(ctxReader{ctx, f}); err != nil {
+			return err
+		}
+		_, err = f.Stat()
 		return err
 	})
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return f, nil
+	return io.NopCloser(bytes.NewReader(b)), nil
 }
 
 type ctxReader struct {

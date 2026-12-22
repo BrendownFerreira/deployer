@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -34,7 +35,7 @@ func race(t *testing.T, l Location, n int) int {
 	t.Helper()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var rels []func()
+	var rels []*Lock
 	start := make(chan struct{})
 	for range n {
 		wg.Go(func() {
@@ -53,7 +54,7 @@ func race(t *testing.T, l Location, n int) int {
 	close(start)
 	wg.Wait()
 	for _, r := range rels {
-		r()
+		r.Release()
 	}
 	return len(rels)
 }
@@ -97,18 +98,18 @@ func TestLockBeingWrittenIsNotStale(t *testing.T) {
 }
 
 func TestLockIsRenewed(t *testing.T) {
-	fastLock(t, 50*time.Millisecond, 0)
+	fastLock(t, 50*time.Millisecond, 200*time.Millisecond)
 	l := newLoc(t)
 	rel, _, err := Acquire(ctx, l, false, func() { t.Error("a trava não foi perdida") })
 	if err != nil {
 		t.Fatal(err)
 	}
 	first, _ := Peek(ctx, l)
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond) // o horário tem precisão de segundo
 	if now, err := Peek(ctx, l); err != nil || now == nil || !now.Time.After(first.Time) || now.Token != first.Token {
 		t.Errorf("a trava viva não foi renovada: %+v -> %+v, %v", first, now, err)
 	}
-	rel()
+	rel.Release()
 	time.Sleep(200 * time.Millisecond)
 	if p, err := Peek(ctx, l); err != nil || p != nil {
 		t.Fatalf("a renovação recriou a trava solta: %+v, %v", p, err)
@@ -116,7 +117,7 @@ func TestLockIsRenewed(t *testing.T) {
 }
 
 func TestLostLockIsReported(t *testing.T) {
-	fastLock(t, 50*time.Millisecond, 0)
+	fastLock(t, 50*time.Millisecond, 200*time.Millisecond)
 	l := newLoc(t)
 	lost := make(chan struct{})
 	rel, _, err := Acquire(ctx, l, false, func() { close(lost) })
@@ -135,8 +136,45 @@ func TestLostLockIsReported(t *testing.T) {
 		}
 		break
 	}
-	rel()
+	rel.Release()
 	if p, _ := Peek(ctx, l); p == nil || p.Token != "y" {
 		t.Fatalf("a trava do outro foi apagada: %+v", p)
 	}
+}
+
+// late é um destino em que a rede cai logo depois de a renovação ler a trava.
+type late struct {
+	transport.Transport
+	t       *testing.T
+	checked chan struct{}
+	once    sync.Once
+}
+
+func (s *late) Rewrite(c context.Context, _ string, _ []byte) error {
+	s.once.Do(func() { close(s.checked) })
+	select { // quem assumir a trava só a confere depois de settle: até lá a renovação tem de ter desistido
+	case <-c.Done():
+		return c.Err()
+	case <-time.After(settle + 200*time.Millisecond):
+		s.t.Error("a renovação atrasada ainda gravaria por cima do novo dono")
+		return nil
+	}
+}
+
+func TestLateRenewalGivesUp(t *testing.T) {
+	fastLock(t, 50*time.Millisecond, 200*time.Millisecond)
+	l := newLoc(t)
+	s := &late{Transport: l.T, t: t, checked: make(chan struct{})}
+	l.T = s
+	rel, _, err := Acquire(ctx, l, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.checked:
+	case <-time.After(3 * time.Second):
+		t.Error("a trava não foi renovada no lugar")
+	}
+	time.Sleep(500 * time.Millisecond)
+	rel.Release()
 }

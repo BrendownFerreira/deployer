@@ -110,22 +110,25 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		o.Stall = defaultStall
 	}
 	dialOne := func(ctx context.Context) (*ftp.ServerConn, error) {
-		control := true // a 1ª conexão é a de controle; as outras são de dados
+		var ctl *idleConn // a 1ª conexão é a de controle; as outras são de dados
 		dial := func(network, address string) (net.Conn, error) {
 			dctx := context.Background()
-			if control {
+			if ctl == nil {
 				dctx = ctx
 			}
 			nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(dctx, network, address)
 			if err != nil {
 				return nil, err
 			}
-			var c net.Conn = &idleConn{Conn: nc, limit: o.Stall}
+			ic := &idleConn{Conn: nc, limit: o.Stall}
+			var c net.Conn = ic
 			// no modo explicit a biblioteca cifra o controle depois do AUTH TLS; os dados são por nossa conta
-			if mode == "implicit" || mode == "explicit" && !control {
+			if mode == "implicit" || mode == "explicit" && ctl != nil {
 				c = tls.Client(c, tlsCfg)
 			}
-			control = false
+			if ctl == nil {
+				ctl, ic.limit = ic, min(o.Stall, 2*dialTimeout) // conectar e autenticar têm prazo menor
+			}
 			return c, nil
 		}
 		opts := []ftp.DialOption{ftp.DialWithDialFunc(dial)}
@@ -143,10 +146,12 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 			sc.Quit()
 			return nil, fmt.Errorf("ftp: login em %s: %w", addr, err)
 		}
+		ctl.limit = o.Stall
 		return sc, nil
 	}
+	// uma conexão além das dos envios: a trava é renovada mesmo com todos ocupados
 	c := &client{
-		pool: newPool(max(tg.Concurrency, 1), dialOne),
+		pool: newPool(max(tg.Concurrency, 1)+1, dialOne),
 		site: &siteSession{dial: newSiteDial(addr, mode, tg.User, pass, tlsCfg, o.Stall)},
 		conc: max(tg.Concurrency, 1),
 	}
@@ -401,6 +406,9 @@ func (c *client) write(ctx context.Context, cn *conn, tmp, p string, r io.Reader
 			return false, err
 		}
 	}
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
 	if err = cn.Rename(tmp, p); err == nil {
 		return false, nil
 	}
@@ -584,3 +592,5 @@ func checkPath(p string) error {
 }
 
 func (c *client) Create(context.Context, string, []byte) error { return transport.ErrUnsupported }
+
+func (c *client) Rewrite(context.Context, string, []byte) error { return transport.ErrUnsupported }

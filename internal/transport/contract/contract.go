@@ -40,6 +40,7 @@ func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string)
 		{"ListMissingRootEmpty", listMissingRootEmpty},
 		{"ChmodWhenSupported", chmodWhenSupported},
 		{"CreateIsExclusive", createIsExclusive},
+		{"RewriteInPlace", rewriteInPlace},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -255,6 +256,27 @@ func createIsExclusive(t *testing.T, tr transport.Transport, root string) {
 		t.Fatalf("segundo Create = %v, quero ErrExist", err)
 	}
 	if got := get(t, tr, p); got != "um" {
+		t.Fatalf("conteúdo %q", got)
+	}
+}
+
+func rewriteInPlace(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "x")
+	err := tr.Rewrite(ctx, p, []byte("um"))
+	if errors.Is(err, transport.ErrUnsupported) {
+		t.Skip("sem regravação no lugar")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Rewrite do que não existe = %v, quero ErrNotExist", err)
+	}
+	if _, err := tr.Stat(ctx, p); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Rewrite criou o arquivo: %v", err)
+	}
+	put(t, tr, p, "um")
+	if err := tr.Rewrite(ctx, p, []byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, tr, p); got != "ab" {
 		t.Fatalf("conteúdo %q", got)
 	}
 }

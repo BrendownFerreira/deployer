@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -220,6 +221,22 @@ func (s *client) Create(ctx context.Context, p string, data []byte) error {
 		}
 		if err != nil {
 			l.c.Remove(p)
+		}
+		return err
+	})
+}
+
+func (s *client) Rewrite(ctx context.Context, p string, data []byte) error {
+	return s.do(ctx, func(l *link) error {
+		f, err := l.c.OpenFile(p, os.O_WRONLY)
+		if err != nil {
+			return mapErr(err)
+		}
+		if err = ctx.Err(); err == nil { // quem chama conta com nada ser gravado depois do prazo
+			_, err = f.Write(data)
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
 		}
 		return err
 	})

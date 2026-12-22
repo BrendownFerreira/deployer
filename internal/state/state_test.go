@@ -150,7 +150,7 @@ func TestLockHeld(t *testing.T) {
 	if p, err := Peek(ctx, l); err != nil || p == nil || p.Token == "" {
 		t.Fatalf("Peek = %+v, %v", p, err)
 	}
-	rel()
+	rel.Release()
 	if p, err := Peek(ctx, l); err != nil || p != nil {
 		t.Fatalf("depois de release: %+v, %v", p, err)
 	}
@@ -168,7 +168,7 @@ func TestLockForce(t *testing.T) {
 	if err != nil || stale == nil {
 		t.Fatalf("force: %v, %v", stale, err)
 	}
-	rel()
+	rel.Release()
 }
 
 func TestLockStale(t *testing.T) {
@@ -185,7 +185,7 @@ func TestLockStale(t *testing.T) {
 	if err != nil || stale == nil || stale.Host != "outra" {
 		t.Fatalf("stale=%+v err=%v", stale, err)
 	}
-	rel()
+	rel.Release()
 }
 
 func TestLocateFTPLocal(t *testing.T) {

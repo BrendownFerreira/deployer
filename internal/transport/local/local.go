@@ -174,3 +174,12 @@ func (l *local) Create(_ context.Context, p string, data []byte) error {
 	}
 	return err
 }
+
+func (l *local) Rewrite(_ context.Context, p string, data []byte) error {
+	f, err := os.OpenFile(filepath.FromSlash(p), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}

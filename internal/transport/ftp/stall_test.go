@@ -96,5 +96,37 @@ func TestFrozenControlConnection(t *testing.T) {
 	if err := within(t, "Chmod", func() error { return tr.Chmod(context.Background(), "/a", 0o644) }); err == nil {
 		t.Fatal("SITE CHMOD com a rede congelada devia falhar")
 	}
+	start := time.Now()
+	for range 20 {
+		if err := within(t, "Write", func() error { return tr.Write(context.Background(), "/b", strings.NewReader("x"), 0) }); err == nil {
+			t.Fatal("conexão congelada devia falhar")
+		}
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("cada arquivo esperou o prazo de novo: 20 em %v", d)
+	}
 	within(t, "Close", tr.Close)
+}
+
+// A trava é renovada mesmo com todos os envios em andamento.
+func TestBusyWorkersLeaveRoomForLock(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	tg := target(s, "none")
+	tg.Concurrency = 1
+	tr, err := Dial(context.Background(), tg, opts(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Write(context.Background(), "/a", strings.NewReader("abc"), 0); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := tr.Read(context.Background(), "/a") // segura a única conexão, como um envio longo
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if err := within(t, "Stat", func() error { _, err := tr.Stat(context.Background(), "/a"); return err }); err != nil {
+		t.Fatal(err)
+	}
 }

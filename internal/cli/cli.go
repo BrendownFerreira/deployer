@@ -95,6 +95,10 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if !signal.Ignored(syscall.SIGHUP) { // com nohup o push deve sobreviver ao terminal
 		sigs = append(sigs, syscall.SIGHUP)
+		// fechar o terminal manda dois (o do shell e o do kernel): só o Ctrl-C repetido encerra na hora
+		hup := make(chan os.Signal, 1)
+		signal.Notify(hup, syscall.SIGHUP)
+		defer signal.Stop(hup)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), sigs...)
 	defer stop()
