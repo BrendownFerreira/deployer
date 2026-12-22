@@ -138,11 +138,11 @@ func TestAppendLogTrims(t *testing.T) {
 
 func TestLockHeld(t *testing.T) {
 	l := newLoc(t)
-	rel, stale, err := Acquire(ctx, l, false)
+	rel, stale, err := Acquire(ctx, l, false, nil)
 	if err != nil || stale != nil {
 		t.Fatalf("Acquire = %v, %v", stale, err)
 	}
-	_, _, err = Acquire(ctx, l, false)
+	_, _, err = Acquire(ctx, l, false, nil)
 	var el ErrLocked
 	if !errors.As(err, &el) || el.Info.PID != os.Getpid() {
 		t.Fatalf("err = %v", err)
@@ -154,17 +154,17 @@ func TestLockHeld(t *testing.T) {
 	if p, err := Peek(ctx, l); err != nil || p != nil {
 		t.Fatalf("depois de release: %+v, %v", p, err)
 	}
-	if _, _, err := Acquire(ctx, l, false); err != nil {
+	if _, _, err := Acquire(ctx, l, false, nil); err != nil {
 		t.Fatalf("reabrir após release: %v", err)
 	}
 }
 
 func TestLockForce(t *testing.T) {
 	l := newLoc(t)
-	if _, _, err := Acquire(ctx, l, false); err != nil {
+	if _, _, err := Acquire(ctx, l, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	rel, stale, err := Acquire(ctx, l, true)
+	rel, stale, err := Acquire(ctx, l, true, nil)
 	if err != nil || stale == nil {
 		t.Fatalf("force: %v, %v", stale, err)
 	}
@@ -181,7 +181,7 @@ func TestLockStale(t *testing.T) {
 	if err := l.T.Write(ctx, transport.Join(l.Dir, "lock"), strings.NewReader(string(b)), 0); err != nil {
 		t.Fatal(err)
 	}
-	rel, stale, err := Acquire(ctx, l, false)
+	rel, stale, err := Acquire(ctx, l, false, nil)
 	if err != nil || stale == nil || stale.Host != "outra" {
 		t.Fatalf("stale=%+v err=%v", stale, err)
 	}

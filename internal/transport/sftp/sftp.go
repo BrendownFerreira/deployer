@@ -13,8 +13,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -31,12 +33,15 @@ type Options struct {
 	Getenv         func(string) string // padrão os.Getenv
 	HomeDir        string              // padrão os.UserHomeDir(); de onde vêm as chaves padrão
 	NoAgent        bool                // não consulta o agente SSH
+	Stall          time.Duration       // conexão sem nenhum tráfego por esse tempo é dada como morta; padrão 60s
+	Reconnect      time.Duration       // por quanto tempo tentar refazer uma conexão perdida; padrão 60s
 	Warn           func(string)        // avisos sem segredo; padrão: Warnings() do transporte
 }
 
 const (
 	dialTimeout  = 15 * time.Second
 	posixRenameX = "posix-rename@openssh.com"
+	createExcl   = os.O_CREATE | os.O_EXCL | os.O_WRONLY // um symlink plantado no nome não redireciona a escrita
 )
 
 // Dial conecta, verifica a chave do host, autentica e abre o subsistema sftp.
@@ -62,6 +67,12 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (_ transport.Transp
 		}
 		o.KnownHostsPath = filepath.Join(o.HomeDir, ".ssh", "known_hosts")
 	}
+	if o.Stall == 0 {
+		o.Stall = defaultStall
+	}
+	if o.Reconnect == 0 {
+		o.Reconnect = defaultReconnect
+	}
 	if tg.Host == "" || tg.User == "" {
 		return nil, errors.New("sftp: host e user são obrigatórios")
 	}
@@ -69,56 +80,30 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (_ transport.Transp
 	if err != nil {
 		return nil, err
 	}
-	closeAll := func() {
-		for _, c := range closers {
-			c.Close()
-		}
-	}
-	hk, err := newHostKeyChecker(o.KnownHostsPath, o.AcceptNewHost)
-	if err != nil {
-		closeAll()
-		return nil, err
-	}
 	port := tg.Port
 	if port == 0 {
 		port = 22
 	}
-	addr := net.JoinHostPort(tg.Host, strconv.Itoa(port))
-	cfg := &ssh.ClientConfig{User: tg.User, Auth: methods, HostKeyCallback: hk.callback}
-
-	cl, err := connect(ctx, addr, cfg)
-	if algos := hk.retryAlgos(); err != nil && algos != nil {
-		// known_hosts tem outro tipo de chave para este host: pede esse tipo e verifica de novo.
-		cfg.HostKeyAlgorithms = algos
-		first := err
-		if cl, err = connect(ctx, addr, cfg); err != nil && !hk.isVerified() {
-			// a chave nem chegou a ser aceita: não perde o "chave não confere" original.
-			// Se foi aceita, a falha é outra (senha, rede, ctx) e vale sozinha.
-			err = fmt.Errorf("%w (nova tentativa com a chave conhecida: %w)", first, err)
-		}
+	s := &client{
+		o: o, addr: net.JoinHostPort(tg.Host, strconv.Itoa(port)), closers: closers,
+		cfg:  &ssh.ClientConfig{User: tg.User, Auth: methods},
+		caps: transport.Caps{MTime: true, Chmod: true, Parallel: max(tg.Concurrency, 1)},
 	}
-	if err != nil {
-		closeAll()
+	if s.cur, err = s.open(ctx); err != nil {
+		for _, c := range closers {
+			c.Close()
+		}
 		return nil, err
 	}
-	sc, err := sftp.NewClient(cl)
-	if err != nil {
-		cl.Close()
-		closeAll()
-		return nil, fmt.Errorf("sftp: abrindo subsistema: %w", err)
-	}
-	_, posix := sc.HasExtension(posixRenameX)
-	return &client{
-		c: sc, ssh: cl, closers: closers, posixRename: posix, warns: warns,
-		caps: transport.Caps{MTime: true, Chmod: true, Parallel: max(tg.Concurrency, 1)},
-	}, nil
+	s.warns = warns
+	return s, nil
 }
 
 // connect faz TCP + handshake respeitando ctx e um prazo; o prazo sai depois do handshake.
-func connect(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+func connect(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, *watched, error) {
 	conn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dl := time.Now().Add(2 * dialTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
@@ -126,37 +111,63 @@ func connect(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 	}
 	conn.SetDeadline(dl)
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	w := &watched{Conn: conn}
+	w.touch()
+	sc, chans, reqs, err := ssh.NewClientConn(w, addr, cfg)
 	if !stop() { // ctx cancelado no meio: devolve o motivo, não "use of closed network connection"
 		err = ctx.Err()
 	}
 	if err != nil {
 		conn.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	conn.SetDeadline(time.Time{})
-	return ssh.NewClient(sc, chans, reqs), nil
+	return ssh.NewClient(sc, chans, reqs), w, nil
 }
 
 type client struct {
-	c           *sftp.Client
-	ssh         *ssh.Client
-	closers     []io.Closer
-	posixRename bool
-	caps        transport.Caps
-	warns       []string // só escritos no Dial
+	o       Options
+	addr    string
+	cfg     *ssh.ClientConfig // sem HostKeyCallback: cada conexão confere a chave de novo (ver open)
+	closers []io.Closer
+	caps    transport.Caps
+
+	mu     sync.Mutex // protege tudo abaixo; fica preso enquanto a conexão é refeita
+	cur    *link
+	dead   error // desistiu de refazer a conexão
+	closed bool
+	redone bool
+	warns  []string
 }
 
 func (s *client) Caps() transport.Caps { return s.caps }
 
-// Warnings devolve os avisos do Dial (sem segredos).
-func (s *client) Warnings() []string { return s.warns }
+// Warnings devolve os avisos do Dial e o de conexão refeita (sem segredos).
+func (s *client) Warnings() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.warns)
+}
 
-func (s *client) Home(context.Context) (string, error) { return s.c.RealPath(".") }
+func (s *client) Home(ctx context.Context) (home string, err error) {
+	err = s.do(ctx, func(l *link) error {
+		home, err = l.c.RealPath(".")
+		return err
+	})
+	return home, err
+}
 
 func (s *client) Close() error {
-	err := s.c.Close()
-	s.ssh.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	var err error
+	if !s.cur.isGone() {
+		err = s.cur.close()
+	}
 	for _, c := range s.closers {
 		c.Close()
 	}
@@ -187,7 +198,11 @@ func (s *client) List(ctx context.Context, root string, prune func(string, bool)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entries, err := s.c.ReadDir(dir)
+		var entries []fs.FileInfo
+		err := s.do(ctx, func(l *link) (err error) {
+			entries, err = l.c.ReadDir(dir)
+			return err
+		})
 		if err != nil {
 			if rel == "" && errors.Is(mapErr(err), fs.ErrNotExist) {
 				return nil // raiz ausente: vazio
@@ -211,8 +226,12 @@ func (s *client) List(ctx context.Context, root string, prune func(string, bool)
 	return out, walk(root, "")
 }
 
-func (s *client) Stat(_ context.Context, p string) (transport.Info, error) {
-	fi, err := s.c.Lstat(p)
+func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {
+	var fi fs.FileInfo
+	err := s.do(ctx, func(l *link) (err error) {
+		fi, err = l.c.Lstat(p)
+		return err
+	})
 	if err != nil {
 		return transport.Info{}, mapErr(err)
 	}
@@ -220,10 +239,11 @@ func (s *client) Stat(_ context.Context, p string) (transport.Info, error) {
 }
 
 func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	f, err := s.c.Open(p)
+	var f *sftp.File
+	err := s.do(ctx, func(l *link) (err error) {
+		f, err = l.c.Open(p)
+		return err
+	})
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -242,14 +262,44 @@ func (c ctxReader) Read(b []byte) (int, error) {
 	return c.r.Read(b)
 }
 
-func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) (err error) {
-	var rnd [8]byte
-	if _, err = rand.Read(rnd[:]); err != nil {
-		return err
+// Write recomeça do início quando a conexão cai no meio, se r souber voltar (io.Seeker).
+func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
+	sk, _ := r.(io.Seeker)
+	var start int64
+	if sk != nil {
+		var err error
+		if start, err = sk.Seek(0, io.SeekCurrent); err != nil {
+			sk = nil
+		}
 	}
-	tmp := p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
-	// O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
-	f, err := s.c.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	var last error
+	var tmp string
+	err := s.do(ctx, func(l *link) error {
+		if last != nil {
+			l.c.Remove(tmp) // o temporário da tentativa anterior
+			if sk == nil {
+				return nil
+			}
+			if _, err := sk.Seek(start, io.SeekStart); err != nil {
+				return nil
+			}
+		}
+		var rnd [8]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return err
+		}
+		tmp = p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
+		last = l.write(ctx, tmp, p, r, mode)
+		return last
+	})
+	if err == nil {
+		err = last
+	}
+	return err
+}
+
+func (l *link) write(ctx context.Context, tmp, p string, r io.Reader, mode uint32) (err error) {
+	f, err := l.c.OpenFile(tmp, createExcl)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -259,7 +309,7 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 			if !closed {
 				f.Close()
 			}
-			s.c.Remove(tmp)
+			l.c.Remove(tmp)
 		}
 	}()
 	// Durante o envio o temporário fica 0600; o modo final só entra depois do conteúdo.
@@ -277,7 +327,7 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 	if canRestrict {
 		cerr := f.Chmod(0o600)
 		if cerr != nil {
-			cerr = s.c.Chmod(tmp, 0o600)
+			cerr = l.c.Chmod(tmp, 0o600)
 		}
 		if cerr != nil && mode != 0 {
 			return cerr
@@ -290,7 +340,7 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 	if restricted || mode != 0 {
 		// alguns servidores recusam FSETSTAT (pelo handle) e aceitam SETSTAT (pelo caminho)
 		if err = f.Chmod(final); err != nil {
-			if err = s.c.Chmod(tmp, final); err != nil {
+			if err = l.c.Chmod(tmp, final); err != nil {
 				return err
 			}
 		}
@@ -299,39 +349,55 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return s.rename(tmp, p)
+	return l.rename(tmp, p)
 }
 
-func (s *client) rename(from, to string) error {
-	if s.posixRename {
-		return s.c.PosixRename(from, to)
+func (l *link) rename(from, to string) error {
+	if l.posixRename {
+		return l.c.PosixRename(from, to)
 	}
-	if fi, err := s.c.Lstat(to); err == nil {
+	if fi, err := l.c.Lstat(to); err == nil {
 		if fi.IsDir() {
 			return fmt.Errorf("%s é uma pasta", to)
 		}
-		if err := s.c.Remove(to); err != nil { // janela não atômica, só sem posix-rename
+		if err := l.c.Remove(to); err != nil { // janela não atômica, só sem posix-rename
 			return err
 		}
 	}
-	return s.c.Rename(from, to)
+	return l.c.Rename(from, to)
 }
 
-func (s *client) Chmod(_ context.Context, p string, mode uint32) error {
-	return mapErr(s.c.Chmod(p, transport.FileMode(mode)))
+func (s *client) Chmod(ctx context.Context, p string, mode uint32) error {
+	return mapErr(s.do(ctx, func(l *link) error { return l.c.Chmod(p, transport.FileMode(mode)) }))
 }
 
-func (s *client) Mkdir(_ context.Context, p string) error { return s.c.MkdirAll(p) }
+func (s *client) Mkdir(ctx context.Context, p string) error {
+	return s.do(ctx, func(l *link) error { return l.c.MkdirAll(p) })
+}
 
-func (s *client) Remove(_ context.Context, p string) error { return mapErr(s.c.Remove(p)) }
+func (s *client) Remove(ctx context.Context, p string) error {
+	again := false
+	return s.do(ctx, func(l *link) error {
+		err := mapErr(l.c.Remove(p))
+		if again && errors.Is(err, fs.ErrNotExist) { // a tentativa que perdeu a resposta já tinha apagado
+			return nil
+		}
+		again = true
+		return err
+	})
+}
 
 // Run executa cmd numa nova sessão SSH da mesma conexão, sem pseudo-terminal.
-// Cancelar o contexto fecha a sessão. Exit != 0 volta em exit, com err nil.
+// Cancelar o contexto fecha a sessão. O comando nunca é repetido: só a abertura da sessão refaz a conexão. Exit != 0 volta em exit, com err nil.
 func (s *client) Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (int, error) {
 	if err := ctx.Err(); err != nil { // cancelado: o comando não pode chegar ao servidor
 		return -1, err
 	}
-	sess, err := s.ssh.NewSession()
+	var sess *ssh.Session
+	err := s.do(ctx, func(l *link) (err error) {
+		sess, err = l.ssh.NewSession()
+		return err
+	})
 	if err != nil {
 		return -1, err
 	}

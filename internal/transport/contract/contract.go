@@ -39,6 +39,7 @@ func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string)
 		{"ListPrunesExcludedDirs", listPrunesExcludedDirs},
 		{"ListMissingRootEmpty", listMissingRootEmpty},
 		{"ChmodWhenSupported", chmodWhenSupported},
+		{"CreateIsExclusive", createIsExclusive},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -238,5 +239,22 @@ func chmodWhenSupported(t *testing.T, tr transport.Transport, root string) {
 	i, err := tr.Stat(ctx, p)
 	if err != nil || !i.HasMode || i.Mode != 0o640 {
 		t.Fatalf("Stat = %+v, %v", i, err)
+	}
+}
+
+func createIsExclusive(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "x")
+	err := tr.Create(ctx, p, []byte("um"))
+	if errors.Is(err, transport.ErrUnsupported) {
+		t.Skip("sem criação exclusiva")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Create(ctx, p, []byte("dois")); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("segundo Create = %v, quero ErrExist", err)
+	}
+	if got := get(t, tr, p); got != "um" {
+		t.Fatalf("conteúdo %q", got)
 	}
 }

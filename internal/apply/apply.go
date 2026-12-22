@@ -430,10 +430,10 @@ func mtime(i transport.Info) time.Time {
 }
 
 // pathHider troca o *fs.PathError de Read pela causa: o erro sobe por Write e o caminho local não pode sair.
-type pathHider struct{ io.Reader }
+type pathHider struct{ io.ReadSeeker }
 
 func (h pathHider) Read(b []byte) (int, error) {
-	n, err := h.Reader.Read(b)
+	n, err := h.ReadSeeker.Read(b)
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		err = pe.Err
 	}

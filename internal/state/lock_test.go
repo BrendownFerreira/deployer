@@ -1,0 +1,142 @@
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BrendownFerreira/deployer/internal/transport"
+)
+
+func fastLock(t *testing.T, renew, wait time.Duration) {
+	t.Helper()
+	r, s := RenewEvery, settle
+	RenewEvery, settle = renew, wait
+	t.Cleanup(func() { RenewEvery, settle = r, s })
+}
+
+func putLock(t *testing.T, l Location, li LockInfo) {
+	t.Helper()
+	if err := l.T.Mkdir(ctx, l.Dir); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(li)
+	if err := l.T.Write(ctx, transport.Join(l.Dir, lockName), strings.NewReader(string(b)), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// race dispara n Acquire ao mesmo tempo e devolve quantos conseguiram a trava.
+func race(t *testing.T, l Location, n int) int {
+	t.Helper()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var rels []func()
+	start := make(chan struct{})
+	for range n {
+		wg.Go(func() {
+			<-start
+			rel, _, err := Acquire(ctx, l, false, nil)
+			mu.Lock()
+			defer mu.Unlock()
+			var el ErrLocked
+			if err == nil {
+				rels = append(rels, rel)
+			} else if !errors.As(err, &el) {
+				t.Errorf("erro que não é de trava: %v", err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, r := range rels {
+		r()
+	}
+	return len(rels)
+}
+
+func TestLockRace(t *testing.T) {
+	fastLock(t, time.Hour, 300*time.Millisecond)
+	for i := range 10 {
+		if n := race(t, newLoc(t), 8); n != 1 {
+			t.Fatalf("rodada %d: %d pushes ficaram com a trava", i, n)
+		}
+	}
+}
+
+func TestStaleLockRace(t *testing.T) {
+	fastLock(t, time.Hour, 300*time.Millisecond)
+	for i := range 5 {
+		l := newLoc(t)
+		putLock(t, l, LockInfo{Host: "morta", Time: time.Now().Add(-time.Hour), Token: "x"})
+		if n := race(t, l, 8); n != 1 {
+			t.Fatalf("rodada %d: %d pushes ficaram com a trava", i, n)
+		}
+	}
+}
+
+// Quem cria a trava grava logo depois: vazia por um instante não é abandonada.
+func TestLockBeingWrittenIsNotStale(t *testing.T) {
+	fastLock(t, time.Hour, 400*time.Millisecond)
+	l := newLoc(t)
+	if err := l.T.Mkdir(ctx, l.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.T.Write(ctx, transport.Join(l.Dir, lockName), strings.NewReader(""), 0); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { putLock(t, l, LockInfo{Host: "outra", Time: time.Now(), Token: "y"}) })
+	_, _, err := Acquire(ctx, l, false, nil)
+	var el ErrLocked
+	if !errors.As(err, &el) || el.Info.Host != "outra" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLockIsRenewed(t *testing.T) {
+	fastLock(t, 50*time.Millisecond, 0)
+	l := newLoc(t)
+	rel, _, err := Acquire(ctx, l, false, func() { t.Error("a trava não foi perdida") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := Peek(ctx, l)
+	time.Sleep(400 * time.Millisecond)
+	if now, err := Peek(ctx, l); err != nil || now == nil || !now.Time.After(first.Time) || now.Token != first.Token {
+		t.Errorf("a trava viva não foi renovada: %+v -> %+v, %v", first, now, err)
+	}
+	rel()
+	time.Sleep(200 * time.Millisecond)
+	if p, err := Peek(ctx, l); err != nil || p != nil {
+		t.Fatalf("a renovação recriou a trava solta: %+v, %v", p, err)
+	}
+}
+
+func TestLostLockIsReported(t *testing.T) {
+	fastLock(t, 50*time.Millisecond, 0)
+	l := newLoc(t)
+	lost := make(chan struct{})
+	rel, _, err := Acquire(ctx, l, false, func() { close(lost) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(3 * time.Second); ; { // insiste: uma renovação já em curso pode gravar por cima
+		putLock(t, l, LockInfo{Host: "outra", Time: time.Now(), Token: "y"})
+		select {
+		case <-lost:
+		case <-time.After(30 * time.Millisecond):
+			if time.Now().After(end) {
+				t.Fatal("ninguém soube que outro push assumiu a trava")
+			}
+			continue
+		}
+		break
+	}
+	rel()
+	if p, _ := Peek(ctx, l); p == nil || p.Token != "y" {
+		t.Fatalf("a trava do outro foi apagada: %+v", p)
+	}
+}

@@ -295,7 +295,7 @@ func TestSecretNotInError(t *testing.T) {
 func TestWriteWithoutPosixRenameOverwrites(t *testing.T) {
 	tr, _ := passwordTransport(t, srvOpts{})
 	defer tr.Close()
-	tr.(*client).posixRename = false // o InMem recusa renomear por cima; força o caminho de fallback
+	tr.(*client).cur.posixRename = false // o InMem recusa renomear por cima; força o caminho de fallback
 	if err := tr.Write(bg, "/a", strings.NewReader("um"), 0); err != nil {
 		t.Fatal(err)
 	}

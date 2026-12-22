@@ -42,6 +42,9 @@ const (
 // errFailed marca "houve falhas no push" (código 1): o detalhe já foi impresso e está em result.failed.
 var errFailed = errors.New("falhas durante o envio")
 
+// errLockLost: o push para no meio porque o lock deixou de ser dele.
+var errLockLost = errors.New("outro push assumiu o lock deste alvo (ou o arquivo foi apagado); este parou no meio: rode plan para conferir o destino")
+
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
@@ -141,12 +144,22 @@ func yes(line string) bool {
 }
 
 // line lê uma linha de stdin; o leitor é único porque um bufio novo por pergunta perderia o que já leu.
-func (a *app) line() string {
+// Cancelar ctx devolve "" (a leitura fica pendente: o comando está terminando).
+func (a *app) line(ctx context.Context) string {
 	if a.rd == nil {
 		a.rd = bufio.NewReader(a.in)
 	}
-	s, _ := a.rd.ReadString('\n')
-	return s
+	got := make(chan string, 1)
+	go func() {
+		s, _ := a.rd.ReadString('\n')
+		got <- s
+	}()
+	select {
+	case s := <-got:
+		return s
+	case <-ctx.Done():
+		return ""
+	}
 }
 
 // assessConfig lê o arquivo, resume o que há de sensível nele e acha a pasta de estado (só quando sensível).
@@ -168,7 +181,7 @@ func assessConfig(path string, cfg *config.Config) (data []byte, sum trust.Summa
 
 // gate para antes de qualquer conexão ou comando se o config é sensível e ninguém confiou nele.
 // shortcut: o arquivo é lido de novo depois do Load; quem troca o arquivo entre as duas leituras já pode escrever nele.
-func (a *app) gate(o opts, cfg *config.Config) error {
+func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 	data, sum, dir, err := assessConfig(o.config, cfg)
 	if err != nil || !sum.Sensitive {
 		return err
@@ -180,7 +193,7 @@ func (a *app) gate(o opts, cfg *config.Config) error {
 	if a.env.IsTTY() && !o.json {
 		printTrust(a.out, o.config, sum)
 		fmt.Fprint(a.out, "Confiar neste deployer.json? [s/N] ")
-		if !yes(a.line()) {
+		if !yes(a.line(ctx)) {
 			return fmt.Errorf("%w: cancelado: deployer.json não confiado", config.ErrConfig)
 		}
 		if err := trust.Record(dir, o.config, hash); err != nil {
@@ -191,12 +204,19 @@ func (a *app) gate(o opts, cfg *config.Config) error {
 	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c \"%s\"", config.ErrConfig, esc(o.config))
 }
 
-func (a *app) exec(ctx context.Context, o opts, rep *report) error {
+func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer func() {
+		if context.Cause(ctx) == errLockLost { // o resto dos erros é só consequência do cancelamento
+			err = errLockLost
+		}
+	}()
 	cfg, err := config.Load(o.config)
 	if err != nil {
 		return err
 	}
-	if err := a.gate(o, cfg); err != nil {
+	if err := a.gate(ctx, o, cfg); err != nil {
 		return err
 	}
 	tg, err := cfg.Target(o.target)
@@ -346,7 +366,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			}
 		}
 	} else {
-		release, stale, err := state.Acquire(ctx, loc, o.forceUnlock)
+		release, stale, err := state.Acquire(ctx, loc, o.forceUnlock, func() { cancel(errLockLost) })
 		if err != nil {
 			return err
 		}
@@ -450,7 +470,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			return errors.New("push precisa de --yes quando não há terminal")
 		}
 		fmt.Fprint(a.out, "Aplicar? [s/N] ")
-		if !yes(a.line()) {
+		if !yes(a.line(ctx)) {
 			return errors.New("cancelado")
 		}
 	}
@@ -461,6 +481,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	var saveErr error
 	sctx := context.WithoutCancel(ctx)
 	writeLog := func(hooksOK bool) {
+		if context.Cause(ctx) == errLockLost {
+			return
+		}
 		host, _ := os.Hostname()
 		line := struct {
 			Time     string `json:"time"`
@@ -509,6 +532,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 
 		// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
+		if context.Cause(ctx) == errLockLost {
+			return errLockLost // o estado agora é do outro push: gravar aqui passaria por cima do dele
+		}
 		host, _ := os.Hostname()
 		man.Hash, man.Origin = hashAlgo, host
 		if err := state.Save(sctx, loc, man, tg.Keep); err != nil {

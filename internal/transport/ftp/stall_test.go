@@ -1,0 +1,100 @@
+package ftp
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// within falha se do não terminar em 10s: sem o limite, a rede congelada prende o push para sempre.
+func within(t *testing.T, what string, do func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- do() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s ficou preso", what)
+		return nil
+	}
+}
+
+func TestMuteServerFailsDial(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, mode := range []string{"none", "explicit", "implicit"} {
+		tg := target(&testSrv{port: ln.Addr().(*net.TCPAddr).Port}, mode)
+		o := opts(&testSrv{})
+		o.Stall = 300 * time.Millisecond
+		if err := within(t, "Dial "+mode, func() error { _, err := Dial(context.Background(), tg, o); return err }); err == nil {
+			t.Fatalf("%s: servidor mudo devia falhar", mode)
+		}
+	}
+}
+
+func TestFrozenControlConnection(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var frozen atomic.Bool
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(s.port))
+			if err != nil {
+				return
+			}
+			pipe := func(dst, src net.Conn) {
+				b := make([]byte, 4096)
+				for {
+					n, err := src.Read(b)
+					if err != nil {
+						dst.Close()
+						return
+					}
+					if !frozen.Load() {
+						dst.Write(b[:n])
+					}
+				}
+			}
+			go pipe(up, c)
+			go pipe(c, up)
+		}
+	}()
+	tg := target(s, "none")
+	tg.Port = ln.Addr().(*net.TCPAddr).Port
+	o := opts(s)
+	o.Stall = 300 * time.Millisecond
+	tr, err := Dial(context.Background(), tg, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Write(context.Background(), "/a", strings.NewReader("x"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Chmod(context.Background(), "/a", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frozen.Store(true)
+	if err := within(t, "Write", func() error { return tr.Write(context.Background(), "/a", strings.NewReader("x"), 0) }); err == nil {
+		t.Fatal("conexão congelada devia falhar")
+	}
+	if err := within(t, "Chmod", func() error { return tr.Chmod(context.Background(), "/a", 0o644) }); err == nil {
+		t.Fatal("SITE CHMOD com a rede congelada devia falhar")
+	}
+	within(t, "Close", tr.Close)
+}

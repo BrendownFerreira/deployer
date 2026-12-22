@@ -42,6 +42,9 @@ type Transport interface {
 	// Write é atômico: grava <p>.<aleatório>.deployer-tmp (ver IsTemp) e renomeia. mode 0 = padrão do servidor.
 	// A pasta pai precisa existir (use Mkdir antes).
 	Write(ctx context.Context, p string, r io.Reader, mode uint32) error
+	// Create grava p só se ele ainda não existe: fs.ErrExist quando existe, ErrUnsupported quando o destino
+	// não garante isso. Não é atômico: outro processo pode ler o arquivo ainda vazio.
+	Create(ctx context.Context, p string, data []byte) error
 	Chmod(ctx context.Context, p string, mode uint32) error // ErrUnsupported quando não há
 	Mkdir(ctx context.Context, p string) error              // como MkdirAll
 	Remove(ctx context.Context, p string) error             // arquivo, symlink ou pasta vazia

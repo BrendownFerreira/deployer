@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -91,7 +92,11 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // com nohup o push deve sobreviver ao terminal
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), sigs...)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }() // 1º Ctrl-C cancela com calma; o 2º volta ao comportamento padrão do Go
 	rest := args[1:]

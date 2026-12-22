@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- SFTP: a connection that drops during `plan` or `push` is reopened for up to one minute and the interrupted operation continues; a file cut in the middle is sent again from the start. The server key is checked again on every reconnection, a refused login is not retried, and a warning says it happened. A remote hook command is never run twice: if the connection drops while it runs, the push fails.
+
+### Fixed
+
+- A server that stopped answering hung the push forever. An SFTP connection with no traffic at all for about a minute is now closed and reopened (a long, silent hook does not count: the server still answers keepalives). An FTP read or write stuck for 2 minutes fails.
+- Two pushes started at the same moment could both hold the lock. The lock file is now created exclusively on `sftp` and `local` targets.
+- A push longer than 30 minutes, including one waiting at the confirmation prompt, could have its lock taken as abandoned. The lock is now renewed every 5 minutes.
+- A push whose lock was taken with `--force-unlock` kept uploading over the other push. It now stops with exit 1 and does not write its manifest.
+- Ctrl-C at a confirmation prompt did nothing until the second press, which left the lock behind. It now cancels at once, and `SIGTERM` or a closed terminal also ends the push cleanly and releases the lock.
+- Windows: a file that an antivirus or another reader held open for an instant made a `local` upload fail with "Access is denied". It is now retried for up to 300 ms.
+
 ## [0.2.0-beta.4] - 2026-12-22
 
 Fixes two ways a push could empty the destination and still exit 0. Upgrade before the next push if `source` is, or may become, a symlink or junction, or if a build fills it.

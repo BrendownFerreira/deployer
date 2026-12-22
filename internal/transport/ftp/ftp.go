@@ -33,9 +33,33 @@ import (
 type Options struct {
 	Getenv  func(string) string // padrão os.Getenv
 	RootCAs *x509.CertPool      // padrão: pool do sistema
+	Stall   time.Duration       // leitura ou escrita parada por esse tempo falha; padrão 2min
 }
 
-const dialTimeout = 15 * time.Second
+const (
+	dialTimeout  = 15 * time.Second
+	defaultStall = 2 * time.Minute // folga para o servidor que demora a confirmar um arquivo grande
+)
+
+// idleConn falha a leitura ou escrita que ficar parada por limit (0 = sem limite).
+type idleConn struct {
+	net.Conn
+	limit time.Duration
+}
+
+func (c *idleConn) Read(b []byte) (int, error) {
+	if c.limit > 0 {
+		c.Conn.SetReadDeadline(time.Now().Add(c.limit))
+	}
+	return c.Conn.Read(b)
+}
+
+func (c *idleConn) Write(b []byte) (int, error) {
+	if c.limit > 0 {
+		c.Conn.SetWriteDeadline(time.Now().Add(c.limit))
+	}
+	return c.Conn.Write(b)
+}
 
 type client struct {
 	pool     *pool
@@ -82,8 +106,29 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 			ClientSessionCache: tls.NewLRUClientSessionCache(8),
 		}
 	}
+	if o.Stall == 0 {
+		o.Stall = defaultStall
+	}
 	dialOne := func(ctx context.Context) (*ftp.ServerConn, error) {
-		opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(dialTimeout)}
+		control := true // a 1ª conexão é a de controle; as outras são de dados
+		dial := func(network, address string) (net.Conn, error) {
+			dctx := context.Background()
+			if control {
+				dctx = ctx
+			}
+			nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(dctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			var c net.Conn = &idleConn{Conn: nc, limit: o.Stall}
+			// no modo explicit a biblioteca cifra o controle depois do AUTH TLS; os dados são por nossa conta
+			if mode == "implicit" || mode == "explicit" && !control {
+				c = tls.Client(c, tlsCfg)
+			}
+			control = false
+			return c, nil
+		}
+		opts := []ftp.DialOption{ftp.DialWithDialFunc(dial)}
 		switch mode {
 		case "explicit":
 			opts = append(opts, ftp.DialWithExplicitTLS(tlsCfg))
@@ -102,7 +147,7 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 	}
 	c := &client{
 		pool: newPool(max(tg.Concurrency, 1), dialOne),
-		site: &siteSession{dial: newSiteDial(addr, mode, tg.User, pass, tlsCfg)},
+		site: &siteSession{dial: newSiteDial(addr, mode, tg.User, pass, tlsCfg, o.Stall)},
 		conc: max(tg.Concurrency, 1),
 	}
 	if mode == "none" {
@@ -537,3 +582,5 @@ func checkPath(p string) error {
 	}
 	return nil
 }
+
+func (c *client) Create(context.Context, string, []byte) error { return transport.ErrUnsupported }

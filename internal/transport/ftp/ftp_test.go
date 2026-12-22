@@ -520,10 +520,10 @@ func TestSiteSessionFailuresDoNotFailOpen(t *testing.T) {
 		"certificado inválido": {"explicit", func(s *testSrv) func(context.Context) (*textproto.Conn, error) {
 			// sem a CA de teste: o certificado do servidor não é confiável
 			return newSiteDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)), "explicit", testUser, testPass,
-				&tls.Config{ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
+				&tls.Config{ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}, time.Minute)
 		}},
 		"login recusado 530": {"none", func(s *testSrv) func(context.Context) (*textproto.Conn, error) {
-			return newSiteDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)), "none", testUser, "senha-errada", nil)
+			return newSiteDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)), "none", testUser, "senha-errada", nil, time.Minute)
 		}},
 		"erro de rede": {"none", func(*testSrv) func(context.Context) (*textproto.Conn, error) {
 			return func(context.Context) (*textproto.Conn, error) { return nil, errors.New("connection refused") }
