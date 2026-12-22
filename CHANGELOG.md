@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Same code as v0.2.0-beta.5. This is what changed since v0.1.0; the beta sections below have the details.
+
+### Before you upgrade from v0.1.0
+
+- A config with `hooks`, `files`, `${VAR}`, `password_env`, a `source` outside its folder or a `local` target asks for trust once, and again after each edit. In CI, run `deployer trust` before `push`; `--yes` does not replace it.
+- A repeated JSON key in `deployer.json` is now an error.
+- Target fields expand `${VAR}`; write `$$` for a literal `$`.
+- A push that would delete files because the source is empty is refused; `push --allow-empty` accepts it.
+- Do not go back to v0.1.0 after using `files`: it would delete those files on the destination.
+
+### Added
+
+- `hooks`: commands before and after the upload, on your machine and, on SFTP, on the server. `push --no-hooks` skips them.
+- `files`: sends a file from outside `source`, such as the production `.env`, with mode `600`.
+- `${VAR}` in the text fields of `deployer.json`, and in `port`.
+- `deployer trust`: a config that can run commands or read other files must be trusted before `plan` or `push`.
+- SFTP reconnects when the connection drops or freezes, and the push continues.
+- `push --allow-empty` and `push --force-delete`.
+
+### Fixed
+
+- A `source` that is a link, or that is empty, could make a push delete the whole site.
+- Old files are deleted only when every upload succeeded.
+- Two pushes could run at once on the same target, and a push longer than 30 minutes could lose its lock. On FTP, which cannot create a file exclusively, the lock is only written and checked again.
+- A frozen server hung the push forever, and Ctrl-C at a question left the lock behind.
+
+### Security
+
+- Nothing on another machine is contacted before the config is trusted, and secrets that contain one another are fully hidden in the output.
+- Binaries are built with Go 1.27.5, which fixes four standard library vulnerabilities reachable from `deployer`.
+
 ## [0.2.0-beta.5] - 2026-12-22
 
 A push survives a dropped or frozen connection, and two pushes can no longer hold the same lock.
@@ -104,6 +137,7 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0
 [0.2.0-beta.5]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.5
 [0.2.0-beta.4]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.4
 [0.2.0-beta.3]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.3

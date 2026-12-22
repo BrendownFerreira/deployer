@@ -74,7 +74,7 @@ The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is
 
 ### Beta releases
 
-Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.4`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
+Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. There is no beta newer than the stable `v0.2.0` right now, so the commands below install an older version until the next one is out.
 
 A specific beta with `go install` (reports its version as `dev`, as above):
 
@@ -101,7 +101,7 @@ Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/downloa
 Invoke-WebRequest "https://github.com/BrendownFerreira/deployer/releases/download/$tag/checksums.txt" -OutFile checksums.txt
 ```
 
-Then check the hash and expand the zip as in [Download a release](#download-a-release). A beta binary does not warn about newer betas; once the stable release with the same number (`v0.2.0`) is out, the update notice shows it. To go back to stable, install the latest release again; read the [CHANGELOG](CHANGELOG.md) notes first, since some changes (for example `files`) are unsafe to downgrade from.
+Then check the hash and expand the zip as in [Download a release](#download-a-release). A beta binary does not warn about newer betas; once the stable release with the same number is out, the update notice shows it. To go back to stable, install the latest release again; read the [CHANGELOG](CHANGELOG.md) notes first, since some changes (for example `files`) are unsafe to downgrade from.
 
 ## Quick start
 
@@ -208,7 +208,7 @@ A `deployer.json` can run commands (`hooks`), read files outside the project (`f
 - Trust is kept in `trust.json` in the state folder, per absolute path, with the sha256 of the whole file (CRLF normalized). Any edit asks again.
 - In CI, run `deployer trust` only in pipelines that run code you already reviewed (after the merge), never in pipelines triggered by pull requests from others: there the config is the author's, and `trust` would approve it.
 - `validate` and `explain` never ask. Treat a third-party `deployer.json` like a script: read it before you trust it.
-- Upgrading from v0.1.0: configs that use these features, and every config with a `local` target, ask for trust once.
+- Upgrading from v0.1.0: configs that use these features, and every config with a `local` target, ask for trust once. Read the [upgrade notes](CHANGELOG.md#020---2026-12-22) first.
 
 What trust does not cover:
 - A plain `host` (no `${}`) still receives the project files: check where you push.
