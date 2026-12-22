@@ -327,11 +327,14 @@ func (r *reader) Close() error {
 	}
 	r.done = true
 	r.stop()
-	err := r.resp.Close()
 	if !r.eof { // leitura interrompida: o servidor pode ainda estar enviando, não reaproveita
+		// O controle fecha antes dos dados: o Close dos dados espera a resposta final do servidor, que num
+		// servidor congelado não vem.
 		r.pool.put(r.cn, errors.New("leitura incompleta"))
+		r.resp.Close()
 		return nil
 	}
+	err := r.resp.Close()
 	r.pool.put(r.cn, err)
 	return err
 }
@@ -352,6 +355,73 @@ func (c *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 	// cancelamento destrava uma leitura bloqueada na rede
 	stop := context.AfterFunc(ctx, func() { resp.SetDeadline(time.Now()) })
 	return &reader{ctx: ctx, resp: resp, cn: cn, pool: c.pool, stop: stop}, nil
+}
+
+// Follow consulta p. O FTP não tem uma consulta que siga links: um link só é aceito se listar como pasta.
+func (c *client) Follow(ctx context.Context, p string) (transport.Info, error) {
+	i, err := c.Stat(ctx, p)
+	if err != nil || !i.Symlink {
+		return i, err
+	}
+	var names []string
+	if _, err := c.List(ctx, p, func(rel string, dir bool) bool { names = append(names, rel); return dir }); err != nil {
+		return transport.Info{}, err
+	}
+	if len(names) == 0 || len(names) == 1 && names[0] == path.Base(p) { // LIST de um arquivo devolve ele mesmo
+		return transport.Info{}, fmt.Errorf("ftp: %s é um link que não dá para seguir; aponte para a pasta ou o arquivo de verdade", p)
+	}
+	return transport.Info{Path: p, Dir: true}, nil
+}
+
+const maxTries = 3
+
+var retryPause = time.Second // cresce a cada tentativa; os testes a encurtam
+
+func (c *client) Fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew bool, err error) {
+	for try := 1; ; try++ {
+		var down bool
+		grew, down, err = c.fetch(ctx, p, want, dst)
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case down:
+			c.pool.drop()
+			if try == maxTries {
+				return false, transport.Lost(err)
+			}
+		case try == maxTries || !errors.Is(err, transport.ErrShort):
+			return grew, err
+		}
+		select {
+		case <-time.After(time.Duration(try) * retryPause):
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+}
+
+// fetch é uma tentativa; down diz que a falha é da rede, e não deste arquivo.
+func (c *client) fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew, down bool, err error) {
+	w, err := transport.NewCapped(ctx, dst, want.Size)
+	if err != nil {
+		return false, false, err
+	}
+	rc, err := c.Read(ctx, p)
+	if err != nil {
+		return false, broken(err) && !errors.Is(err, errCtrlChar), err
+	}
+	_, err = io.Copy(w, rc)
+	cerr := rc.Close() // resposta 4xx/5xx no fim: quem decide é a contagem de bytes
+	if err == nil && broken(cerr) {
+		err = cerr
+	}
+	down = err != nil && !w.More && !errors.Is(err, transport.ErrSink)
+	grew, err = w.Settle(want, err, func() (transport.Info, error) {
+		i, err := c.Stat(ctx, p)
+		down = broken(err) && !errors.Is(err, fs.ErrNotExist)
+		return i, err
+	})
+	return grew, down, err
 }
 
 type ctxReader struct {

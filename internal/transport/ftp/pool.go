@@ -125,6 +125,17 @@ func (p *pool) put(c *conn, err error) {
 	p.discard(c)
 }
 
+// drop descarta as conexões ociosas: quando a rede pisca, elas caíram junto com a que falhou.
+func (p *pool) drop() {
+	p.mu.Lock()
+	idle := p.idle
+	p.idle = nil
+	p.mu.Unlock()
+	for _, c := range idle {
+		p.discard(c)
+	}
+}
+
 func (p *pool) close() {
 	p.mu.Lock()
 	p.closed = true
