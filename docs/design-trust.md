@@ -40,6 +40,7 @@ O config é **sensível** quando tem ao menos uma destas peças, em qualquer alv
 - uma entrada em `files`;
 - `${` em `source` ou num campo de alvo;
 - `source` que, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json`;
+- `key` num caminho de rede (`//host/share`, no Windows: só abrir o arquivo já conecta ao host);
 - `password_env` preenchido (manda o valor dessa variável como senha ao `host`; `passphrase_env` não conta);
 - qualquer alvo `local`, mesmo com `path` dentro da pasta (grava e, com `--mirror`, apaga nesta máquina; um `path` como `.git/hooks` com `permissions` 755 vira código executado no próximo `git commit`). `state_dir` não conta.
 

@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -554,6 +555,78 @@ func TestFilesReadErrorHidesLocalPath(t *testing.T) {
 	res, _ := Run(context.Background(), Params{T: local_(), Root: root(t), Src: src, Local: loc, Files: map[string]string{".env": ext},
 		Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
 	if len(res.Failed) != 1 || strings.Contains(res.Failed[0].Err, ext) || strings.Contains(res.Failed[0].Err, "pasta-segredo") {
+		t.Fatalf("res = %+v", res)
+	}
+}
+
+// O index antigo ainda aponta para app-1.js: com o envio do novo falhando, ele não pode sumir.
+func TestFailedUploadPostponesDeletes(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"index.html": "1", "app-1.js": "1", "old/x.js": "x"})
+	dst := root(t)
+	tr := local_()
+	_, m1, _ := push(t, tr, dst, src, loc, nil, 1, false)
+	src2, loc2 := fixture(t, map[string]string{"index.html": "22", "app-2.js": "2"})
+	res, m2, _ := push(t, &flaky{Transport: tr, failWrite: map[string]bool{"index.html": true}}, dst, src2, loc2, m1, 1, false)
+	if len(res.Failed) != 1 || len(res.Deleted) != 0 || len(res.Warnings) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	if got := paths(m2); !slices.Equal(got, []string{"app-1.js", "app-2.js", "index.html", "old", "old/x.js"}) {
+		t.Fatalf("entries = %v", got)
+	}
+	res, _, _ = push(t, tr, dst, src2, loc2, m2, 1, false) // o push seguinte conclui
+	if len(res.Failed) != 0 || !slices.Equal(res.Deleted, []string{"app-1.js", "old/x.js", "old"}) {
+		t.Fatalf("2º push = %+v", res)
+	}
+}
+
+// Trocar arquivo por pasta (ou o inverso) falha no 1º push e só converge se o antigo sair.
+func TestFileDirSwapStillConverges(t *testing.T) {
+	for name, c := range map[string][2]map[string]string{
+		"arquivo vira pasta": {{"x": "1"}, {"x/a": "2"}},
+		"pasta vira arquivo": {{"x/a": "1"}, {"x": "2"}},
+	} {
+		src, loc := fixture(t, c[0])
+		dst := root(t)
+		tr := local_()
+		_, m, _ := push(t, tr, dst, src, loc, nil, 1, false)
+		src, loc = fixture(t, c[1])
+		_, m, _ = push(t, tr, dst, src, loc, m, 1, false)
+		res, _, _ := push(t, tr, dst, src, loc, m, 1, false)
+		if len(res.Failed) != 0 || len(res.Uploaded) != 1 {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+}
+
+// Ctrl-C num deploy grande: decidir o que adiar não pode custar falhas × exclusões.
+func TestPostponeScales(t *testing.T) {
+	const n = 10000
+	var pl plan.Plan
+	for i := range n {
+		pl.Upload = append(pl.Upload, fmt.Sprintf("novo/%d", i))
+		pl.Delete = append(pl.Delete, fmt.Sprintf("velho/%d", i))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	res, _ := Run(ctx, Params{T: local_(), Root: root(t), Plan: pl, Concurrency: 4})
+	if d := time.Since(start); d > 3*time.Second || len(res.Warnings) != 1 {
+		t.Fatalf("%v, avisos %v", d, res.Warnings)
+	}
+}
+
+// Cota cheia: só apagar o antigo libera o espaço do novo, e ForceDelete é a saída.
+func TestForceDeleteDespiteFailure(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"app-1.js": "1"})
+	dst := root(t)
+	tr := local_()
+	_, m, _ := push(t, tr, dst, src, loc, nil, 1, false)
+	src, loc = fixture(t, map[string]string{"app-2.js": "2"})
+	remote := map[string]transport.Info{"app-1.js": {Path: "app-1.js", Size: 1}}
+	pl := plan.Build(plan.Input{Local: loc, Prev: m, Remote: remote, Caps: tr.Caps()})
+	res, _ := Run(context.Background(), Params{T: &flaky{Transport: tr, failWrite: map[string]bool{"app-2.js": true}},
+		Root: dst, Src: src, Plan: pl, Local: loc, Prev: m, Remote: remote, Concurrency: 1, ForceDelete: true})
+	if len(res.Failed) != 1 || !slices.Equal(res.Deleted, []string{"app-1.js"}) {
 		t.Fatalf("res = %+v", res)
 	}
 }

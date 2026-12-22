@@ -18,6 +18,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/BrendownFerreira/deployer/internal/trust"
 )
@@ -85,7 +86,7 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 			if bad[n] != nil {
 				continue
 			}
-			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config); err != nil {
+			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config, false); err != nil {
 				if !strings.Contains(err.Error(), fmt.Sprintf("alvo %q", n)) { // patternErr já nomeia o alvo
 					err = fmt.Errorf("alvo %q: %w", n, err)
 				}
@@ -94,14 +95,15 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 		}
 	}
 	if err == nil && !g.json {
-		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", g.config, len(names), strings.Join(names, ", "))
+		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", esc(g.config), len(names), esc(strings.Join(names, ", ")))
 	}
 	return a.finish(rep, g, err)
 }
 
 // compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
 // O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
-func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match.Matcher, *perm.Resolver, error) {
+// trusted: o config já passou pelo gate; sem isso, nada em outra máquina é consultado.
+func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted bool) (*match.Matcher, *perm.Resolver, error) {
 	pats := cfg.Excludes(tg)
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		if rel, err := filepath.Rel(cfg.Source, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -114,8 +116,10 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string) (*match
 	}
 	if tg != nil && len(tg.Files) > 0 {
 		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
-			if st, err := os.Lstat(filepath.Join(cfg.Source, filepath.FromSlash(dest))); err == nil && !m.Excluded(dest, st.IsDir()) {
-				return nil, nil, fmt.Errorf("%w: %q está em source e em files; exclua-o ou tire de files", config.ErrConfig, dest)
+			if p := filepath.Join(cfg.Source, filepath.FromSlash(dest)); trusted || !paths.Remote(cfg.Dir, p) {
+				if st, err := os.Lstat(p); err == nil && !m.Excluded(dest, st.IsDir()) {
+					return nil, nil, fmt.Errorf("%w: %q está em source e em files; exclua-o ou tire de files", config.ErrConfig, dest)
+				}
 			}
 			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura
 		}
@@ -256,15 +260,15 @@ func (a *app) explain(g global, tname, arg string) error {
 			return err
 		}
 	}
-	m, r, err := compileRules(cfg, tg, g.config)
+	m, r, err := compileRules(cfg, tg, g.config, false)
 	if err != nil {
 		return err
 	}
-	rel, isDir, err := relToSource(cfg.Source, cfg.SourceVar, arg)
+	rel, isDir, err := relToSource(cfg.Dir, cfg.Source, cfg.SourceVar, arg)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(a.out, rel)
+	fmt.Fprintln(a.out, esc(rel))
 	if rule := m.Rule(rel, isDir); m.Excluded(rel, isDir) {
 		fmt.Fprintf(a.out, "  excluído por %q\n", rule)
 	} else {
@@ -273,14 +277,14 @@ func (a *app) explain(g global, tname, arg string) error {
 	steps := r.Explain(rel, isDir)
 	fmt.Fprintln(a.out, "  permissão:")
 	for _, s := range steps {
-		fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, s.Pattern, s.Value, s.Result)
+		fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)
 	}
 	fmt.Fprintf(a.out, "  modo final: %04o\n", steps[len(steps)-1].Result)
 	return nil
 }
 
 // relToSource converte o argumento (relativo à origem, ou absoluto dentro dela) em caminho "/" e diz se é pasta.
-func relToSource(src string, srcVar bool, arg string) (string, bool, error) {
+func relToSource(dir, src string, srcVar bool, arg string) (string, bool, error) {
 	isDir := strings.HasSuffix(arg, "/") || strings.HasSuffix(arg, `\`)
 	p := arg
 	if filepath.IsAbs(p) {
@@ -299,8 +303,10 @@ func relToSource(src string, srcVar bool, arg string) (string, bool, error) {
 		}
 		return "", false, fmt.Errorf("%q fica fora da origem %s", arg, src)
 	}
-	if fi, err := os.Stat(filepath.Join(src, filepath.FromSlash(rel))); err == nil && fi.IsDir() {
-		isDir = true
+	if full := filepath.Join(src, filepath.FromSlash(rel)); !paths.Remote(dir, full) { // o explain não passa pelo gate
+		if fi, err := os.Stat(full); err == nil && fi.IsDir() {
+			isDir = true
+		}
 	}
 	return rel, isDir, nil
 }

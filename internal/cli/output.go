@@ -250,7 +250,9 @@ func (l *lineWriter) flush() {
 }
 
 func (a *app) scrub(s string) string {
-	for _, sec := range a.secrets {
+	// do maior para o menor: um segredo contido em outro deixaria o resto do maior à mostra
+	secs := slices.SortedFunc(slices.Values(a.secrets), func(x, y string) int { return len(y) - len(x) })
+	for _, sec := range secs {
 		if sec != "" {
 			s = strings.ReplaceAll(s, sec, "***")
 		}
@@ -283,6 +285,9 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
 		if t.LocalPath != "" {
 			fmt.Fprintf(w, "  path local: %s\n", esc(t.LocalPath))
+		}
+		if t.RemoteKey != "" {
+			fmt.Fprintf(w, "  key em outra máquina: %s\n", esc(t.RemoteKey))
 		}
 		for _, h := range []struct {
 			n string

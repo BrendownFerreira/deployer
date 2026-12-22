@@ -46,6 +46,9 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 	if _, err := os.Lstat(base); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if fi, err := os.Stat(base); err == nil && fi.IsDir() {
+		base += string(filepath.Separator) // segue a raiz quando ela é um link: sem isto a listagem sai vazia
+	}
 	var out []transport.Info
 	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

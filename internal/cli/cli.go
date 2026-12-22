@@ -74,7 +74,7 @@ comandos:
   init                 cria um deployer.json de exemplo (--force sobrescreve)
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
-  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks)
+  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks --allow-empty --force-delete)
   trust                confia no deployer.json (hooks, files, ${VAR}); plan e push pedem isso
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
@@ -156,6 +156,8 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
 		fs.BoolVar(&o.noHooks, "no-hooks", false, "não executa os hooks")
+		fs.BoolVar(&o.allowEmpty, "allow-empty", false, "aceita uma origem sem arquivos, que apaga tudo no destino")
+		fs.BoolVar(&o.forceDelete, "force-delete", false, "apaga os antigos mesmo se algum envio falhar")
 	},
 	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"explain": func(fs *flag.FlagSet, o *opts) {

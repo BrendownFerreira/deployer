@@ -15,8 +15,10 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 )
 
 type Var struct{ Field, Name string }
@@ -29,6 +31,8 @@ type TargetSummary struct {
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
 	LocalPath string
+	// RemoteKey: key que mora em outra máquina (UNC); só ler o arquivo já entrega a conta do Windows ao host
+	RemoteKey string
 }
 
 type Summary struct {
@@ -86,8 +90,14 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	if err := walk("source", raw["source"], &s.Vars); err != nil {
 		return Summary{}, err
 	}
-	dir, derr := filepath.EvalSymlinks(cfg.Dir)
-	if src, err := filepath.EvalSymlinks(cfg.Source); derr != nil || err != nil || outside(dir, src) {
+	// Resolve antes de tudo: resolver um caminho UNC já conecta ao host, com ${VAR} expandida no nome
+	source, out := paths.Resolve(cfg.Dir, cfg.Source)
+	if !out {
+		dir, derr := filepath.EvalSymlinks(cfg.Dir)
+		src, err := filepath.EvalSymlinks(source)
+		out = derr != nil || err != nil || outside(dir, src)
+	}
+	if out {
 		s.SourceOutside = cfg.Source
 		if r, _ := raw["source"].(string); strings.Contains(r, "${") {
 			s.SourceOutside = r
@@ -112,6 +122,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
 				g.LocalPath = r
 			}
+		}
+		if t.Type == "sftp" && t.Key != "" && paths.Remote(cfg.Dir, t.Key) {
+			g.RemoteKey, _ = fields["key"].(string)
 		}
 		for name := range t.Files {
 			if g.Files == nil {
@@ -148,7 +161,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
 			s.Targets = append(s.Targets, g)
 		}
 	}
@@ -220,6 +233,11 @@ func Record(dir, cfgPath, hash string) error {
 	}
 	if err == nil {
 		err = os.Rename(tmp, filepath.Join(dir, "trust.json"))
+		// no Windows um antivírus com o arquivo aberto nega o rename por alguns instantes
+		for i := 0; i < 10 && runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission); i++ {
+			time.Sleep(30 * time.Millisecond)
+			err = os.Rename(tmp, filepath.Join(dir, "trust.json"))
+		}
 	}
 	if err != nil {
 		os.Remove(tmp)

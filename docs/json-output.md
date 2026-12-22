@@ -78,7 +78,7 @@ Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before
 | Field | Type | Meaning |
 |---|---|---|
 | `uploaded` | string[] | Files uploaded |
-| `deleted` | string[] | Files deleted, and folders removed |
+| `deleted` | string[] | Files deleted, and folders removed. When an upload fails, items of `plan.delete` and `plan.remove_dir` can be postponed: they are neither here nor in `failed`, and `warnings` says how many |
 | `chmodded` | string[] | Entries whose mode was changed by a `chmod` action |
 | `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `skip` (`skip`: not tried, because its folder could not be created) |
 | `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "rc-service app restart", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, with secrets replaced by `***` |
