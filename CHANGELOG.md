@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.5] - 2026-12-22
+
+A push survives a dropped or frozen connection, and two pushes can no longer hold the same lock.
+
 ### Added
 
 - SFTP: a connection that drops during `plan` or `push` is reopened for up to one minute and the interrupted operation continues; a file cut in the middle is sent again from the start. The server key is checked again on every reconnection, a refused login is not retried, and a warning says it happened. A remote hook command is never run twice: if the connection drops while it runs, the push fails.
@@ -100,6 +104,8 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0-beta.5]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.5
+[0.2.0-beta.4]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.4
 [0.2.0-beta.3]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.1

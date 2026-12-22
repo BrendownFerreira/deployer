@@ -79,7 +79,7 @@ Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-relea
 A specific beta with `go install` (reports its version as `dev`, as above):
 
 ```sh
-go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.4
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.5
 ```
 
 The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
