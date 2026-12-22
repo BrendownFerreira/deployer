@@ -153,8 +153,11 @@ func (a *app) deploy(ctx context.Context, o opts, rep *report, srv *release.Serv
 	}
 	a.warn(rep, o.json, smokeErr.Error()+"; voltando para a release anterior")
 	prev, err := a.revert(sctx, o, srv, tg, false, run)
-	if err != nil {
+	if err != nil && prev == "" {
 		return fmt.Errorf("%v; a volta automática também falhou e a release %s segue ativa: %w", smokeErr, id, err)
+	}
+	if err != nil {
+		return fmt.Errorf("%v; %w", smokeErr, err)
 	}
 	return fmt.Errorf("%v; voltei para a release %s", smokeErr, prev)
 }
