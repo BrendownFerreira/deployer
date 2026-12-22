@@ -378,7 +378,7 @@ deployer skill install --project       # the skills folder of the current projec
 deployer skill show                    # print the guide to stdout instead
 ```
 
-`--dir` and `--project` cannot be combined. Installing again overwrites only that one file. The installed file records the `deployer` version that wrote it; when the binary is newer than the guide installed in the default folder, commands warn (`skill do deployer desatualizada (v<x>); rode: deployer skill install`, "deployer skill is out of date; run: ...") and tell you to install again. The same file, stamped with that release's version, is also published as `SKILL.md` on each release.
+`--dir` and `--project` cannot be combined. Installing again overwrites only that one file. The installed file records the `deployer` version that wrote it; when the binary is newer than the guide installed in the default folder, commands warn (`skill do deployer desatualizada (v<x>); rode: deployer skill install`, "deployer skill is out of date; run: ...") and tell you to install again. When neither the default folder nor the project has the guide, `plan --json` and `validate --json` add a warning that recommends it (not in CI). The same file, stamped with that release's version, is also published as `SKILL.md` on each release.
 
 For agents and scripts, the useful parts are `--json` and the exit codes. See [docs/json-output.md](docs/json-output.md).
 
@@ -393,7 +393,7 @@ For agents and scripts, the useful parts are `--json` and the exit codes. See [d
 
 ## Update notice and privacy
 
-When you run `plan` or `push`, `deployer` checks in the background whether a newer release exists, and prints one line to stderr after the command finishes:
+When you run `plan` or `push` (and `validate`, only when the config has a key this version does not know), `deployer` checks in the background whether a newer release exists, and prints one line to stderr after the command finishes:
 
 ```
 deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0
@@ -405,7 +405,7 @@ What the check does, exactly:
 
 - **What is sent:** one `GET` to `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest` with the header `User-Agent: deployer/<version>`. Nothing about your project, your targets or your files is sent. Like any HTTPS request, GitHub also sees your IP address.
 - **How often:** a successful answer is cached for 24 hours, so the request is made at most once a day. The cache file is `<user cache folder>/deployer/update.json` (Windows `%LocalAppData%\deployer\`, macOS `~/Library/Caches/deployer/`, Linux `$XDG_CACHE_HOME/deployer/` or `~/.cache/deployer/`).
-- **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded.
+- **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded, or when `plan`, `push` or `validate` refused a config with a key this version does not know.
 - **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary has no version (`deployer version` prints `dev`).
 - **Turn it off:** `export DEPLOYER_NO_UPDATE_CHECK=1` (PowerShell: `$env:DEPLOYER_NO_UPDATE_CHECK = "1"`; put it in your profile to make it permanent).
 

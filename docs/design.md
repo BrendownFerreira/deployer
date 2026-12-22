@@ -293,6 +293,7 @@ Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovaç�
 - Se existe versão maior (semver), ao final da saída:
   - Texto, em stderr: `deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0`
   - `--json`: um campo `"update": { "current": "1.2.0", "latest": "1.4.0", "url": "..." }`, para um agente detectar e avisar o usuário.
+- Config com chave que esta versão não conhece: `plan`, `push` e `validate` saem com 2, mandam conferir a grafia ou atualizar, com o link das releases, e mostram o aviso acima se a consulta confirmar versão nova. Outra falha não espera pela consulta.
 - Desligar: variável `DEPLOYER_NO_UPDATE_CHECK=1`. A consulta também é pulada quando `CI` está definida e em builds sem versão (`dev`).
 - Privacidade: a única informação enviada é a própria requisição ao GitHub. Nada do projeto ou do destino sai da máquina. O README documenta isso.
 - Fora de escopo na v1: `self-update` (o binário se substituir). O aviso traz o link e a atualização é manual ou pelo gerenciador de pacotes.
@@ -303,6 +304,7 @@ O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no biná
 
 - `deployer skill install` grava `SKILL.md` em `~/.claude/skills/deployer/` por padrão. `--dir <pasta>` grava em outra pasta-raiz de skills (ex.: `~/.agents/skills`); a subpasta `deployer/` é criada dentro dela. `--project` grava na pasta de skills do projeto atual (`./.claude/skills/deployer/`).
 - O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou. Quando o binário é atualizado e encontra uma skill instalada de versão mais antiga no caminho padrão, o aviso da §7.8 também sugere rodar `deployer skill install` de novo.
+- Sem a skill na pasta padrão nem no projeto, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
 - Reinstalar sobrescreve só esse arquivo; nada mais na pasta é tocado.
 - Quem não usa o comando pode baixar `skill/SKILL.md` direto do repositório ou da release, que também publica o arquivo como asset.
 

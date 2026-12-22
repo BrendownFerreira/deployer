@@ -14,7 +14,7 @@ Procure `deployer.json` na raiz do projeto. Se não existir, rode `deployer init
 
 ## 2. Validar
 
-Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os nomes dos alvos: use um deles como `<alvo>`. Se falhar (código 2), corrija o `deployer.json` e valide de novo.
+Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os nomes dos alvos: use um deles como `<alvo>`. Se falhar (código 2), corrija o `deployer.json` e valide de novo. Se o erro mandar atualizar o deployer, o arquivo tem uma chave que esta versão não conhece: confira a grafia e, se estiver certa, siga a seção 6. Nunca apague a chave para o comando passar.
 
 ## 3. Planejar, mostrar, enviar
 
@@ -44,4 +44,4 @@ Antes de mudar `exclude` ou `permissions` no schema, rode `deployer explain <cam
 
 ## 6. Versão nova
 
-Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria. Depois de atualizar o binário, `deployer skill install` renova este arquivo.
+Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria: as releases ficam em https://github.com/BrendownFerreira/deployer/releases. Depois de atualizar o binário, `deployer skill install` renova este arquivo.

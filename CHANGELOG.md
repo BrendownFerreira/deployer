@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A config with a key this version does not know now says to check the spelling or update `deployer`, with the releases link, and shows the update notice. `validate` does it too.
+- `plan --json` and `validate --json` recommend the agent skill when it is not installed (not in CI).
+
 ### Fixed
 
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.

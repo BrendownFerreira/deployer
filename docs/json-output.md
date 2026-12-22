@@ -45,7 +45,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | `plan` | object or `null` | The computed plan. `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
 | `result` | object or `null` | What `push` did. Only `push` sets it. See [When `result` is set](#when-result-is-set) |
 | `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets |
-| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan` and `push` only when the command succeeded, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
+| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan` and `push` when the command succeeded, by `plan`, `push` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
 | `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a push finished with failed items (see [Exit codes](#exit-codes)). Secrets are replaced by `***` |
 | `version` | string, optional | Only for `version --check`: the running version |
 

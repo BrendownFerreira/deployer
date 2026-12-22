@@ -10,8 +10,14 @@ import (
 )
 
 // skillHint avisa quando a skill instalada em Env.SkillDir é de uma versão mais antiga que o binário (design §7.9).
-// Não avisa em build sem semver (dev), sem skill instalada ou com versão ilegível; nunca muda o código de saída.
+// Não avisa em build sem semver (dev) nem com versão ilegível; nunca muda o código de saída.
 func (a *app) skillHint(rep *report, jsonMode bool) {
+	// Quem usa --json costuma ser agente: sem a skill na máquina nem no projeto, plan e validate a recomendam.
+	if jsonMode && a.env.SkillDir != "" && a.env.Getenv("CI") == "" && (rep.Command == "plan" || rep.Command == "validate") &&
+		!skill.Installed(a.env.SkillDir) && !skill.Installed(skill.ProjectDir()) {
+		a.warn(rep, jsonMode, "agentes: a skill do deployer ensina o uso seguro; instale com: deployer skill install (--dir <raiz> para outra ferramenta) ou leia com: deployer skill show")
+		return
+	}
 	cur := "v" + buildinfo.Version
 	if a.env.SkillDir == "" || !semver.IsValid(cur) {
 		return

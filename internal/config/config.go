@@ -9,16 +9,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/BrendownFerreira/deployer/schema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 // ErrConfig é embrulhado por todo erro de Load/Target (vira código de saída 2).
 var ErrConfig = errors.New("config")
+
+// ErrUnknownKey acompanha ErrConfig quando o arquivo tem chave fora do schema: ou é erro de digitação, ou
+// ele foi escrito para uma versão mais nova do deployer.
+var ErrUnknownKey = errors.New("confira a grafia; se a chave é de uma versão mais nova, atualize o deployer: https://github.com/BrendownFerreira/deployer/releases/latest")
 
 type ModePair struct {
 	File string `json:"file"`
@@ -171,6 +177,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
 	}
 	if err := sch.Validate(inst); err != nil {
+		if ve := (*jsonschema.ValidationError)(nil); errors.As(err, &ve) && unknownKey(ve) {
+			return nil, fmt.Errorf("%w: %s: %v; %w", ErrConfig, path, err, ErrUnknownKey)
+		}
 		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
 	}
 	c := &Config{}
@@ -224,6 +233,13 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+func unknownKey(e *jsonschema.ValidationError) bool {
+	if _, ok := e.ErrorKind.(*kind.AdditionalProperties); ok {
+		return true
+	}
+	return slices.ContainsFunc(e.Causes, unknownKey)
 }
 
 // checkDup rejeita chave repetida em qualquer objeto: o json.Unmarshal funde as repetidas num map, e

@@ -118,12 +118,17 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	}
 	err := a.exec(ctx, o, rep)
 	var info *update.Info
-	if err == nil { // comando que falhou não espera pela consulta
+	if err == nil || errors.Is(err, config.ErrUnknownKey) { // outra falha não espera pela consulta
 		info = waitUpdate(upd)
 	}
+	return a.finishUpdate(rep, o.global, err, info)
+}
+
+// finishUpdate é o finish com o aviso de versão nova no fim.
+func (a *app) finishUpdate(rep *report, g global, err error, info *update.Info) int {
 	rep.Update = info
-	code = a.finish(rep, o.global, err)
-	if info != nil && !o.json {
+	code := a.finish(rep, g, err)
+	if info != nil && !g.json {
 		fmt.Fprintln(a.err, notice(info))
 	}
 	return code

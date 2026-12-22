@@ -21,6 +21,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/BrendownFerreira/deployer/internal/trust"
+	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
 //go:embed example.json
@@ -57,7 +58,7 @@ func (a *app) cmdInit(args []string) int {
 	return 0
 }
 
-func (a *app) cmdValidate(_ context.Context, args []string) int {
+func (a *app) cmdValidate(ctx context.Context, args []string) int {
 	var o opts
 	f := a.newFlagSet("validate")
 	bindFlags("validate", f, &o)
@@ -97,7 +98,11 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 	if err == nil && !g.json {
 		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", esc(g.config), len(names), esc(strings.Join(names, ", ")))
 	}
-	return a.finish(rep, g, err)
+	var info *update.Info
+	if errors.Is(err, config.ErrUnknownKey) && a.env.Update != nil {
+		info = waitUpdate(a.env.Update.Start(ctx, buildinfo.Version))
+	}
+	return a.finishUpdate(rep, g, err, info)
 }
 
 // compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
