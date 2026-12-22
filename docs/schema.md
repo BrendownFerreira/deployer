@@ -183,6 +183,51 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - **Ctrl-C** stops before the next hook command (a running remote command is cut by closing its session, but the server may keep the process for a while), and `after` hooks never run after a cancel. A failure or Ctrl-C in `remote.before` still writes the `deploys.log` line, with `hooks_ok` and `ok` false.
 - **Trust.** Hooks run arbitrary commands, often as `root`, from a file you can version. `plan` and the `push` question list every command before any remote execution. Do not add hooks to a config you do not trust.
 
+## Releases
+
+`releases` turns an SFTP target into an atomic, reversible deploy. The server needs a POSIX shell and GNU coreutils.
+
+```
+<path>/source/          mirror of the commit (incremental upload, owned by deployer)
+<path>/releases/<id>/   copy of source per push (<id> = UTC YYYYMMDD-HHMMSS)
+<path>/current       -> releases/<id>
+<path>/shared/          .env, storage... linked into every release
+<path>/deploys.log      "<id> <commit> <date> deploy|rollback"
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `keep` | 3 | Releases kept. Failed, reverted and interrupted ones are removed; the active one never |
+| `revision_file` | none | File written into the release with `<id>` |
+| `shared` | none | Release paths replaced by a link to `shared/<path>` (must exist) |
+| `dirs` | none | Folders created inside `shared/` |
+| `links` | none | `name: target` links in `<path>` swapped on activation (`"public_html": "current/public"`). A real folder in the way is renamed to `<name>.antes-<id>` |
+| `checks` | none | `{url, release_header}`: each must answer 200 after activation and, with `release_header`, carry `<id>` in it. `{release}` in the URL becomes `<id>`. Redirects are not followed |
+| `tries`, `interval_seconds` | 24, 5 | Attempts per check |
+| `env.template` | | Template inside the source. Without `env`, no check is made |
+| `env.file`, `env.local` | `.env` | File under `shared/`; local file next to `deployer.json` used by `--send-env` |
+| `env.keep` | none | Keys that keep the server's value (`APP_KEY`) |
+| `env.generate` | none | Keys `setup` fills with `base64:<32 random bytes>` |
+
+`--send-env` follows the template: a key filled in the template takes the template's value; an empty one takes the local value, or else the server's; keys only the server has are removed. The server file is read into memory to be merged; values are never printed or written locally.
+
+Hooks with releases:
+
+| Phase | Where | A failure |
+|---|---|---|
+| `local.test`, `local.before` | your machine | nothing is sent |
+| `remote.before` | `<path>` | nothing is uploaded |
+| `remote.after` | the new release, before activation | the release is renamed `.falhou`; `current` is unchanged |
+| `remote.activated` | `current`, after activation and after a rollback | reported; no automatic rollback |
+| `remote.rollback` | the release being restored, before the switch | nothing is switched |
+| `remote.undo` | the release being abandoned, only with `rollback --undo` | nothing is switched |
+
+`--no-hooks` is refused on a target with releases.
+
+## Git
+
+`"git": {"branch": "main", "include": ["public/build"]}` publishes the commit instead of the working folder: the tree must be clean (untracked files count), the branch must match, `export-ignore` is honoured, and each `include` path is copied from the working folder on top.
+
 ## Variables
 
 Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replaced by the environment variable. `$$` is a literal `$`. A bare `$NAME` is **not** expanded, so shell variables in hook commands (`echo $HOME`) reach the shell unchanged.

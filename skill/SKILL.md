@@ -8,6 +8,10 @@ deployer-version: dev
 
 O `deployer` espelha uma pasta local em um destino (SFTP, FTP ou pasta local). Tudo é configurado em `deployer.json`; outro arquivo se indica com `-c/--config`. Todo comando, menos `skill`, aceita `--json`. `plan` e `push` escrevem em stdout um único objeto com `plan`, `result` (só no `push`), `warnings`, `update` e, em caso de erro, `error`. `validate` escreve o mesmo objeto sem `plan` nem `result`. `init` e `explain` só escrevem o objeto quando falham. `version --check` escreve `update`; `version` sozinho escreve texto.
 
+## Releases
+
+On a target with `releases`, `push` publishes a new release and can change the running site. Never run `push`, `rollback`, `setup` or `push --send-env` unasked; `plan` and `status` are read-only. `--send-env` needs the user at a terminal.
+
 ## 1. Configuração
 
 Procure `deployer.json` na raiz do projeto. Se não existir, rode `deployer init` e preencha o arquivo. Nunca escreva senha nem passphrase no arquivo: use `password_env` ou `passphrase_env` com o nome de uma variável de ambiente. Se o usuário passar a senha no chat, não a grave em lugar nenhum; peça para ele definir a variável.

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `releases` on an SFTP target: files are mirrored to `<path>/source`, each push copies it to `releases/<id>`, links `shared/`, runs `hooks.remote.after` inside the new release, switches `current` atomically, runs `hooks.remote.activated`, prunes, smoke-tests (`checks`) and rolls back on failure. `<path>/deploys.log` records deploys and rollbacks.
+- `releases.env`: every push compares the key names of `shared/.env` with a template and stops on a mismatch; `push --send-env` rebuilds it from the template and the local `.env`, shows the key names, asks, and keeps a backup.
+- `git` on a target: publish the current commit (`git archive`) plus `include`d build artifacts; refuses a dirty tree and, with `git.branch`, another branch (`--any-branch` overrides).
+- `hooks.local.test` (skipped by `push --skip-tests`) and `hooks.remote.activated`, `rollback`, `undo`.
+- Commands `rollback` (`--undo`), `status` and `setup`.
+
 ## [0.2.0-beta.3] - 2026-12-18
 
 ### Fixed

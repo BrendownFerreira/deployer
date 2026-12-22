@@ -74,7 +74,11 @@ comandos:
   init                 cria um deployer.json de exemplo (--force sobrescreve)
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
-  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks)
+  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks
+                       --skip-tests --any-branch --send-env)
+  rollback <alvo>      volta para a release anterior (--yes --undo)
+  status <alvo>        mostra a release ativa, as releases e o deploys.log
+  setup <alvo>         cria as pastas de releases e o shared/.env que faltar
   trust                confia no deployer.json (hooks, files, ${VAR}); plan e push pedem isso
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
@@ -104,6 +108,8 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return a.cmdRun(ctx, "plan", rest)
 	case "push":
 		return a.cmdRun(ctx, "push", rest)
+	case "rollback", "status", "setup":
+		return a.cmdRelease(ctx, args[0], rest)
 	case "trust":
 		return a.cmdTrust(rest)
 	case "explain":
@@ -156,8 +162,19 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
 		fs.BoolVar(&o.noHooks, "no-hooks", false, "não executa os hooks")
+		fs.BoolVar(&o.skipTests, "skip-tests", false, "não executa hooks.local.test")
+		fs.BoolVar(&o.anyBranch, "any-branch", false, "publica mesmo fora de git.branch")
+		fs.BoolVar(&o.sendEnv, "send-env", false, "monta o .env compartilhado pelo molde e pelo local, com confirmação")
 	},
-	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"rollback": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de voltar")
+		fs.BoolVar(&o.undo, "undo", false, "roda hooks.remote.undo na release atual antes da troca")
+		fs.BoolVar(&o.forceUnlock, "force-unlock", false, "assume um lock existente")
+	},
+	"status": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"setup":  func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"trust":  func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"explain": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		fs.StringVar(&o.tname, "target", "", "alvo cujas regras somam às da raiz")

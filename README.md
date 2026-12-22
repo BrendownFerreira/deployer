@@ -198,6 +198,17 @@ On an SFTP target a deploy rarely ends at the upload: the service must restart, 
 
 Hooks run arbitrary commands with the SSH user's rights. Read the commands in `plan` before every `push`, and do not add them to a config you do not trust. Values expanded inside hooks are shown as `***` in the command output.
 
+### Releases
+
+On an SFTP target, [`releases`](docs/schema.md#releases) publishes into `releases/<id>` with a `current` link, shared files, environment checks, smoke tests and rollback:
+
+```sh
+deployer setup prod      # folders and the first shared/.env
+deployer push prod       # tests, build, upload, release, activate, check
+deployer status prod
+deployer rollback prod   # --undo also runs hooks.remote.undo
+```
+
 ### Trust
 
 A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).

@@ -58,6 +58,8 @@ type Target struct {
 	Permissions   *Permissions
 	Hooks         Hooks             `json:"hooks"`
 	Files         map[string]string `json:"files"`
+	Git           *Git              `json:"git"`
+	Releases      *Releases         `json:"releases"`
 
 	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
 	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
@@ -68,6 +70,49 @@ type Target struct {
 type HookList struct {
 	Before []string `json:"before"`
 	After  []string `json:"after"`
+	// Test é só local (pulado por --skip-tests); Activated, Rollback e Undo são só remotos e de releases.
+	Test      []string `json:"test"`
+	Activated []string `json:"activated"`
+	Rollback  []string `json:"rollback"`
+	Undo      []string `json:"undo"`
+}
+
+func (l HookList) len() int {
+	return len(l.Before) + len(l.After) + len(l.Test) + len(l.Activated) + len(l.Rollback) + len(l.Undo)
+}
+
+// Git publica o commit atual (git archive) em vez da pasta de trabalho.
+type Git struct {
+	Branch  string   `json:"branch"`  // vazio = qualquer ramo
+	Include []string `json:"include"` // artefatos ignorados pelo git que vão junto (ex.: o build)
+}
+
+// Releases publica em releases/<id> com link current.
+type Releases struct {
+	Keep            int               `json:"keep"`
+	RevisionFile    string            `json:"revision_file"`
+	Shared          []string          `json:"shared"` // caminhos da release que são links para shared/
+	Dirs            []string          `json:"dirs"`   // pastas criadas dentro de shared/
+	Links           map[string]string `json:"links"`  // nome (em path) -> alvo relativo
+	Checks          []Check           `json:"checks"`
+	Tries           int               `json:"tries"`
+	IntervalSeconds *int              `json:"interval_seconds"`
+	Env             *Env              `json:"env"`
+}
+
+// Check é uma URL que precisa responder 200 depois da ativação; {release} vira o id.
+type Check struct {
+	URL           string `json:"url"`
+	ReleaseHeader string `json:"release_header"`
+}
+
+// Env confere e monta shared/<File> contra Template.
+type Env struct {
+	Template string   `json:"template"` // relativo à origem
+	File     string   `json:"file"`     // relativo a shared/ (padrão .env)
+	Local    string   `json:"local"`    // relativo ao deployer.json (padrão .env)
+	Keep     []string `json:"keep"`     // chaves que o servidor nunca perde
+	Generate []string `json:"generate"` // chaves que o setup sorteia
 }
 
 type Hooks struct {
@@ -76,7 +121,7 @@ type Hooks struct {
 }
 
 func (h Hooks) Empty() bool {
-	return len(h.Local.Before)+len(h.Local.After)+len(h.Remote.Before)+len(h.Remote.After) == 0
+	return h.Local.len()+h.Remote.len() == 0
 }
 
 type Config struct {
@@ -207,6 +252,22 @@ func Load(path string) (*Config, error) {
 			t.err = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, t.err)
 		}
 		applyDefaults(t)
+		if r := t.Releases; r != nil {
+			rel := append(append(append([]string{}, r.Shared...), r.Dirs...), r.Env.File)
+			if r.RevisionFile != "" {
+				rel = append(rel, r.RevisionFile)
+			}
+			for name, target := range r.Links {
+				rel = append(rel, name, target)
+			}
+			for _, k := range rel {
+				if !validDest(k) {
+					return nil, fmt.Errorf("%w: alvo %q: releases: %q precisa ser um caminho relativo, com /", ErrConfig, name, k)
+				}
+			}
+		} else if t.Hooks.Remote.len() != len(t.Hooks.Remote.Before)+len(t.Hooks.Remote.After) {
+			return nil, fmt.Errorf("%w: alvo %q: hooks.remote.activated, rollback e undo só valem com releases", ErrConfig, name)
+		}
 		for k := range t.Files {
 			if !validDest(k) {
 				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
@@ -309,6 +370,27 @@ func (c *Config) Resolve(p string) string {
 }
 
 func applyDefaults(t *Target) {
+	if r := t.Releases; r != nil {
+		if r.Keep == 0 {
+			r.Keep = 3
+		}
+		if r.Tries == 0 {
+			r.Tries = 24
+		}
+		if r.IntervalSeconds == nil {
+			five := 5
+			r.IntervalSeconds = &five
+		}
+		if r.Env == nil {
+			r.Env = &Env{}
+		}
+		if r.Env.File == "" {
+			r.Env.File = ".env"
+		}
+		if r.Env.Local == "" {
+			r.Env.Local = ".env"
+		}
+	}
 	if t.Keep == 0 {
 		t.Keep = 5
 	}

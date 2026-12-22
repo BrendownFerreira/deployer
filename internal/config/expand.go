@@ -112,10 +112,13 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 		}
 		return out
 	}
-	t.Run = Hooks{
-		Local:  HookList{Before: list("hooks.local.before", t.Hooks.Local.Before), After: list("hooks.local.after", t.Hooks.Local.After)},
-		Remote: HookList{Before: list("hooks.remote.before", t.Hooks.Remote.Before), After: list("hooks.remote.after", t.Hooks.Remote.After)},
+	all := func(prefix string, h HookList) HookList {
+		return HookList{
+			Before: list(prefix+".before", h.Before), After: list(prefix+".after", h.After), Test: list(prefix+".test", h.Test),
+			Activated: list(prefix+".activated", h.Activated), Rollback: list(prefix+".rollback", h.Rollback), Undo: list(prefix+".undo", h.Undo),
+		}
 	}
+	t.Run = Hooks{Local: all("hooks.local", t.Hooks.Local), Remote: all("hooks.remote", t.Hooks.Remote)}
 	return syntax
 }
 

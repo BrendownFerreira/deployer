@@ -29,6 +29,7 @@ type TargetSummary struct {
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
 	LocalPath string
+	Releases  *config.Releases
 }
 
 type Summary struct {
@@ -101,7 +102,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	sort.Strings(names)
 	for _, n := range names {
 		t := cfg.Targets[n]
-		g := TargetSummary{Name: n, Hooks: t.Hooks}
+		g := TargetSummary{Name: n, Hooks: t.Hooks, Releases: t.Releases}
 		fields, _ := rawT[n].(map[string]any)
 		// password_env manda o valor dessa variável como senha ao host; cru, nunca o expandido por Load
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
@@ -148,7 +149,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.Releases != nil {
 			s.Targets = append(s.Targets, g)
 		}
 	}

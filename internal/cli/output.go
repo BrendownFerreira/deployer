@@ -30,6 +30,13 @@ type report struct {
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
 	Error    string       `json:"error,omitempty"`
 	Version  string       `json:"version,omitempty"` // só em version --check
+	Release  *jsonRelease `json:"release,omitempty"` // releases e/ou git
+}
+
+type jsonRelease struct {
+	ID       string `json:"id,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Branch   string `json:"branch,omitempty"`
 }
 
 type jsonChmod struct {
@@ -52,8 +59,12 @@ type jsonPlan struct {
 }
 
 type jsonHookList struct {
-	Before []string `json:"before"`
-	After  []string `json:"after"`
+	Before    []string `json:"before"`
+	After     []string `json:"after"`
+	Test      []string `json:"test,omitempty"`
+	Activated []string `json:"activated,omitempty"`
+	Rollback  []string `json:"rollback,omitempty"`
+	Undo      []string `json:"undo,omitempty"`
 }
 
 // jsonHooks são os comandos crus do alvo (nunca os expandidos); as listas nunca são null.
@@ -63,7 +74,9 @@ type jsonHooks struct {
 }
 
 func newJSONHooks(h config.Hooks) jsonHooks {
-	l := func(x config.HookList) jsonHookList { return jsonHookList{nz(x.Before), nz(x.After)} }
+	l := func(x config.HookList) jsonHookList {
+		return jsonHookList{nz(x.Before), nz(x.After), x.Test, x.Activated, x.Rollback, x.Undo}
+	}
 	return jsonHooks{l(h.Local), l(h.Remote)}
 }
 
@@ -173,7 +186,8 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 		for _, g := range []struct {
 			label string
 			cmds  []string
-		}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
+		}{{"[local] testes", hk.Local.Test}, {"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After},
+			{"[remoto] ativada", hk.Remote.Activated}, {"[remoto] na volta", hk.Remote.Rollback}, {"[remoto] na volta com --undo", hk.Remote.Undo}, {"[local] depois", hk.Local.After}} {
 			for _, c := range g.cmds {
 				fmt.Fprintf(a.out, "  > %s: %s\n", g.label, esc(c))
 			}
@@ -287,9 +301,19 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		for _, h := range []struct {
 			n string
 			l []string
-		}{{"hooks.local.before", t.Hooks.Local.Before}, {"hooks.local.after", t.Hooks.Local.After}, {"hooks.remote.before", t.Hooks.Remote.Before}, {"hooks.remote.after", t.Hooks.Remote.After}} {
+		}{{"hooks.local.test", t.Hooks.Local.Test}, {"hooks.local.before", t.Hooks.Local.Before}, {"hooks.local.after", t.Hooks.Local.After}, {"hooks.remote.before", t.Hooks.Remote.Before}, {"hooks.remote.after", t.Hooks.Remote.After},
+			{"hooks.remote.activated", t.Hooks.Remote.Activated}, {"hooks.remote.rollback", t.Hooks.Remote.Rollback}, {"hooks.remote.undo", t.Hooks.Remote.Undo}} {
 			for _, c := range h.l {
 				fmt.Fprintf(w, "  %s: %s\n", h.n, esc(c))
+			}
+		}
+		if r := t.Releases; r != nil {
+			fmt.Fprintf(w, "  releases: guarda %d, apaga as demais em releases/\n", r.Keep)
+			for _, name := range slices.Sorted(maps.Keys(r.Links)) {
+				fmt.Fprintf(w, "  releases.links: %s -> %s\n", esc(name), esc(r.Links[name]))
+			}
+			if r.Env != nil && r.Env.Template != "" {
+				fmt.Fprintf(w, "  releases.env: lê %s e pode gravar shared/%s\n", esc(r.Env.Local), esc(r.Env.File))
 			}
 		}
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {

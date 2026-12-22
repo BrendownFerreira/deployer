@@ -60,20 +60,79 @@
         }
       }
     },
-    "hookList": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "before": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "after": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-      }
-    },
+    "commands": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "hooks": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "local": { "$ref": "#/$defs/hookList" },
-        "remote": { "$ref": "#/$defs/hookList" }
+        "local": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "test": { "$ref": "#/$defs/commands" },
+            "before": { "$ref": "#/$defs/commands" },
+            "after": { "$ref": "#/$defs/commands" }
+          }
+        },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": { "$ref": "#/$defs/commands" },
+            "after": { "$ref": "#/$defs/commands" },
+            "activated": { "$ref": "#/$defs/commands" },
+            "rollback": { "$ref": "#/$defs/commands" },
+            "undo": { "$ref": "#/$defs/commands" }
+          }
+        }
+      }
+    },
+    "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Publica o commit atual (git archive); exige a árvore limpa.",
+      "properties": {
+        "branch": { "type": "string", "minLength": 1 },
+        "include": { "$ref": "#/$defs/paths" }
+      }
+    },
+    "releases": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "releases/<id> com link current (só sftp, servidor com shell POSIX e coreutils GNU).",
+      "properties": {
+        "keep": { "type": "integer", "minimum": 1 },
+        "revision_file": { "type": "string", "minLength": 1 },
+        "shared": { "$ref": "#/$defs/paths" },
+        "dirs": { "$ref": "#/$defs/paths" },
+        "links": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "url": { "type": "string", "pattern": "^https?://" },
+              "release_header": { "type": "string", "minLength": 1 }
+            },
+            "required": ["url"]
+          }
+        },
+        "tries": { "type": "integer", "minimum": 1 },
+        "interval_seconds": { "type": "integer", "minimum": 0 },
+        "env": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "template": { "type": "string", "minLength": 1 },
+            "file": { "type": "string", "minLength": 1 },
+            "local": { "type": "string", "minLength": 1 },
+            "keep": { "$ref": "#/$defs/paths" },
+            "generate": { "$ref": "#/$defs/paths" }
+          },
+          "required": ["template"]
+        }
       }
     },
     "target": {
@@ -100,6 +159,8 @@
         "exclude": { "$ref": "#/$defs/exclude" },
         "permissions": { "$ref": "#/$defs/permissions" },
         "hooks": { "$ref": "#/$defs/hooks" },
+        "git": { "$ref": "#/$defs/git" },
+        "releases": { "$ref": "#/$defs/releases" },
         "files": {
           "type": "object",
           "propertyNames": { "minLength": 1 },
@@ -120,7 +181,7 @@
             "properties": { "type": { "const": "sftp" } },
             "required": ["type"]
           },
-          "else": { "properties": { "hooks": { "properties": { "remote": false } } } }
+          "else": { "properties": { "releases": false, "hooks": { "properties": { "remote": false } } } }
         }
       ]
     }

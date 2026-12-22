@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,12 +22,14 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/apply"
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/gitsrc"
 	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
 	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/release"
 	"github.com/BrendownFerreira/deployer/internal/scan"
 	"github.com/BrendownFerreira/deployer/internal/state"
 	"github.com/BrendownFerreira/deployer/internal/transport"
@@ -49,6 +52,7 @@ type opts struct {
 	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks bool
 	force, check                                             bool   // init --force, version --check
 	tname                                                    string // explain --target
+	skipTests, anyBranch, sendEnv, undo                      bool
 	dir                                                      string // skill install --dir
 	project                                                  bool   // skill install --project
 }
@@ -191,18 +195,7 @@ func (a *app) gate(o opts, cfg *config.Config) error {
 	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c \"%s\"", config.ErrConfig, esc(o.config))
 }
 
-func (a *app) exec(ctx context.Context, o opts, rep *report) error {
-	cfg, err := config.Load(o.config)
-	if err != nil {
-		return err
-	}
-	if err := a.gate(o, cfg); err != nil {
-		return err
-	}
-	tg, err := cfg.Target(o.target)
-	if err != nil {
-		return err
-	}
+func (a *app) addSecrets(tg *config.Target) {
 	for _, e := range []string{tg.PasswordEnv, tg.PassphraseEnv} {
 		if e != "" {
 			a.secrets = append(a.secrets, a.env.Getenv(e))
@@ -218,7 +211,46 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			}
 		}
 	}
+}
+
+func (a *app) exec(ctx context.Context, o opts, rep *report) error {
+	cfg, err := config.Load(o.config)
+	if err != nil {
+		return err
+	}
+	if err := a.gate(o, cfg); err != nil {
+		return err
+	}
+	tg, err := cfg.Target(o.target)
+	if err != nil {
+		return err
+	}
+	a.addSecrets(tg)
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
+	rl := tg.Releases
+	if rl != nil && o.noHooks {
+		return fmt.Errorf("%w: --no-hooks não vale com releases: a release sairia sem os passos dela", config.ErrConfig)
+	}
+	if o.sendEnv && (rl == nil || rl.Env.Template == "") {
+		return fmt.Errorf("%w: --send-env exige releases.env no alvo", config.ErrConfig)
+	}
+	if o.sendEnv && o.cmd == "push" && (o.json || !a.env.IsTTY()) {
+		return errors.New("--send-env precisa de um terminal para a confirmação")
+	}
+	// antes dos testes e do build: árvore suja ou ramo errado param já
+	var head gitsrc.Head
+	if tg.Git != nil {
+		if head, err = gitsrc.Inspect(cfg.Dir, tg.Git.Branch, o.anyBranch); err != nil {
+			return err
+		}
+		rep.Release = &jsonRelease{Revision: head.Short, Branch: head.Branch}
+		if !o.json {
+			fmt.Fprintf(a.out, "Commit %s do ramo %s\n", head.Short, esc(head.Branch))
+		}
+		if !head.OnRemote {
+			warn("o commit não está em nenhum ramo remoto; o que sobe não está no servidor git")
+		}
+	}
 	m, r, err := compileRules(cfg, tg, o.config)
 	if err != nil {
 		return err
@@ -274,13 +306,45 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		warn("o plano não reflete o build: hooks.local.before só roda no push")
 	}
 	if useHooks {
+		if !o.skipTests {
+			if err := runHooks(hooks.Local(cfg.Dir), "local", "test", hk.Local.Test, tg.Run.Local.Test); err != nil {
+				return err
+			}
+		}
 		if err := runHooks(hooks.Local(cfg.Dir), "local", "before", hk.Local.Before, tg.Run.Local.Before); err != nil {
 			return err
 		}
 	}
+	if tg.Git != nil {
+		tmp, err := os.MkdirTemp("", "deployer-src-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		include := tg.Git.Include
+		if o.cmd == "plan" { // o plan não roda o build: artefato ausente não é erro
+			include = nil
+			for _, inc := range tg.Git.Include {
+				if _, err := os.Stat(filepath.Join(cfg.Dir, inc)); err == nil {
+					include = append(include, inc)
+				} else {
+					warn("o plano não inclui " + inc + " (ainda não gerado)")
+				}
+			}
+		}
+		// o commit conferido antes dos hooks, mesmo que o HEAD tenha andado durante os testes
+		ws, err := gitsrc.Export(cfg.Dir, head.Commit, tmp, include)
+		if err != nil {
+			return err
+		}
+		warn(ws...)
+		exported := *cfg
+		exported.Source = tmp
+		cfg = &exported
+	}
 
 	cacheFile := ""
-	if dir, err := paths.CacheDir(); err == nil { // sem pasta de cache o scan só roda sem cache
+	if dir, err := paths.CacheDir(); err == nil && tg.Git == nil { // sem pasta de cache o scan só roda sem cache
 		sum := sha256.Sum256([]byte(cfg.Source))
 		cacheFile = filepath.Join(dir, "hash-cache", hex.EncodeToString(sum[:])[:16]+".json")
 	}
@@ -304,14 +368,20 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			warn(w.Warnings()...)
 		}
 	}
-	loc, err := state.Locate(ctx, tg, t)
+	sync := tg // o alvo do espelho: com releases, <path>/source
+	if rl != nil {
+		c := *tg
+		c.Path = transport.Join(tg.Path, release.SourceDir)
+		sync, o.mirror = &c, true
+	}
+	loc, err := state.Locate(ctx, sync, t)
 	if err != nil {
 		return err
 	}
 	if loc.Warning != "" {
 		warn(loc.Warning)
 	}
-	guard, undecided := newStateGuard(ctx, t, tg, loc)
+	guard, undecided := newStateGuard(ctx, t, sync, loc)
 	if undecided {
 		const msg = "não dá para saber se a pasta de estado fica dentro de path (um é relativo e o destino não informa a home); use caminhos absolutos em path e state_dir"
 		if o.cmd == "push" && o.mirror {
@@ -353,7 +423,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if prevWarn != "" {
 		warn(prevWarn)
 	}
-	infos, err := t.List(ctx, tg.Path, guard.prune(m))
+	infos, err := t.List(ctx, sync.Path, guard.prune(m))
 	if err != nil {
 		return err
 	}
@@ -367,7 +437,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		remote[i.Path] = i
 	}
 	for dest := range fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
-		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dest)); {
+		switch i, err := t.Stat(ctx, transport.Join(sync.Path, dest)); {
 		case err == nil:
 			i.Path = dest
 			remote[dest] = i
@@ -376,7 +446,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	for _, d := range fdirs { // pasta que a origem não tem (em geral excluída): existente vale como está, sem mkdir nem chmod
-		switch i, err := t.Stat(ctx, transport.Join(tg.Path, d)); {
+		switch i, err := t.Stat(ctx, transport.Join(sync.Path, d)); {
 		case err == nil && i.Dir:
 			i.Path = d
 			remote[d] = i
@@ -394,7 +464,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 	removeOrphans := func() { // só com o lock; falha vira aviso
 		for _, o := range orphans {
-			if err := t.Remove(ctx, transport.Join(tg.Path, o)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := t.Remove(ctx, transport.Join(sync.Path, o)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				warn(fmt.Sprintf("temporário órfão não apagado: %s: %v", o, err))
 			}
 		}
@@ -407,7 +477,19 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	if !o.json {
 		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
 	}
-	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
+	var srv *release.Server
+	var envNext []byte
+	if rl != nil {
+		rn, ok := t.(transport.Runner)
+		if !ok {
+			return fmt.Errorf("%w: releases exige um alvo que execute comandos (sftp)", config.ErrConfig)
+		}
+		srv = &release.Server{Run: rn, Base: tg.Path, Opt: *rl, Out: a.err}
+		if envNext, err = a.envStep(ctx, o, cfg, srv); err != nil {
+			return err
+		}
+	}
+	if o.cmd == "plan" || (rl == nil && p.Empty() && !(useHooks && needsRun(hk))) {
 		if o.cmd == "push" {
 			removeOrphans()
 			rep.Result = newResult(apply.Result{})
@@ -417,7 +499,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	var rex hooks.Exec
-	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After) > 0 {
+	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After)+len(hk.Remote.Activated)+len(hk.Remote.Rollback) > 0 {
 		rn, ok := t.(transport.Runner)
 		if !ok {
 			return fmt.Errorf("%w: hooks.remote exige um alvo que execute comandos (sftp)", config.ErrConfig)
@@ -438,6 +520,17 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 
+	if envNext != nil {
+		id := release.ID(a.env.Now())
+		file := rl.Env.File
+		if err := srv.BackupShared(ctx, file, id); err != nil {
+			return fmt.Errorf("falha ao guardar o %s anterior: %w", file, err)
+		}
+		if err := t.Write(ctx, transport.Join(tg.Path, "shared", file), bytes.NewReader(envNext), 0o600); err != nil {
+			return fmt.Errorf("falha ao gravar shared/%s: %w", file, err)
+		}
+		fmt.Fprintf(a.out, "shared/%s gravado; cópia do anterior em shared/%s.bak-%s\n", file, file, id)
+	}
 	removeOrphans()
 	res := newResult(apply.Result{})
 	rep.Result = res
@@ -463,8 +556,8 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 	if useHooks {
 		// o hook remoto roda com "cd <path> || exit 1": no 1º deploy o path ainda não existe (o envio o criaria)
-		if rex != nil {
-			if err := t.Mkdir(ctx, tg.Path); err != nil {
+		if rex != nil || srv != nil {
+			if err := t.Mkdir(ctx, sync.Path); err != nil {
 				writeLog(false)
 				return errors.Join(fmt.Errorf("não consegui criar o path antes dos hooks remotos: %w", err), saveErr)
 			}
@@ -480,7 +573,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 				fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
 			}
 		}
-		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
+		ares, man := apply.Run(ctx, apply.Params{T: t, Root: sync.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
 			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
 		warn(ares.Warnings...)
 		transportWarnings()
@@ -504,11 +597,16 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	// Falha de envio ou de gravação do manifesto: os hooks after não rodam.
 	var hookErr error
 	if useHooks && len(res.Failed) == 0 && saveErr == nil {
-		if hookErr = runHooks(rex, "remote", "after", hk.Remote.After, tg.Run.Remote.After); hookErr == nil {
+		if srv != nil {
+			hookErr = a.deploy(ctx, o, rep, srv, tg, head.Short, runHooks)
+		} else {
+			hookErr = runHooks(rex, "remote", "after", hk.Remote.After, tg.Run.Remote.After)
+		}
+		if hookErr == nil {
 			hookErr = runHooks(hooks.Local(cfg.Dir), "local", "after", hk.Local.After, tg.Run.Local.After)
 		}
 	}
-	if !p.Empty() || len(hres) > 0 {
+	if !p.Empty() || len(hres) > 0 || srv != nil {
 		writeLog(hookErr == nil)
 	}
 	if saveErr != nil {
