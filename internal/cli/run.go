@@ -45,12 +45,12 @@ var errFailed = errors.New("falhas durante o envio")
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
-	cmd, target                                              string
-	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks bool
-	force, check                                             bool   // init --force, version --check
-	tname                                                    string // explain --target
-	dir                                                      string // skill install --dir
-	project                                                  bool   // skill install --project
+	cmd, target                                                          string
+	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks, allowEmpty bool
+	force, check                                                         bool   // init --force, version --check
+	tname                                                                string // explain --target
+	dir                                                                  string // skill install --dir
+	project                                                              bool   // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -219,7 +219,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
-	m, r, err := compileRules(cfg, tg, o.config)
+	m, r, err := compileRules(cfg, tg, o.config, true)
 	if err != nil {
 		return err
 	}
@@ -289,6 +289,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		return err
 	}
 	warn(sc.Warnings...)
+	noFiles := !slices.ContainsFunc(sc.Entries, func(e manifest.Entry) bool { return e.Kind == manifest.File })
 	fsrc, fdirs, err := addFiles(cfg, tg, r, &sc)
 	if err != nil {
 		return err
@@ -406,6 +407,13 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	rep.Plan.Hooks = newJSONHooks(hk)
 	if !o.json {
 		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
+	}
+	if noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
+		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))
+		if o.cmd == "push" {
+			return errors.New(msg)
+		}
+		warn(msg)
 	}
 	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
 		if o.cmd == "push" {

@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.4] - 2026-12-21
+
+Fixes two ways a push could empty the destination and still exit 0. Upgrade before the next push if `source` is, or may become, a symlink or junction, or if a build fills it.
+
+### Added
+
+- `push --allow-empty`: accepts a source with no files. Without it, a push that would delete files because the source has none is refused with exit 1, before anything is sent or deleted, and `plan` warns. This also applies to `--mirror`.
+
+### Fixed
+
+- A `source` that is a symlink or a junction was read as an empty folder, so the push deleted every file it had uploaded. The link is now followed. A `source` that does not exist or is not a folder is an error. Links **inside** the source are still skipped with a warning.
+- A `local` target whose `path` is a link was listed as empty: every push sent everything again and removed files stayed on the destination.
+- Old files were deleted even when sending the new ones failed, which could leave a page pointing at a file that no longer existed. Deletions now wait for a push without upload failures and a warning says how many were postponed. A file replaced by a folder with the same name (or the opposite) still goes at once, because it blocks the upload.
+
+### Security
+
+- Windows: a config that nobody trusted could open a connection to another machine through `source` (`plan`, `push`, `validate`, `explain`) or `key` (`plan`, `push`) with a network path such as `//host/share`, with `${VAR}` already expanded in the host name. Nothing on another machine is touched before trust now, and a `key` on a network path makes the config sensitive, so it asks for trust once.
+- A secret that is part of another secret (user `app`, password `app_x`) left the rest of the longer one visible in the output.
+- `validate` and `explain` escape control characters in names that come from the config.
+- Release binaries are built with Go 1.27.5, which fixes four standard library vulnerabilities reachable from `deployer` (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
 ## [0.2.0-beta.3] - 2026-12-18
 
 ### Fixed

@@ -64,7 +64,7 @@ Open a new terminal (the change does not reach terminals that are already open) 
 
 ### `go install`
 
-With Go 1.27.4 or newer:
+With Go 1.27.5 or newer:
 
 ```sh
 go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
@@ -74,12 +74,12 @@ The binary lands in `$(go env GOBIN)`, or `$(go env GOPATH)/bin` when `GOBIN` is
 
 ### Beta releases
 
-Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.3`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
+Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-releases**: same archives, `checksums.txt`, `SKILL.md` and schema as a stable release, but they never become the "latest" release, so `go install ...@latest`, the download links above and the [update notice](#update-notice-and-privacy) keep pointing at the stable version. The current beta, `v0.2.0-beta.4`, adds [hooks, per-environment files and `${VAR}`](#hooks-per-environment-files-and-variables) and [trust](#trust); read [Trust](#trust) before upgrading, since configs with these features, `password_env` or a `local` target ask for trust once, and a config with a repeated JSON key is now an error (see the [CHANGELOG](CHANGELOG.md)).
 
 A specific beta with `go install` (reports its version as `dev`, as above):
 
 ```sh
-go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.3
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.4
 ```
 
 The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
@@ -166,7 +166,7 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 
 (`Concluído` = "Done"; `enviados` = uploaded, `apagados` = deleted, `falhas` = failures.)
 
-`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking, unless the target has remote hooks or `hooks.local.after` (and `--no-hooks` is not given). An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there.
+`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking, unless the target has remote hooks or `hooks.local.after` (and `--no-hooks` is not given). An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there. Deletions wait too: when an upload fails, the old files stay until a push without upload failures (`<N> exclusões adiadas porque houve falha no envio`, "N deletions postponed").
 
 ### Running without a terminal
 
@@ -200,7 +200,7 @@ Hooks run arbitrary commands with the SSH user's rights. Read the commands in `p
 
 ### Trust
 
-A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).
+A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `key` on a network path (`//host/share`, Windows), a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).
 
 - `plan` and `push` (also with `--dry-run`) ask `Confiar neste deployer.json? [s/N]` before connecting or running anything. The summary shows the raw text of the config (variables are not expanded) and, for `files`, the local origin, which is shown nowhere else. `--yes` does not count as trust.
 - Without a terminal, or with `--json`, they fail with exit 2, with an error that contains `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `).
@@ -226,6 +226,8 @@ The rule that matters most: **an excluded path is neither uploaded nor ever dele
 ### Deletion only of what it owns
 
 After a deploy, `deployer` records every file it uploaded. On the next deploy it deletes only files that it uploaded before and that no longer exist in your source. Files that are on the server but unknown to it (**foreign** files) are listed in the plan and left alone.
+
+If the source has no files at all (for example, a build that failed quietly) and the push would delete something, `push` refuses with exit 1 and `plan` warns. If emptying the destination is what you want, pass `push --allow-empty`.
 
 `push --mirror` also deletes the foreign files, so the server ends up identical to the source apart from excluded paths. Use it deliberately, and read the plan first.
 
@@ -262,7 +264,7 @@ When a file `deployer` uploaded has changed or vanished on the server since, the
 
 ### Safe uploads
 
-Each file is written as `<name>.<random>.deployer-tmp` and renamed into place, so a web server never serves half a file. A temporary file left behind by an interrupted push is an orphan: `plan` warns `temporários órfãos no destino: <N>` ("orphan temporary files on the destination"), and every `push` deletes them before uploading, with or without `--mirror`. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. Symlinks in the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
+Each file is written as `<name>.<random>.deployer-tmp` and renamed into place, so a web server never serves half a file. A temporary file left behind by an interrupted push is an orphan: `plan` warns `temporários órfãos no destino: <N>` ("orphan temporary files on the destination"), and every `push` deletes them before uploading, with or without `--mirror`. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. A `source` or a local `path` that is itself a symlink or junction is followed; symlinks inside the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
 
 ## Targets and authentication
 

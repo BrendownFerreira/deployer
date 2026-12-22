@@ -184,12 +184,41 @@ func (r *runner) run(ctx context.Context) {
 		}
 	}
 
-	for _, d := range r.Plan.Delete {
-		r.remove(ctx, d, opDelete)
+	postponed := 0
+	for _, l := range []struct {
+		op    string
+		paths []string
+	}{{opDelete, r.Plan.Delete}, {opRmdir, r.Plan.RemoveDir}} {
+		for _, d := range l.paths {
+			if r.postpone(d) {
+				postponed++
+				continue
+			}
+			r.remove(ctx, d, l.op)
+		}
 	}
-	for _, d := range r.Plan.RemoveDir {
-		r.remove(ctx, d, opRmdir)
+	if postponed > 0 {
+		r.warn("%d exclusões adiadas porque houve falha no envio; o próximo push sem falhas as faz", postponed)
 	}
+}
+
+// postpone diz se a exclusão de d espera: com falha no envio, o que ficou no destino ainda pode
+// depender dos arquivos antigos. A exceção é a troca de arquivo por pasta (ou o inverso), em que
+// o envio falhou justamente porque d ocupa o lugar.
+func (r *runner) postpone(d string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	failed := false
+	for _, f := range r.res.Failed {
+		if f.Op != opMkdir && f.Op != opUpload && f.Op != opSkip {
+			continue
+		}
+		if f.Path == d || strings.HasPrefix(f.Path, d+"/") || strings.HasPrefix(d, f.Path+"/") {
+			return false
+		}
+		failed = true
+	}
+	return failed
 }
 
 // remove apaga um item. Se a raiz não existe, nada é apagado; falha de RemoveDir é aviso, não falha.

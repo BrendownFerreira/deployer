@@ -167,7 +167,7 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 	c := Commands()
 	for cmd, want := range map[string][]string{
 		"plan":          {"-c", "--config", "--json", "-v", "--verbose"},
-		"push":          {"--yes", "--mirror", "--accept-new-host", "--dry-run", "--force-unlock", "--json"},
+		"push":          {"--yes", "--mirror", "--accept-new-host", "--dry-run", "--force-unlock", "--allow-empty", "--json"},
 		"init":          {"--force", "--config"},
 		"explain":       {"--target"},
 		"version":       {"--check"},
@@ -284,7 +284,7 @@ func TestSkillJSONContract(t *testing.T) {
 
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
 		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url"}
-	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source"}
+	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 	for _, n := range required {
 		known[n] = true

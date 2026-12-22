@@ -557,3 +557,42 @@ func TestFilesReadErrorHidesLocalPath(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 }
+
+// O index antigo ainda aponta para app-1.js: com o envio do novo falhando, ele não pode sumir.
+func TestFailedUploadPostponesDeletes(t *testing.T) {
+	src, loc := fixture(t, map[string]string{"index.html": "1", "app-1.js": "1", "old/x.js": "x"})
+	dst := root(t)
+	tr := local_()
+	_, m1, _ := push(t, tr, dst, src, loc, nil, 1, false)
+	src2, loc2 := fixture(t, map[string]string{"index.html": "22", "app-2.js": "2"})
+	res, m2, _ := push(t, &flaky{Transport: tr, failWrite: map[string]bool{"index.html": true}}, dst, src2, loc2, m1, 1, false)
+	if len(res.Failed) != 1 || len(res.Deleted) != 0 || len(res.Warnings) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	if got := paths(m2); !slices.Equal(got, []string{"app-1.js", "app-2.js", "index.html", "old", "old/x.js"}) {
+		t.Fatalf("entries = %v", got)
+	}
+	res, _, _ = push(t, tr, dst, src2, loc2, m2, 1, false) // o push seguinte conclui
+	if len(res.Failed) != 0 || !slices.Equal(res.Deleted, []string{"app-1.js", "old/x.js", "old"}) {
+		t.Fatalf("2º push = %+v", res)
+	}
+}
+
+// Trocar arquivo por pasta (ou o inverso) falha no 1º push e só converge se o antigo sair.
+func TestFileDirSwapStillConverges(t *testing.T) {
+	for name, c := range map[string][2]map[string]string{
+		"arquivo vira pasta": {{"x": "1"}, {"x/a": "2"}},
+		"pasta vira arquivo": {{"x/a": "1"}, {"x": "2"}},
+	} {
+		src, loc := fixture(t, c[0])
+		dst := root(t)
+		tr := local_()
+		_, m, _ := push(t, tr, dst, src, loc, nil, 1, false)
+		src, loc = fixture(t, c[1])
+		_, m, _ = push(t, tr, dst, src, loc, m, 1, false)
+		res, _, _ := push(t, tr, dst, src, loc, m, 1, false)
+		if len(res.Failed) != 0 || len(res.Uploaded) != 1 {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+}

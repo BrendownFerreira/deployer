@@ -1,0 +1,139 @@
+package cli
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// linkDir cria um link de pasta que não exige privilégio: junction no Windows, symlink no resto.
+func linkDir(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.FromSlash(link), filepath.FromSlash(target)).CombinedOutput(); err != nil {
+			t.Fatalf("mklink: %v %s", err, out)
+		}
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// extFx é o setup com a origem numa pasta "build" separada do config.
+func extFx(t *testing.T) (fx, string) {
+	t.Helper()
+	f := setup(t, func(cfg, _ map[string]any) { cfg["source"] = "../build" })
+	build := filepath.Join(filepath.Dir(f.src), "build")
+	write(t, filepath.Join(build, "index.html"), "v1")
+	write(t, filepath.Join(build, "app.js"), "v1")
+	return f, build
+}
+
+func names(t *testing.T, dir string) string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Name())
+	}
+	return strings.Join(out, " ")
+}
+
+func TestLinkedSourceKeepsSite(t *testing.T) {
+	f, build := extFx(t)
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	real := build + "-v2"
+	if err := os.Rename(build, real); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, real, build)
+	write(t, filepath.Join(real, "novo.txt"), "n")
+	code, out, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg)
+	if got := names(t, f.dst); code != 0 || got != "app.js index.html novo.txt" {
+		t.Fatalf("código %d, site [%s]\n%s\n%s", code, got, out, errs)
+	}
+}
+
+func TestSourceThatIsAFileFails(t *testing.T) {
+	f := setup(t, func(cfg, _ map[string]any) { cfg["source"] = "a.txt" })
+	if code, out, _ := run(t, false, "plan", "local", "-c", f.cfg); code != 1 {
+		t.Fatalf("código %d\n%s", code, out)
+	}
+}
+
+func TestLinkedLocalDestinationIsListed(t *testing.T) {
+	f, build := extFx(t)
+	real := filepath.Join(filepath.Dir(f.src), "disco")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, real, f.dst)
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	if err := os.Remove(filepath.Join(build, "app.js")); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := run(t, false, "plan", "local", "--json", "-c", f.cfg)
+	m := jsonOf(t, out)
+	if up, del := planList(t, m, "upload"), planList(t, m, "delete"); len(up) != 0 || strings.Join(del, " ") != "app.js" {
+		t.Fatalf("upload %v delete %v", up, del)
+	}
+}
+
+func TestEmptySourceNeedsAllowEmpty(t *testing.T) {
+	f, build := extFx(t)
+	if code, _, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+		t.Fatalf("1º push: %d %s", code, errs)
+	}
+	for _, n := range []string{"index.html", "app.js"} {
+		if err := os.Remove(filepath.Join(build, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(build, "sub", "deployer-vazio", ".keep"), "")
+	if err := os.Remove(filepath.Join(build, "sub", "deployer-vazio", ".keep")); err != nil { // só pastas também é vazio
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{nil, {"--mirror"}, {"--json"}} {
+		code, out, errs := run(t, false, append([]string{"push", "local", "--yes", "-c", f.cfg}, extra...)...)
+		if got := names(t, f.dst); code != 1 || got != "app.js index.html" || !strings.Contains(out+errs, "--allow-empty") {
+			t.Fatalf("%v: código %d, site [%s]\n%s\n%s", extra, code, got, out, errs)
+		}
+	}
+	if code, _, errs := run(t, false, "plan", "local", "-c", f.cfg); code != 0 || !strings.Contains(errs, "--allow-empty") {
+		t.Fatalf("plan: código %d, stderr: %s", code, errs)
+	}
+	code, _, errs := run(t, false, "push", "local", "--yes", "--allow-empty", "-c", f.cfg)
+	if got := names(t, f.dst); code != 0 || strings.Contains(got, "index.html") {
+		t.Fatalf("--allow-empty: código %d, site [%s] %s", code, got, errs)
+	}
+}
+
+// Um segredo que é prefixo de outro não pode deixar o resto do maior à mostra.
+func TestScrubPrefixSecret(t *testing.T) {
+	for _, order := range [][]string{{"app", "app_S3nha"}, {"app_S3nha", "app"}} {
+		a := &app{secrets: order}
+		if got := a.scrub("user=app pass=app_S3nha"); got != "user=*** pass=***" {
+			t.Errorf("%v: %q", order, got)
+		}
+	}
+}
+
+func TestValidateEscapesTargetName(t *testing.T) {
+	f := setup(t, func(cfg, _ map[string]any) {
+		cfg["targets"] = map[string]any{"a\x1b[31mX": map[string]any{"type": "sftp", "host": "h", "user": "u", "path": "/x"}}
+	})
+	if code, out, errs := run(t, false, "validate", "-c", f.cfg); code != 0 || strings.Contains(out, "\x1b") {
+		t.Fatalf("código %d %q %s", code, out, errs)
+	}
+}

@@ -31,7 +31,14 @@ type Result struct {
 func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, cacheFile string) (Result, error) {
 	var res Result
 	seen := map[string]string{} // minúsculo -> nome original
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	// uma origem que não dá para listar não pode parecer vazia: o plano apagaria tudo no destino
+	if fi, err := os.Stat(src); err != nil {
+		return res, err
+	} else if !fi.IsDir() {
+		return res, errors.New("a origem (source) não é uma pasta")
+	}
+	// a barra no fim faz o WalkDir seguir a raiz quando ela é um link (symlink ou junction)
+	err := filepath.WalkDir(src+string(filepath.Separator), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
