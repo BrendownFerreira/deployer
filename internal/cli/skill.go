@@ -2,10 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"golang.org/x/mod/semver"
 
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/skill"
 )
 
@@ -14,7 +16,7 @@ import (
 func (a *app) skillHint(rep *report, jsonMode bool) {
 	// Quem usa --json costuma ser agente: sem a skill na máquina nem no projeto, plan e validate a recomendam.
 	if jsonMode && a.env.SkillDir != "" && a.env.Getenv("CI") == "" && (rep.Command == "plan" || rep.Command == "validate") &&
-		!skill.Installed(a.env.SkillDir) && !skill.Installed(skill.ProjectDir()) {
+		!skill.Installed(a.env.SkillDir) && !projectSkill() {
 		a.warn(rep, jsonMode, "agentes: a skill do deployer ensina o uso seguro; instale com: deployer skill install (--dir <raiz> para outra ferramenta) ou leia com: deployer skill show")
 		return
 	}
@@ -27,6 +29,13 @@ func (a *app) skillHint(rep *report, jsonMode bool) {
 		return
 	}
 	a.warn(rep, jsonMode, fmt.Sprintf("skill do deployer desatualizada (v%s); rode: deployer skill install", v))
+}
+
+// projectSkill diz se o projeto traz a skill. O .claude vem do repositório e aqui ainda não houve confiança:
+// um link dele para outra máquina não é seguido.
+func projectSkill() bool {
+	root := skill.ProjectDir()
+	return !paths.Remote(filepath.Dir(filepath.Dir(root)), filepath.Join(root, "deployer", "SKILL.md")) && skill.Installed(root)
 }
 
 func (a *app) cmdSkill(args []string) int {
