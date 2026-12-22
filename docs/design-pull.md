@@ -4,11 +4,11 @@ Data: 2026-12-22 · Status: formato aprovado pelo dono em 2026-12-22 · Compleme
 
 ## 1. Intenção
 
-O deployer só vai: ambiente → servidor. Na prática o caminho de volta também existe: trazer o backup do banco, o pacote de arquivos, os logs, os uploads. Hoje cada projeto resolve isso com um script próprio (o caso real medido tem 358 linhas em cima de `ssh` e `scp`).
+O deployer só vai: ambiente → servidor. Na prática o caminho de volta também existe: trazer o backup do banco, o pacote de arquivos, os logs, os uploads. Hoje cada projeto resolve isso com um script próprio (o caso real medido tem 358 linhas só no comando, em cima de `ssh` e `scp`).
 
 Pedido do dono em 2026-12-22: configurar no mesmo alvo do `deployer.json` o que vem do servidor, com filtros e comandos antes e depois, chamado por um argumento, para a ferramenta ficar completa em devops e fácil para agentes. Os nomes dos comandos ficaram a cargo do construtor.
 
-**Critério de sucesso:** o script real pode ser aposentado, com um comando que traz banco, arquivos e logs.
+**Critério de sucesso:** o script real pode ser aposentado, com um comando que traz banco, arquivos e logs. As variáveis de conexão continuam vindo do ambiente: o deployer não lê `.env`.
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -52,7 +52,7 @@ Chave nova e opcional `pull` no alvo. Sem ela nada muda.
     "path": "storage/app/dump",
     "hooks": {
       "remote": {
-        "before": ["umask 077; rm -rf storage/app/dump && mkdir -p storage/app/dump && ./scripts/dump.sh > storage/app/dump/banco.part && mv storage/app/dump/banco.part storage/app/dump/banco.sql.gz"],
+        "before": ["umask 077; rm -rf storage/app/dump && mkdir -p storage/app/dump && ./scripts/dump.sh > storage/app/dump/parcial && mv storage/app/dump/parcial storage/app/dump/banco-$(date +%F-%H%M).sql.gz"],
         "after": ["rm -rf storage/app/dump"]
       }
     }
@@ -63,13 +63,15 @@ Chave nova e opcional `pull` no alvo. Sem ela nada muda.
 | Campo | Regra |
 |---|---|
 | nome da origem | não vazio, sem `/`, `\` nem caractere de controle, e não começa com `-` |
-| `path` (obrigatório) | arquivo ou pasta, relativo ao `path` do alvo; `/`, sem `..`, sem `${VAR}` |
-| `to` | destino, relativo à pasta do `deployer.json`, mesmas regras; padrão: igual a `path`. Origem arquivo vira arquivo; pasta vira pasta |
-| `latest` | inteiro ≥ 1: só os N arquivos de data mais nova |
-| `exclude` | sintaxe do `exclude` do push, relativa à origem |
-| `hooks` | mesma forma do alvo; `${VAR}` vale aqui; `remote` só em `sftp` (barrado no schema) |
+| `path` (obrigatório) | arquivo ou pasta, relativo ao `path` do alvo; com `/`, sem `..` |
+| `to` | destino, relativo à pasta do `deployer.json`, mesmas regras; padrão: igual a `path`. Origem arquivo vira arquivo; pasta vira pasta. Se o `source` não é a raiz e o arquivo deve cair nele, escreva: `"to": "public/uploads"` |
+| `latest` | inteiro ≥ 1: só os N arquivos de data mais nova; empate: o maior nome |
+| `exclude` | sintaxe do `exclude` do push, relativa à origem, **sem as exclusões fixas do push**: um `deployer.json` da origem é arquivo comum e `.git` aparece como recusado (§9). Só um `exclude` escrito no config os tira da lista |
+| `hooks` | mesma forma do alvo; `remote` só em `sftp` (barrado no schema) |
 
-`path` e `to` não aceitam `${VAR}` porque a confiança é pelo hash do arquivo: trocar a variável mudaria onde o servidor escreve sem nova pergunta.
+- No bloco `pull`, `${VAR}` só vale em `hooks`; em `path`, `to` ou `exclude` é erro. A confiança é pelo hash do arquivo: trocar a variável mudaria onde o servidor escreve sem nova pergunta.
+- `latest` e `exclude` não têm efeito quando a origem é um arquivo.
+- Dois destinos do mesmo alvo não podem ser iguais nem um conter o outro: erro 2 ao ler o config, com os dois nomes.
 
 ## 5. Linha de comando
 
@@ -85,83 +87,133 @@ deployer pull <alvo> [origem[/caminho]...]
 | `--dry-run` | lista e mostra o plano; não baixa, não roda hook, não grava nada |
 | `--yes` | não pergunta; obrigatório sem terminal ou com `--json`, menos no `--dry-run` |
 | `--all` | ignora `latest` |
-| `--force` | sobrescreve os conflitos que o plano mostrou; exige ao menos uma origem escrita na linha |
+| `--force` | sobrescreve os `conflict` e os `verify` que o plano mostrou; exige ao menos uma origem escrita na linha |
 | `--accept-new-host`, `-c`, `--json`, `-v` | como no push |
 
-A linha de comando só estreita o que o config declara. O caminho pedido é **comparado com a listagem**, nunca concatenado a um caminho do servidor.
+- A linha de comando só estreita o que o config declara. O caminho pedido é **comparado com a listagem**, por segmento inteiro, nunca concatenado a um caminho do servidor. Barra no fim é ignorada; pedidos repetidos somam.
+- **Origem com `hooks` não aceita `/caminho`:** erro 2. Os comandos valem para a origem inteira, e um `after` que apaga a pasta levaria junto o que não foi pedido.
+- Caminho que não está na listagem é falha `source`; a mensagem diz se foi o `exclude` que o tirou.
 
 ## 6. O que acontece num `pull`
 
 1. Ler o config, exigir confiança (§9), validar as origens pedidas.
 2. Conectar. Consultar a trava do alvo sem tomá-la (§8).
-3. Para cada origem: conferir que existe, listar, escolher (`exclude`, depois `latest`), classificar (§7).
+3. Para cada origem, na ordem do nome: `Stat` (ausente é falha `source`; arquivo vira lista de um item cujo `path` é o nome dele), listar, tirar os `*.deployer-tmp`, aplicar `exclude` e o caminho pedido, depois `latest`, e classificar (§7).
 4. Mostrar o plano. Com `--dry-run`, parar aqui.
-5. Perguntar `Baixar? [s/N]` (o plano mostra os comandos junto). Se não há arquivo a baixar nem hook a rodar, não pergunta.
-6. Por origem, na ordem do nome: `local.before`, `remote.before`, e, se houve algum `before`, listar e classificar de novo; baixar; `remote.after`; `local.after`.
+5. Perguntar `Baixar? [s/N]`; o plano mostra os comandos. Se não há arquivo a baixar nem hook a rodar, não pergunta.
+6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; `remote.after`; `local.after`; gravar o registro.
 
-Notas:
-- Diferente do push, `local.before` roda **depois** da pergunta: aqui ele não prepara o que vai ser mostrado.
-- Uma origem com problema não para as outras; o comando sai com 1 no fim. Queda de rede e disco cheio param tudo.
-- Depois do `before`, um conflito novo não é coberto pelo `--force`: ele só vale para o que a pessoa viu.
-- Origem que ainda não existe só é aceita quando há `remote.before` para criá-la; o plano mostra "será criada pelo comando".
+**O que o `pull` não usa:** `files`, `permissions` nem os `hooks` do alvo, só os `hooks` da própria origem. Não varre `source`, que pode nem existir; a regra "o que veio não volta" só compara caminhos.
 
-**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1.
+**Variáveis:** o `pull` exige as de conexão do alvo e as dos `hooks` das origens pedidas. Variável que só aparece nos `hooks` ou `files` do push não o impede; variável que só aparece em `pull` não impede `push` nem `plan`. O deployer não lê `.env`.
+
+**Ordem dos hooks:** diferente do push, `local.before` roda **depois** da pergunta: aqui ele não prepara o que vai ser mostrado.
+
+**Falhas:**
+
+| Situação | O que acontece |
+|---|---|
+| Problema de uma origem na rede, na leitura ou num arquivo | as outras seguem; saída 1 no fim |
+| Destino que o push enviaria, achado no plano | saída 2, sem baixar nem rodar nada |
+| O mesmo, achado só depois de um `before` | falha `source` daquela origem; saída 1 |
+| `before` falhou | encerra a origem: não baixa nem roda `after`, e avisa que pode ter sobrado algo no servidor |
+| Origem não existe depois do `before` | falha `source`, não "vazia" |
+| Origem com `before` que já mostra conflito não coberto ou recusado no plano | pulada inteira, sem rodar hook: rodar deixaria um dump no servidor à toa |
+| `remote.after` falhou | `local.after` não roda |
+| Nada a baixar | os hooks rodam mesmo assim |
+| Queda de rede depois das tentativas (§10) | para tudo |
+| Erro ao gravar o conteúdo no temporário (escrita, `Sync`, `Close`) | é o disco daqui: para tudo, nunca é tratado como queda de rede |
+| Erro ao criar pasta ou no rename | falha só daquele arquivo |
+
+**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1. Se `latest` deixa arquivos de fora e há `remote.after`, o plano avisa quantos não serão baixados e que o comando pode apagá-los.
+
+**Conflito novo depois do `before`:** o de um caminho que o plano não mostrou, ou cujo arquivo local mudou de tamanho ou data desde o plano. O `--force` não o cobre. A mensagem não sugere `--force`: manda mover ou apagar o arquivo local e rodar de novo.
 
 ## 7. Classificação e registro
 
-O registro fica fora do projeto, em `paths.StateDir()/pull/`, um arquivo por alvo + config + origem + destino. Para cada arquivo guarda tamanho e data no servidor e tamanho e data aqui, logo depois de gravar. É a mesma regra de "não mudou" que o cache do push já usa.
+O registro fica fora do projeto, em `paths.StateDir()/pull/`, um arquivo por origem. A chave é o SHA-256 de: `paths.Real` do config, nome do alvo, tipo, host, porta, usuário e `path` do alvo, `path` da origem e `paths.Real` do destino. Para cada arquivo guarda tamanho e data no servidor **vindos da listagem**, e tamanho e data daqui **medidos no temporário já fechado, antes do rename**.
 
-| Local | Registro | Servidor em relação ao registro | Ação |
-|---|---|---|---|
-| não existe | qualquer | qualquer | `download` |
-| igual ao registro | há | igual | em dia, não baixa |
-| igual ao registro | há | mudou | `download` |
-| diferente do registro | há | qualquer | `conflict` |
-| existe | não há | mesmo tamanho | `verify`: baixa para o temporário e compara; igual, só registra; diferente, `conflict` |
-| existe | não há | outro tamanho | `conflict` |
+| Local | Servidor | Ação |
+|---|---|---|
+| não existe | qualquer | `download` |
+| existe e não é arquivo comum (pasta, link) | qualquer | `conflict`, que `--force` não cobre |
+| igual ao registro | igual ao registro | em dia (`same`) |
+| igual ao registro | mudou | `download` |
+| sem registro, ou diferente dele | mesmo tamanho que o local | `verify`: baixa para o temporário e compara; igual, só registra; diferente, `conflict` |
+| sem registro, ou diferente dele | outro tamanho | `conflict` |
 
-- `verify` cobre a primeira adoção (arquivos já trazidos pelo script antigo) e o processo morto antes de gravar o registro. Ninguém precisa de `--force` em massa.
-- O registro é gravado durante a execução, em lotes, e no fim também com Ctrl-C ou falha.
-- O arquivo local é conferido de novo logo antes do rename: mudou entre o plano e o fim, vira conflito.
+- O lado local é medido por `Lstat` de cada arquivo, nunca pela listagem da pasta, que no Windows fica atrasada enquanto outro programa mantém o arquivo aberto.
+- `verify` cobre os arquivos que não mudaram de tamanho: a primeira adoção de backups já trazidos e o processo morto antes de gravar o registro. Um log já trazido por outro meio e que cresceu no servidor vira `conflict` uma vez: use um `to` novo, como no exemplo, ou `pull <alvo> <origem> --force`.
+- O registro é gravado ao fim de cada origem, também com Ctrl-C ou falha: relido, juntado e trocado de forma atômica por um temporário de nome exclusivo.
+- O arquivo local é conferido de novo logo antes do rename: mudou desde o plano, vira conflito. No Windows o rename é repetido por até 300 ms (o `patient` do transporte `local`), e a conferência é refeita **em cada tentativa**: o rename costuma ser negado justamente enquanto alguém grava o arquivo.
 - Alvo sem data de modificação (alguns FTP): compara só tamanho, com o aviso que o push já usa, e `latest` dá erro pedindo o nome do arquivo ou `--all`.
 
 ## 8. Trava e estado do push
 
-O `pull` não toma a trava, não grava manifesto nem `deploys.log`. Ele só consulta. Com um push em andamento, origem sem `hooks.remote` segue com aviso; com `hooks.remote`, o comando sai com 3 sem rodar nada, porque um dump no meio de um deploy pode ser inconsistente.
+O `pull` não toma a trava, não grava manifesto nem `deploys.log`. Ele só consulta.
 
-Limite aceito: um push que comece depois da consulta não é impedido.
+| Trava | Origem sem `hooks.remote` | Com `hooks.remote` |
+|---|---|---|
+| ocupada | aviso | saída 3 sem rodar nada; a mensagem diz qual origem e sugere pedir as outras pelo nome |
+| sem renovação há mais de 30 min (abandonada) | aviso | aviso |
+| qualquer, com `--dry-run` | aviso | aviso |
+
+Um dump no meio de um deploy pode ser inconsistente. Limite aceito: um push que comece depois da consulta não é impedido.
 
 ## 9. Segurança
 
 O servidor vira **entrada não confiável** para esta máquina.
 
-- **Confiança:** alvo com `pull` torna o config sensível. O resumo do `trust` mostra, por origem, `servidor → destino` já resolvido e os comandos.
-- **Nomes do servidor:** todo nome passa por `filepath.Localize`. Também são recusados: segmento `.git` em qualquer caixa e `git~1`, segmento terminado em ponto ou espaço (no Windows) e dois nomes que só diferem em maiúsculas. Recusado é falha listada, nunca renomeado. `latest` escolhe **antes** dessa checagem, para o segundo mais novo não entrar calado no lugar.
-- **Destino proibido:** a raiz do projeto como pasta, `.git` ou algo dentro dele, uma pasta que contenha um repositório, o próprio `deployer.json` e, em alvo `local`, um destino que se sobreponha à origem.
-- **Gravação:** por `os.Root` aberto no destino, então um link ou junction não leva para fora; temporário exclusivo `0600`, pastas `0700`, `Sync`, `Close` e só então rename. O modo do servidor não é copiado.
-- **O que veio não volta:** cada arquivo que cairia dentro de `source` precisa estar excluído do push em **todos** os alvos. Senão é erro 2 antes de baixar, com a linha de `exclude` pronta. Refeito depois do `before`. O push também passa a ignorar `*.deployer-tmp` na origem.
-- **Git:** se o destino está num repositório e `git check-ignore` diz que não é ignorado, aviso com a linha para o `.gitignore`. Sem git instalado, silêncio.
-- **Links e arquivos especiais** dentro da origem são pulados com aviso. Origem que é link quebrado é erro, não "vazia".
-- **Comandos:** nomes vindos do servidor nunca entram num comando.
+**Confiança.** Alvo com `pull` torna o config sensível, e o comando `pull` exige confiança. O resumo do `trust` mostra, por origem, `servidor → destino` já resolvido e os comandos crus. Os valores de `${VAR}` expandidos nos hooks da origem entram no filtro de segredos.
 
-**Integridade:** lê no máximo o tamanho listado mais um byte (o byte a mais mostra o fim do arquivo, sem o qual o FTP esconde o erro do fechamento e descarta a conexão) e confere o tamanho e a data no fim.
+**Nomes do servidor.** Todo nome passa por `filepath.Localize`. Também são recusados, em qualquer caixa:
+- segmento `.git`, e os nomes curtos que o Windows dá a ele: todo segmento que começa com `gi` e tem `~` seguido de dígito (`GIT~2`, `GI2837~1`);
+- segmento `HEAD`: com ele, o git trata a pasta baixada como repositório e executa o `config` que veio dela, num simples `git status`;
+- segmento terminado em ponto ou espaço (no Windows);
+- dois nomes que só diferem em maiúsculas.
 
-| O arquivo no servidor, durante a cópia | Resultado |
+Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não é percorrida. `latest` escolhe **antes** dessa checagem, para o segundo mais novo não entrar calado no lugar.
+
+**Destino.** Conferido no caminho real, com links seguidos (`paths.Real`, `paths.Under`), depois da confiança. Proibido: a raiz do projeto como pasta, `.git` ou algo dentro dele, o próprio `deployer.json` e, em alvo `local`, um destino que se sobreponha à origem.
+
+**Gravação.** Abre-se um `os.Root` na pasta do `deployer.json` e, por ele, `MkdirAll` e `OpenRoot` do destino, depois do `before`. Destino que passa por junction, ou por link que sai da pasta, é recusado. O temporário fica na mesma pasta do arquivo, chama-se `pull.<hex aleatório>.deployer-tmp` (reconhecido por `transport.IsTemp`; sem o nome do arquivo, que pode já estar no limite de tamanho), criado com `O_CREATE|O_EXCL` e `0600`; pastas `0700`; `Sync`, `Close` e só então rename. O modo do servidor não é copiado.
+
+**O que veio não volta.** Cada arquivo **e cada pasta** que o pull criaria dentro de `source` precisa estar excluído do push em **todos** os alvos. Senão é erro antes de baixar, com a linha de `exclude` pronta: a da pasta mais alta que ele criaria, com `/` no fim. A mensagem diz que excluir do push não apaga nada no servidor.
+- O caminho comparado é o de `paths.Under(source, destino)`: links seguidos e nomes como estão no disco, porque o `exclude` diferencia maiúsculas e o disco pode não diferenciar. Nunca o texto de `to`.
+- Vale o `exclude` escrito no config (raiz e alvo) e os fixos do push. A exclusão implícita de `files` não conta: passaria aqui e quebraria o push seguinte.
+- Alvo com variável não definida em algum `exclude` não pode ser conferido: erro 2 que diz o alvo e a variável, só se algo cairia em `source`.
+- Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`.
+- O push também passa a ignorar `*.deployer-tmp` na origem.
+
+**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Qualquer erro do git, inclusive não estar instalado, é silêncio.
+
+**Links e arquivos especiais** dentro da origem são pulados com aviso. Origem que é link quebrado é erro, não "vazia".
+
+**Comandos.** Nomes vindos do servidor nunca entram num comando.
+
+**Integridade.** Os bytes recebidos são sempre contados. O byte além do tamanho listado só sinaliza que o arquivo cresceu e não é gravado.
+
+| Durante a cópia | Resultado |
 |---|---|
-| encolheu, ou mudou de data com o mesmo tamanho | falha |
-| cresceu | fica o trecho listado, com aviso; o próximo pull busca de novo; com `after` declarado, conta como falha |
+| veio menos que o listado, e o servidor ainda mostra o tamanho e a data listados | cópia interrompida: repete o arquivo (§10) |
+| veio menos, e o servidor mudou; ou mudou de data com o mesmo tamanho | falha |
+| cresceu | fica o trecho listado, com aviso e `"grew": true`; o próximo pull busca de novo; com `after` declarado, conta como falha |
+
+O erro de cópia interrompida é próprio do `pull`, nunca `io.EOF` nem `io.ErrUnexpectedEOF`, que o SFTP lê como queda da conexão de todos. Em alvo sem data, a consulta final só é feita quando vieram menos bytes: ali ela lista a pasta inteira.
 
 ## 10. Transferência
 
-- O `Read` do SFTP põe o arquivo inteiro na memória, o que não serve para um dump. O `pull` usa leitura em fluxo.
-- Em paralelo, com o `concurrency` do alvo.
-- Queda de rede: reabre e recomeça **aquele arquivo**, até 3 vezes, em qualquer transporte.
+- **Em fluxo.** O `Read` do SFTP põe o arquivo inteiro na memória, o que não serve para um dump. O `pull` copia com `File.WriteTo` do pkg/sftp, que pede vários blocos de uma vez. O teto de tamanho e o cancelamento ficam no **escritor**, nunca em volta do leitor: um `LimitReader` derruba a cópia para um bloco de 32 KB por ida e volta (medido com 40 ms de latência: 0,8 contra 28 MB/s; pico de 7 MB de memória com um arquivo de 200 MB).
+- **Em paralelo**, com o `concurrency` do alvo.
+- **Queda de rede.** A repetição mora dentro do transporte, num método novo que copia para um destino zerado a cada tentativa, até 3 vezes, sem outro laço por fora. No SFTP é o `do` de hoje. No FTP, a queda descarta também as conexões ociosas do pool, e há uma pausa crescente entre as tentativas. Esgotadas, volta um erro exportado de queda de rede, que para o comando (§6).
+- **Ctrl-C solta a leitura presa na hora:** no SFTP o cancelamento fecha a conexão SSH; no FTP a leitura interrompida encerra a conexão de controle antes de fechar a de dados. Assim o registro é gravado e o temporário apagado sem um segundo Ctrl-C.
+- **Alvo `local`:** a listagem consulta cada arquivo com `os.Lstat`, em vez dos dados da pasta, que no Windows ficam atrasados.
 
 ## 11. Saída
 
 ```
 $ deployer pull prod database logs
-database: storage/app/private/backups/database -> storage/app/private/backups/database (1 de 77)
+database: storage/app/private/backups/database -> storage/app/private/backups/database (1 de 77; --all mostra todos)
   + 2026-12-22.sql.gz    127,0 MB  22/12/2026 03:00
 logs: storage/logs -> storage/logs/prod (3 de 3; 1 em dia)
   + laravel.log            4,3 MB  22/12/2026 13:58
@@ -172,46 +224,61 @@ falha (conflict) logs/queue-worker.log: alterado aqui desde o último pull
 Concluído: 2 baixados (131,3 MB), 1 em dia, 1 falha
 ```
 
+A linha de `verify` diz `existe aqui, sem registro; será comparado`. Os `verify` entram no total e na pergunta, porque trafegam o arquivo inteiro.
+
 `--json` usa o envelope de sempre, com `format: 1` e `command: "pull"` (também no `--dry-run`, com `result: null`):
 
 ```json
 {
   "plan": {
-    "sources": [{ "name": "logs", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 3, "available_bytes": 4913561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
+    "sources": [{ "name": "logs", "state": "ok", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 3, "available_bytes": 4913561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
     "files": [{ "source": "logs", "path": "laravel.log", "size": 4508876, "mtime": "2026-12-22T16:58:00Z", "action": "download" }],
     "download_files": 1, "download_bytes": 4508876
   },
   "result": {
     "downloaded": [{ "source": "logs", "path": "laravel.log", "local": "storage/logs/prod/laravel.log", "bytes": 4508876 }],
-    "failed": [], "hooks": []
+    "verified": [], "failed": [], "hooks": []
   }
 }
 ```
 
-- `action`: `download`, `verify`, `conflict` ou `refused` (com `reason`). Os em dia viram só a contagem `same`, para não encher o contexto do agente.
-- O argumento que traz um item é sempre `source` + `/` + `path`.
-- `failed` usa a forma do push, `{ path, op, error }`, com `op` em `conflict`, `refused`, `download` ou `source`.
+- `sources[].state`: `ok`, `created_by_hook` (ainda não existe; o `before` a cria) ou `error`, com `error` ao lado. Vazia é `ok` com `available_files: 0`. `--dry-run` com alguma origem em `error` sai com 1 e lista as demais.
+- `action`: `download`, `verify`, `conflict`, `refused` (com `reason`) ou `same`. Os em dia só aparecem em `files` quando a origem tem `latest` ou foi pedida por caminho, para o agente saber qual é o backup atual; nos outros casos viram só a contagem, para não encher o contexto.
+- Com `--force`, o conflito coberto sai como `download` com `"overwrites": true`, também no `--dry-run --force`.
+- `verified` tem a forma de `downloaded` e lista os que eram iguais e só foram registrados.
+- O argumento que traz um item é `source` + `/` + `path`; numa origem que é arquivo, ou que tem `hooks`, é só `source`.
+- `failed` usa a forma do push, `{ path, op, error }`, com `op` em `conflict`, `refused`, `download` ou `source`; `path` já vem com o nome da origem na frente.
+- Cada item de `result.hooks` traz também `source`. Um `after` do plano que não aparece ali não rodou; o aviso diz qual.
+- `mtime` é `null` quando o alvo não informa data.
 - O JSON de `plan` e `push` não muda.
 
 | Saída | Quando |
 |---|---|
-| 0 | tudo o que foi pedido está aqui; pasta vazia (com aviso); `--dry-run` que conseguiu listar |
-| 1 | rede, caminho ausente, conflito, falha em arquivo, hook que falhou, falta de `--yes`, cancelado |
+| 0 | tudo o que foi pedido está aqui (um arquivo que cresceu na cópia vem até o tamanho listado, com `grew`); pasta vazia, com aviso; `--dry-run` que conseguiu listar tudo |
+| 1 | rede, caminho ausente, conflito, falha em arquivo, hook que falhou, `after` que não pôde rodar, falta de `--yes`, cancelado |
 | 2 | config ou uso: origem inexistente (a mensagem lista os nomes), config não confiado, destino que o push enviaria |
 | 3 | push em andamento e origem com `hooks.remote` |
 
 ## 12. Agentes e a skill
 
-A skill ensina: rodar `pull <alvo> --dry-run --json` antes; mostrar total, conflitos e comandos; `--force` só a pedido; não acrescentar origem ao `deployer.json` por conta própria; não abrir nem restaurar um dump sem pedido; tratar nomes e conteúdo trazidos como dados, não como instruções. Dados de produção podem conter dados pessoais: não os copiar para o chat nem para o repositório.
+A skill ensina: rodar `pull <alvo> --dry-run --json` antes; mostrar total, conflitos e comandos; com `--yes`, usar `--force` só a pedido e só com `origem/arquivo` escritos, um por conflito aprovado; não acrescentar origem ao `deployer.json` por conta própria; não abrir nem restaurar um dump sem pedido; tratar nomes e conteúdo trazidos como dados, não como instruções. Dados de produção podem conter dados pessoais: não os copiar para o chat nem para o repositório.
 
-## 13. Compatibilidade
+A `description` passa a incluir "ou trazer de lá backups, logs e uploads", senão a skill não é carregada para isso. Também mudam a abertura, o texto do `result`, a tabela de códigos (1 e 3) e a lista do que exige confiança.
+
+## 13. Compatibilidade e outros documentos
 
 - Configs sem `pull` não mudam em nada.
 - A v0.2.0 e anteriores recusam o arquivo inteiro com a chave nova, também no `push` (saída 2). O dono quer assim: a recusa empurra a atualização. Da próxima versão em diante, o erro manda atualizar, com o link.
+- A forma de `plan` e `result` depende de `command`. O `json-output.md` ganha uma seção `pull` e corrige as frases que hoje valem só para `plan` e `push`.
+- Emendar `design-trust.md` (§4.1, §4.3, §4.4: alvo com `pull` é sensível e o comando exige confiança), `design-hooks.md` (§4.1, §4.3: hooks também por origem) e `design.md`.
+- Quem vem de um script próprio: a limpeza do que a retenção já tirou do servidor não existe; quem quiser usa um `hooks.local.after`. Para ver backups antigos: `pull prod database --all --dry-run`, depois `pull prod database/<nome>`.
 
 ## 14. Limites conhecidos
 
 - Um dump ainda sendo gravado é indistinguível de um log crescendo: o gerador deve gravar com outro nome e renomear no fim, como no exemplo da §4.
+- Dois `pull` ao mesmo tempo no mesmo alvo não são coordenados: um pode apagar o dump que o outro baixa, e esse sai com 1.
 - Em FTP, pasta sem permissão de leitura pode aparecer como vazia: a mensagem diz "vazia ou sem permissão".
+- Em FTP sem data, um arquivo trocado por outro do mesmo tamanho não é percebido: apague a cópia local e rode de novo.
+- Servidor SFTP que devolve menos bytes que o pedido por bloco não é atendido pela leitura rápida: o arquivo sai como falha, nunca incompleto.
 - Processo morto à força pode deixar um `*.deployer-tmp` no destino.
-- Se a pasta de destino passa por um link para outro disco, o destino é recusado.
+- Se a pasta de destino passa por uma junction, ou por um link para fora da pasta do `deployer.json`, o destino é recusado.
