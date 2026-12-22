@@ -37,7 +37,7 @@ func (h *thief) Run(ctx context.Context, _ string, _, _ io.Writer) (int, error) 
 	select { // o push devia ser cancelado bem antes disto
 	case <-ctx.Done():
 		return -1, ctx.Err()
-	case <-time.After(3 * time.Second):
+	case <-time.After(8 * time.Second):
 		return 0, nil
 	}
 }

@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- A server that stopped answering hung the push forever. An SFTP connection to a server that stopped answering is now closed and reopened, in under 2 minutes (a long, silent hook does not count: the server still answers keepalives). An FTP read or write stuck for 2 minutes fails, and if the server does not answer a new connection either, the remaining files fail at once.
+- A server that stopped answering hung the push forever. An SFTP connection to a server that stopped answering is now closed and reopened, in under 2 minutes (a long, silent hook does not count: the server still answers keepalives). An FTP read or write stuck for 2 minutes fails, and if no connection to the server works any more, the remaining files fail at once.
 - Two pushes started at the same moment could both hold the lock. The lock file is now created exclusively on `sftp` and `local` targets.
 - A push longer than 30 minutes, including one waiting at the confirmation prompt, could have its lock taken as abandoned. The lock is now renewed every minute.
 - A push whose lock was taken with `--force-unlock` kept uploading over the other push. It now stops within about a minute, exits 1 and does not write its manifest: the lock is read again right before the state is saved.

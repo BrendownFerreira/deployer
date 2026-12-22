@@ -175,11 +175,17 @@ func (l *local) Create(_ context.Context, p string, data []byte) error {
 	return err
 }
 
-func (l *local) Rewrite(_ context.Context, p string, data []byte) error {
-	f, err := os.OpenFile(filepath.FromSlash(p), os.O_WRONLY, 0)
+func (l *local) Rewrite(_ context.Context, p string, data []byte, check func([]byte) bool) error {
+	f, err := os.OpenFile(filepath.FromSlash(p), os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	cur, err := io.ReadAll(f)
+	if err == nil && !check(cur) {
+		err = transport.ErrChanged
+	}
+	if err == nil {
+		_, err = f.WriteAt(data, 0)
+	}
 	return errors.Join(err, f.Close())
 }

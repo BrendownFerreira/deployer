@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	psftp "github.com/pkg/sftp"
 	"io"
 	"net"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrendownFerreira/deployer/internal/state"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
@@ -19,6 +21,7 @@ type proxy struct {
 	ln     net.Listener
 	port   int
 	dials  atomic.Int32
+	delay  atomic.Int64 // atraso de cada sentido
 	mu     sync.Mutex
 	conns  []net.Conn
 	frozen []*atomic.Bool
@@ -55,6 +58,7 @@ func newProxy(t *testing.T, to string) *proxy {
 						dst.Close()
 						return
 					}
+					time.Sleep(time.Duration(p.delay.Load()))
 					if !fz.Load() { // congelada: engole tudo sem fechar
 						dst.Write(b[:n])
 					}
@@ -277,5 +281,52 @@ func TestRunIsNeverRepeated(t *testing.T) {
 	px.cut()
 	if code, err := run.Run(bg, "outro", io.Discard, io.Discard); err != nil || code != 0 {
 		t.Fatalf("um comando novo devia usar a conexão refeita: %d, %v", code, err)
+	}
+}
+
+// Num push demorado por rede lenta, a trava não pode envelhecer até parecer abandonada.
+func TestLockIsRenewedOnSlowNetwork(t *testing.T) {
+	old := state.RenewEvery
+	state.RenewEvery = time.Second
+	defer func() { state.RenewEvery = old }()
+	tr, px := viaProxy(t, srvOpts{}, nil)
+	l := state.Location{T: tr, Dir: "/w"}
+	lost := make(chan struct{})
+	k, _, err := state.Acquire(bg, l, false, func() { close(lost) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	px.delay.Store(int64(150 * time.Millisecond))
+	first, err := state.Peek(bg, l)
+	if err != nil || first == nil {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	time.Sleep(6 * time.Second)
+	if now, err := state.Peek(bg, l); err != nil || now == nil || !now.Time.After(first.Time) {
+		t.Errorf("não renovou: %+v -> %+v, %v", first, now, err)
+	}
+	if err := tr.Remove(bg, "/w/lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Create(bg, "/w/lock", []byte(`{"token":"y"}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-lost:
+	case <-time.After(15 * time.Second):
+		t.Error("a perda da trava não foi notada")
+	}
+	k.Release()
+	if got := content(t, tr, "/w/lock"); got != `{"token":"y"}` {
+		t.Errorf("a trava do outro mudou: %q", got)
+	}
+}
+
+func TestAlive(t *testing.T) {
+	if err := alive(&psftp.StatusError{Code: 3}); err != nil {
+		t.Errorf("uma recusa do servidor prova que a conexão vive: %v", err)
+	}
+	if alive(io.EOF) == nil {
+		t.Error("queda tratada como conexão viva")
 	}
 }

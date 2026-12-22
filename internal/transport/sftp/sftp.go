@@ -202,7 +202,7 @@ func (s *client) List(ctx context.Context, root string, prune func(string, bool)
 			return err
 		}
 		_, err := l.c.RealPath(".")
-		return err
+		return alive(err)
 	})
 	return out, err
 }
@@ -259,7 +259,7 @@ func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 			return err
 		}
 		_, err = f.Stat()
-		return err
+		return alive(err)
 	})
 	if err != nil {
 		return nil, mapErr(err)

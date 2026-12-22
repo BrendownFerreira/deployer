@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -79,17 +80,36 @@ func pause(ctx context.Context, d time.Duration) error {
 type Lock struct {
 	l    Location
 	path string
-	info LockInfo // só a renovação altera
 	stop context.CancelFunc
 	done chan struct{}
+
+	mu   sync.Mutex // Held não lê no meio de uma renovação
+	info LockInfo
+	last time.Time // última gravação que deu certo
 }
 
 func (k *Lock) mine(li *LockInfo) bool { return li != nil && li.Token == k.info.Token }
 
-// Held relê o lock e diz se ele ainda é nosso. Sem resposta do destino vale true: não há como saber.
+// gone diz se o lock deixou de ser nosso. Confere duas vezes: parar um push saudável por uma leitura
+// ruim é pior que esperar settle. Sem resposta do destino vale false: não há como saber.
+func (k *Lock) gone(ctx context.Context) bool {
+	for range 2 {
+		cur, err := Peek(ctx, k.l)
+		if err != nil || k.mine(cur) {
+			return false
+		}
+		if pause(ctx, settle) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Held relê o lock e diz se ele ainda é nosso.
 func (k *Lock) Held(ctx context.Context) bool {
-	cur, err := Peek(ctx, k.l)
-	return err != nil || k.mine(cur)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !k.gone(ctx)
 }
 
 func (k *Lock) drop(ctx context.Context) {
@@ -106,34 +126,57 @@ func (k *Lock) Release() {
 	k.drop(context.Background())
 }
 
-// renew regrava o horário. Quem assume o lock só confere que ficou com ele depois de settle: a gravação
-// tem de cair dentro de settle da leitura, senão (rede que caiu no meio) passaria por cima do novo dono.
+// renew regrava o horário, sem nunca passar por cima de quem assumiu o lock: quem assume apaga e recria
+// o arquivo, e Rewrite só grava no arquivo que acabou de conferir.
 func (k *Lock) renew(ctx context.Context) (held, done bool) {
-	start := time.Now()
-	cur, err := Peek(ctx, k.l)
-	if err != nil || time.Since(start) > settle/2 {
-		return true, false
-	}
-	if !k.mine(cur) {
-		return false, false
-	}
-	ctx, cancel := context.WithDeadline(ctx, start.Add(settle))
-	defer cancel()
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	k.info.Time = now()
 	b, _ := json.Marshal(k.info)
-	if err = k.l.T.Rewrite(ctx, k.path, b); errors.Is(err, transport.ErrUnsupported) {
-		err = k.l.T.Write(ctx, k.path, bytes.NewReader(b), 0o600)
+	err := k.l.T.Rewrite(ctx, k.path, b, func(cur []byte) bool {
+		var li LockInfo
+		return json.Unmarshal(cur, &li) == nil && k.mine(&li)
+	})
+	if errors.Is(err, transport.ErrUnsupported) {
+		err = k.overwrite(ctx, b)
+	}
+	if errors.Is(err, transport.ErrChanged) || errors.Is(err, fs.ErrNotExist) {
+		return !k.gone(ctx), false
+	}
+	if err == nil {
+		k.last = time.Now()
 	}
 	return true, err == nil
+}
+
+// overwrite é o renew de quem não tem Rewrite (FTP). Quem assume o lock espera settle antes de conferir
+// que ficou com ele, então a gravação tem de cair dentro de settle da leitura. Numa rede em que nunca
+// cabe, passados 10 min grava assim mesmo: parecer abandonado seria pior.
+func (k *Lock) overwrite(ctx context.Context, b []byte) error {
+	start := time.Now()
+	cur, err := Peek(ctx, k.l)
+	if err != nil {
+		return err
+	}
+	if !k.mine(cur) {
+		return transport.ErrChanged
+	}
+	if time.Since(k.last) < staleLock/3 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, start.Add(settle))
+		defer cancel()
+	}
+	return k.l.T.Write(ctx, k.path, bytes.NewReader(b), 0o600)
 }
 
 func (k *Lock) keep(ctx context.Context, lost func()) {
 	defer close(k.done)
 	// a 1ª conferência vem cedo: pega o push que apagou o nosso lock achando que era o abandonado
-	next := time.Now().Round(0).Add(min(settle, RenewEvery))
-	// Round(0): vale o relógio de parede, que anda com a máquina suspensa; ao acordar, confere logo
+	last, wait := time.Now(), min(settle, RenewEvery)
 	for pause(ctx, min(5*time.Second, RenewEvery, settle)) == nil {
-		if time.Now().Round(0).Before(next) {
+		// o relógio de parede anda com a máquina suspensa (ao acordar, confere logo); o monotônico não recua
+		wall := time.Now().Round(0).Sub(last.Round(0))
+		if time.Since(last) < wait && wall < wait {
 			continue
 		}
 		held, done := k.renew(ctx)
@@ -144,7 +187,7 @@ func (k *Lock) keep(ctx context.Context, lost func()) {
 			return
 		}
 		if done {
-			next = time.Now().Round(0).Add(RenewEvery)
+			last, wait = time.Now(), RenewEvery
 		}
 	}
 }
@@ -184,7 +227,7 @@ func Acquire(ctx context.Context, l Location, force bool, lost func()) (lock *Lo
 	if _, err = rand.Read(tok); err != nil {
 		return nil, nil, err
 	}
-	k := &Lock{l: l, path: p, info: LockInfo{Host: host, PID: os.Getpid(), Time: now(), Token: hex.EncodeToString(tok)}, done: make(chan struct{})}
+	k := &Lock{l: l, path: p, info: LockInfo{Host: host, PID: os.Getpid(), Time: now(), Token: hex.EncodeToString(tok)}, done: make(chan struct{}), last: time.Now()}
 	b, _ := json.Marshal(k.info)
 	err = l.T.Create(ctx, p, b)
 	unsure := stale != nil // outro que viu o mesmo lock abandonado pode apagar o que acabamos de criar

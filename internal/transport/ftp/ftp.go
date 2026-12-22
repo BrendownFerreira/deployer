@@ -593,4 +593,6 @@ func checkPath(p string) error {
 
 func (c *client) Create(context.Context, string, []byte) error { return transport.ErrUnsupported }
 
-func (c *client) Rewrite(context.Context, string, []byte) error { return transport.ErrUnsupported }
+func (c *client) Rewrite(context.Context, string, []byte, func([]byte) bool) error {
+	return transport.ErrUnsupported
+}

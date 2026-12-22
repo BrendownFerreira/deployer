@@ -13,6 +13,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 const (
@@ -226,18 +228,30 @@ func (s *client) Create(ctx context.Context, p string, data []byte) error {
 	})
 }
 
-func (s *client) Rewrite(ctx context.Context, p string, data []byte) error {
+func (s *client) Rewrite(ctx context.Context, p string, data []byte, check func([]byte) bool) error {
 	return s.do(ctx, func(l *link) error {
-		f, err := l.c.OpenFile(p, os.O_WRONLY)
+		f, err := l.c.OpenFile(p, os.O_RDWR)
 		if err != nil {
 			return mapErr(err)
 		}
-		if err = ctx.Err(); err == nil { // quem chama conta com nada ser gravado depois do prazo
-			_, err = f.Write(data)
+		cur, err := io.ReadAll(f)
+		if err == nil && !check(cur) {
+			err = transport.ErrChanged
+		}
+		if err == nil {
+			_, err = f.WriteAt(data, 0)
 		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
 		return err
 	})
+}
+
+// alive lê a resposta de uma consulta feita só para provar que a conexão vive: qualquer uma do servidor serve, até recusa.
+func alive(err error) error {
+	if netErr(err) {
+		return err
+	}
+	return nil
 }

@@ -2,7 +2,9 @@ package ftp
 
 import (
 	"context"
+	ftplib "github.com/jlaffaye/ftp"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -128,5 +130,37 @@ func TestBusyWorkersLeaveRoomForLock(t *testing.T) {
 	defer rc.Close()
 	if err := within(t, "Stat", func() error { _, err := tr.Stat(context.Background(), "/a"); return err }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Uma conexão nova que não responde não condena o push: há outra boa, e o arquivo espera por ela.
+func TestSlowDialWaitsForHealthyConnection(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	tr := dial(t, s, "none")
+	p := tr.(*client).pool
+	real := p.dial
+	p.dial = func(context.Context) (*ftplib.ServerConn, error) {
+		return nil, &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}
+	}
+	good, err := p.get(context.Background()) // a do Dial
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { p.put(good, nil) })
+	if err := within(t, "Write", func() error { return tr.Write(context.Background(), "/a", strings.NewReader("x"), 0) }); err != nil {
+		t.Fatalf("devia esperar a conexão boa: %v", err)
+	}
+	// sem nenhuma viva falha na hora, e depois da pausa volta a tentar
+	good, _ = p.get(context.Background())
+	p.put(good, net.ErrClosed)
+	if _, err := tr.Stat(context.Background(), "/a"); err == nil {
+		t.Fatal("sem conexão nenhuma devia falhar")
+	}
+	p.dial = real
+	p.mu.Lock()
+	p.noDial = time.Time{}
+	p.mu.Unlock()
+	if _, err := tr.Stat(context.Background(), "/a"); err != nil {
+		t.Fatalf("o servidor voltou: %v", err)
 	}
 }

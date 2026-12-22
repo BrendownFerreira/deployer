@@ -262,7 +262,8 @@ func createIsExclusive(t *testing.T, tr transport.Transport, root string) {
 
 func rewriteInPlace(t *testing.T, tr transport.Transport, root string) {
 	p := transport.Join(root, "x")
-	err := tr.Rewrite(ctx, p, []byte("um"))
+	yes := func([]byte) bool { return true }
+	err := tr.Rewrite(ctx, p, []byte("um"), yes)
 	if errors.Is(err, transport.ErrUnsupported) {
 		t.Skip("sem regravação no lugar")
 	}
@@ -273,10 +274,25 @@ func rewriteInPlace(t *testing.T, tr transport.Transport, root string) {
 		t.Fatalf("Rewrite criou o arquivo: %v", err)
 	}
 	put(t, tr, p, "um")
-	if err := tr.Rewrite(ctx, p, []byte("ab")); err != nil {
-		t.Fatal(err)
+	seen := ""
+	if err := tr.Rewrite(ctx, p, []byte("ab"), func(b []byte) bool { seen = string(b); return true }); err != nil || seen != "um" {
+		t.Fatalf("Rewrite = %v, check viu %q", err, seen)
+	}
+	if err := tr.Rewrite(ctx, p, []byte("cd"), func([]byte) bool { return false }); !errors.Is(err, transport.ErrChanged) {
+		t.Fatalf("check recusou e Rewrite = %v, quero ErrChanged", err)
 	}
 	if got := get(t, tr, p); got != "ab" {
 		t.Fatalf("conteúdo %q", got)
+	}
+	// Outro apaga e recria p entre a conferência e a gravação: o arquivo dele não pode ser tocado.
+	swapped := false
+	tr.Rewrite(ctx, p, []byte("ef"), func([]byte) bool {
+		swapped = tr.Remove(ctx, p) == nil && tr.Create(ctx, p, []byte("zz")) == nil
+		return true
+	})
+	if got := ""; swapped {
+		if got = get(t, tr, p); got != "zz" {
+			t.Fatalf("gravou por cima do arquivo novo: %q", got)
+		}
 	}
 }

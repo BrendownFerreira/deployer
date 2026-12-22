@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -142,7 +143,7 @@ func TestLostLockIsReported(t *testing.T) {
 	}
 }
 
-// late é um destino em que a rede cai logo depois de a renovação ler a trava.
+// late é um destino sem gravação condicional (FTP) em que a rede cai logo depois de a renovação ler a trava.
 type late struct {
 	transport.Transport
 	t       *testing.T
@@ -150,7 +151,11 @@ type late struct {
 	once    sync.Once
 }
 
-func (s *late) Rewrite(c context.Context, _ string, _ []byte) error {
+func (s *late) Rewrite(context.Context, string, []byte, func([]byte) bool) error {
+	return transport.ErrUnsupported
+}
+
+func (s *late) Write(c context.Context, _ string, _ io.Reader, _ uint32) error {
 	s.once.Do(func() { close(s.checked) })
 	select { // quem assumir a trava só a confere depois de settle: até lá a renovação tem de ter desistido
 	case <-c.Done():
@@ -173,7 +178,7 @@ func TestLateRenewalGivesUp(t *testing.T) {
 	select {
 	case <-s.checked:
 	case <-time.After(3 * time.Second):
-		t.Error("a trava não foi renovada no lugar")
+		t.Error("a trava não foi renovada")
 	}
 	time.Sleep(500 * time.Millisecond)
 	rel.Release()
