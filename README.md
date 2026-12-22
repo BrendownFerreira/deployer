@@ -166,7 +166,7 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 
 (`Concluído` = "Done"; `enviados` = uploaded, `apagados` = deleted, `falhas` = failures.)
 
-`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking, unless the target has remote hooks or `hooks.local.after` (and `--no-hooks` is not given). An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there. Deletions wait too: when an upload fails, the old files stay until a push without upload failures (`<N> exclusões adiadas porque houve falha no envio`, "N deletions postponed"), except a file replaced by a folder of the same name or the opposite. `push --force-delete` deletes anyway, for example when the destination is full.
+`--dry-run` makes `push` behave like `plan`. If nothing needs doing, `push` prints `Nada a fazer.` and exits 0 without asking, unless the target has remote hooks or `hooks.local.after` (and `--no-hooks` is not given). An upload that fails part-way does not corrupt anything: the saved state reflects only what succeeded, the exit code is 1, and the next `push` continues from there. Deletions wait too: when an upload fails, the old files stay until a push without upload failures (`<N> exclusões adiadas porque houve falha no envio`, "N deletions postponed"), except a file replaced by a folder of the same name or the opposite. `push --force-delete` deletes anyway, for example when the destination is full (that push still exits 1; the next one sends what was missing).
 
 ### Running without a terminal
 

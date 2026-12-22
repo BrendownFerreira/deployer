@@ -132,3 +132,21 @@ func Real(p string) string {
 		}
 	}
 }
+
+// Under diz se child fica em parent (ou é ele) e devolve o caminho relativo. Compara a identidade das
+// pastas, não o texto: C:\x, \\?\Volume{guid}\x e \\localhost\C$\x são a mesma. parent precisa existir.
+func Under(parent, child string) (rel string, ok bool) {
+	pi, err := os.Stat(parent)
+	if err != nil {
+		return "", false
+	}
+	for d := Real(child); ; d = filepath.Dir(d) {
+		if di, err := os.Stat(d); err == nil && os.SameFile(pi, di) {
+			return rel, true
+		}
+		if filepath.Dir(d) == d {
+			return "", false
+		}
+		rel = filepath.Join(filepath.Base(d), rel)
+	}
+}

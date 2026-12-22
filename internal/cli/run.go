@@ -280,8 +280,12 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 	}
 
 	// o Load compara só o texto, porque roda antes da confiança; aqui os links já podem ser seguidos
-	if tg.Type == "local" && config.Overlaps(paths.Real(cfg.Source), paths.Real(tg.Path)) {
-		return fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro) quando os links são seguidos", config.ErrConfig, tg.Name)
+	if tg.Type == "local" {
+		_, in := paths.Under(cfg.Source, tg.Path)
+		_, over := paths.Under(tg.Path, cfg.Source)
+		if in || over {
+			return fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro) quando os links são seguidos", config.ErrConfig, tg.Name)
+		}
 	}
 
 	cacheFile := ""
@@ -592,9 +596,8 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 	} else if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
 		g.rel = rel
 	} else if tg.Type == "local" { // path ou state_dir pode ser um link que leva para dentro do outro
-		root, dir = g.fold(filepath.ToSlash(paths.Real(tg.Path))), g.fold(filepath.ToSlash(paths.Real(loc.Dir)))
-		if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
-			g.rel = rel
+		if rel, ok := paths.Under(tg.Path, loc.Dir); ok {
+			g.rel = g.fold(filepath.ToSlash(rel))
 		}
 	}
 	return g, false
