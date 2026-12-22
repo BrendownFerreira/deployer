@@ -45,12 +45,12 @@ var errFailed = errors.New("falhas durante o envio")
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
-	cmd, target                                                          string
-	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks, allowEmpty bool
-	force, check                                                         bool   // init --force, version --check
-	tname                                                                string // explain --target
-	dir                                                                  string // skill install --dir
-	project                                                              bool   // skill install --project
+	cmd, target                                                                       string
+	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks, allowEmpty, forceDelete bool
+	force, check                                                                      bool   // init --force, version --check
+	tname                                                                             string // explain --target
+	dir                                                                               string // skill install --dir
+	project                                                                           bool   // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -279,9 +279,14 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 		}
 	}
 
+	// o Load compara só o texto, porque roda antes da confiança; aqui os links já podem ser seguidos
+	if tg.Type == "local" && config.Overlaps(paths.Real(cfg.Source), paths.Real(tg.Path)) {
+		return fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro) quando os links são seguidos", config.ErrConfig, tg.Name)
+	}
+
 	cacheFile := ""
 	if dir, err := paths.CacheDir(); err == nil { // sem pasta de cache o scan só roda sem cache
-		sum := sha256.Sum256([]byte(cfg.Source))
+		sum := sha256.Sum256([]byte(paths.Real(cfg.Source))) // um link trocado de alvo não pode reusar o cache do anterior
 		cacheFile = filepath.Join(dir, "hash-cache", hex.EncodeToString(sum[:])[:16]+".json")
 	}
 	sc, err := scan.Scan(ctx, cfg.Source, m, r, cacheFile)
@@ -489,7 +494,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) error {
 			}
 		}
 		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, Progress: progress})
+			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress})
 		warn(ares.Warnings...)
 		transportWarnings()
 
@@ -586,6 +591,11 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 		}
 	} else if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
 		g.rel = rel
+	} else if tg.Type == "local" { // path ou state_dir pode ser um link que leva para dentro do outro
+		root, dir = g.fold(filepath.ToSlash(paths.Real(tg.Path))), g.fold(filepath.ToSlash(paths.Real(loc.Dir)))
+		if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
+			g.rel = rel
+		}
 	}
 	return g, false
 }

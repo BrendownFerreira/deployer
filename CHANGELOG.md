@@ -12,12 +12,13 @@ Fixes two ways a push could empty the destination and still exit 0. Upgrade befo
 
 ### Added
 
-- `push --allow-empty`: accepts a source with no files. Without it, a push that would delete files because the source has none is refused with exit 1, before anything is sent or deleted, and `plan` warns. This also applies to `--mirror`.
+- `push --allow-empty`: accepts a source with no files. Without it, a push that would delete files because the source has none is refused with exit 1, before anything is sent or deleted, and `plan` warns. This also applies to `--mirror` and to a target that only sends `files`.
+- `push --force-delete`: deletes old files even when an upload fails (see below). Useful when the destination is full and only the deletion frees the space.
 
 ### Fixed
 
-- A `source` that is a symlink or a junction was read as an empty folder, so the push deleted every file it had uploaded. The link is now followed. A `source` that does not exist or is not a folder is an error. Links **inside** the source are still skipped with a warning.
-- A `local` target whose `path` is a link was listed as empty: every push sent everything again and removed files stayed on the destination.
+- A `source` that is a symlink or a junction was read as an empty folder, so the push deleted every file it had uploaded. The link is now followed, and a `source` that is not a folder is an error. Links **inside** the source are still skipped with a warning.
+- A `local` target whose `path` is a link was listed as empty: every push sent everything again and removed files stayed on the destination. Since links are now followed, a `path` and a `source` that overlap once links are resolved are refused, and a state folder reached through a link is still protected from `--mirror`.
 - Old files were deleted even when sending the new ones failed, which could leave a page pointing at a file that no longer existed. Deletions now wait for a push without upload failures and a warning says how many were postponed. A file replaced by a folder with the same name (or the opposite) still goes at once, because it blocks the upload.
 
 ### Security

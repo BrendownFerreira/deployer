@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/paths"
@@ -232,6 +233,11 @@ func Record(dir, cfgPath, hash string) error {
 	}
 	if err == nil {
 		err = os.Rename(tmp, filepath.Join(dir, "trust.json"))
+		// no Windows um antivírus com o arquivo aberto nega o rename por alguns instantes
+		for i := 0; i < 10 && runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission); i++ {
+			time.Sleep(30 * time.Millisecond)
+			err = os.Rename(tmp, filepath.Join(dir, "trust.json"))
+		}
 	}
 	if err != nil {
 		os.Remove(tmp)

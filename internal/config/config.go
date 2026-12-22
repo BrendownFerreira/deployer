@@ -215,7 +215,7 @@ func Load(path string) (*Config, error) {
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
-			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+			if t.err == nil && t.Path != "" && Overlaps(c.Source, t.Path) {
 				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
 					return nil, fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
@@ -280,9 +280,9 @@ func validDest(k string) bool {
 	return true
 }
 
-// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
+// Overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
 // macOS o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
-func overlaps(a, b string) bool {
+func Overlaps(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		a, b = strings.ToLower(a), strings.ToLower(b)

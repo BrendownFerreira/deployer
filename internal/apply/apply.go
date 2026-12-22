@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ type Params struct {
 	Prev        *manifest.Manifest
 	Remote      map[string]transport.Info
 	Concurrency int
+	ForceDelete bool // apaga mesmo com falha no envio
 	// Progress é chamado quando cada operação começa. Run serializa as chamadas:
 	// quem passa a função não precisa de lock, mas ela não deve bloquear.
 	Progress func(op, path string)
@@ -184,13 +186,13 @@ func (r *runner) run(ctx context.Context) {
 		}
 	}
 
-	postponed := 0
+	postpone, postponed := r.postponer(), 0
 	for _, l := range []struct {
 		op    string
 		paths []string
 	}{{opDelete, r.Plan.Delete}, {opRmdir, r.Plan.RemoveDir}} {
 		for _, d := range l.paths {
-			if r.postpone(d) {
+			if postpone(d) {
 				postponed++
 				continue
 			}
@@ -198,27 +200,37 @@ func (r *runner) run(ctx context.Context) {
 		}
 	}
 	if postponed > 0 {
-		r.warn("%d exclusões adiadas porque houve falha no envio; o próximo push sem falhas as faz", postponed)
+		r.warn("%d exclusões adiadas porque houve falha no envio; o próximo push sem falhas as faz (push --force-delete apaga mesmo assim)", postponed)
 	}
 }
 
-// postpone diz se a exclusão de d espera: com falha no envio, o que ficou no destino ainda pode
-// depender dos arquivos antigos. A exceção é a troca de arquivo por pasta (ou o inverso), em que
-// o envio falhou justamente porque d ocupa o lugar.
-func (r *runner) postpone(d string) bool {
+// postponer devolve a regra de quais exclusões esperam: com falha no envio, o que ficou no destino
+// ainda pode depender dos arquivos antigos. A exceção é a troca de arquivo por pasta (ou o inverso),
+// em que o envio falhou justamente porque o item antigo ocupa o lugar.
+func (r *runner) postponer() func(string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	failed := false
+	failed, above := map[string]bool{}, map[string]bool{} // above: as pastas acima do que falhou
 	for _, f := range r.res.Failed {
 		if f.Op != opMkdir && f.Op != opUpload && f.Op != opSkip {
 			continue
 		}
-		if f.Path == d || strings.HasPrefix(f.Path, d+"/") || strings.HasPrefix(d, f.Path+"/") {
+		failed[f.Path] = true
+		for d := path.Dir(f.Path); d != "." && d != "/" && !above[d]; d = path.Dir(d) {
+			above[d] = true
+		}
+	}
+	return func(p string) bool {
+		if r.ForceDelete || len(failed) == 0 || above[p] {
 			return false
 		}
-		failed = true
+		for d := p; d != "." && d != "/"; d = path.Dir(d) {
+			if failed[d] {
+				return false
+			}
+		}
+		return true
 	}
-	return failed
 }
 
 // remove apaga um item. Se a raiz não existe, nada é apagado; falha de RemoveDir é aviso, não falha.

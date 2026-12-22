@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
 )
 
 // O EvalSymlinks do Go não segue junction, mas o scan segue: sem Resolve, a pasta de fora iria sem confiança.
@@ -27,5 +29,22 @@ func TestAssessSourceJunction(t *testing.T) {
 	}
 	if s, err := Assess(cfg, data); err != nil || s.Sensitive {
 		t.Errorf("junction para dentro não é sensível: %+v, %v", s, err)
+	}
+}
+
+// O projeto aberto por uma pasta que é link não fica sensível por isso.
+func TestAssessProjectBehindJunction(t *testing.T) {
+	const body = `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p"}}}`
+	cfg, data := load(t, "", body)
+	link := filepath.Join(t.TempDir(), "proj")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, cfg.Dir).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v %s", err, out)
+	}
+	cfg, err := config.Load(filepath.Join(link, "deployer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Assess(cfg, data); err != nil || s.Sensitive {
+		t.Errorf("%+v, %v", s, err)
 	}
 }

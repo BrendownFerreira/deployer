@@ -72,29 +72,63 @@ func Resolve(base, p string) (final string, remote bool) {
 		}
 		cur, rest := vol+`\`, strings.TrimPrefix(abs[len(vol):], `\`)
 		if rel, err := filepath.Rel(base, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, `..\`) {
+			if rel == "." { // a própria base pode ser um link do usuário
+				return abs, false
+			}
 			cur, rest = base, rel
 		}
-		next := ""
-		parts := strings.Split(rest, `\`)
-		for i, part := range parts {
-			parent := cur
-			cur = filepath.Join(cur, part)
-			t, err := os.Readlink(cur)
-			if err != nil {
-				continue // não é link, ou não existe
-			}
-			if strings.HasPrefix(t, `\`) && filepath.VolumeName(t) == "" {
-				t = vol + t
-			} else if !filepath.IsAbs(t) {
-				t = filepath.Join(parent, t)
-			}
-			next = filepath.Join(append([]string{t}, parts[i+1:]...)...)
-			break
-		}
+		next := follow(cur, rest)
 		if next == "" {
 			return abs, false
 		}
 		p = next
 	}
 	return p, true
+}
+
+// follow troca pelo alvo o primeiro link (symlink ou junction) de rest, a partir de cur; "" = nenhum.
+func follow(cur, rest string) string {
+	sep := string(filepath.Separator)
+	parts := strings.Split(rest, sep)
+	for i, part := range parts {
+		parent := cur
+		cur = filepath.Join(cur, part)
+		t, err := os.Readlink(cur)
+		if err != nil {
+			continue // não é link, ou não existe
+		}
+		if strings.HasPrefix(t, sep) && filepath.VolumeName(t) == "" {
+			t = filepath.VolumeName(cur) + t
+		} else if !filepath.IsAbs(t) {
+			t = filepath.Join(parent, t)
+		}
+		return filepath.Join(append([]string{t}, parts[i+1:]...)...)
+	}
+	return ""
+}
+
+// Real devolve p absoluto com todos os links seguidos (junctions também) e, na parte que existe, os
+// nomes como estão no disco. Aceita p que ainda não existe. Toca em p: só depois da confiança.
+func Real(p string) string {
+	for range 40 {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return p
+		}
+		p = abs
+		root := filepath.VolumeName(p) + string(filepath.Separator)
+		next := follow(root, strings.TrimPrefix(p, root))
+		if next == "" {
+			break
+		}
+		p = next
+	}
+	for d, rest := p, ""; ; d, rest = filepath.Dir(d), filepath.Join(filepath.Base(d), rest) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(d) == d {
+			return p
+		}
+	}
 }

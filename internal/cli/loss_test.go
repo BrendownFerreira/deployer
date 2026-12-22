@@ -137,3 +137,33 @@ func TestValidateEscapesTargetName(t *testing.T) {
 		t.Fatalf("código %d %q %s", code, out, errs)
 	}
 }
+
+// path é um link para o projeto: o --mirror apagaria a própria origem.
+func TestLinkedPathOverSourceIsRefused(t *testing.T) {
+	f, build := extFx(t)
+	linkDir(t, filepath.Dir(build), f.dst)
+	code, out, errs := run(t, false, "push", "local", "--yes", "--mirror", "-c", f.cfg)
+	if got := names(t, build); code != 2 || got != "app.js index.html" || !strings.Contains(errs, "se sobrepõem") {
+		t.Fatalf("código %d, origem [%s]\n%s\n%s", code, got, out, errs)
+	}
+}
+
+func TestMirrorKeepsStateBehindLink(t *testing.T) {
+	f := setup(t, nil)
+	real := filepath.ToSlash(filepath.Join(filepath.Dir(f.src), "disco"))
+	write(t, filepath.Join(real, "estrangeiro.txt"), "x")
+	linkDir(t, real, f.dst)
+	f = reconf(t, f, func(tg map[string]any) { tg["state_dir"] = real + "/.st" })
+	for range 2 {
+		if code, _, errs := run(t, false, "push", "local", "--mirror", "--yes", "-c", f.cfg); code != 0 {
+			t.Fatalf("código %d, stderr: %s", code, errs)
+		}
+		write(t, filepath.Join(f.src, "a.txt"), "outro conteúdo")
+	}
+	if mf, _ := filepath.Glob(filepath.Join(real, ".st", "*", "manifest-*.json")); len(mf) < 2 {
+		t.Fatalf("histórico de manifestos apagado: %v", mf)
+	}
+	if got := names(t, real); got != ".st a.txt" {
+		t.Fatalf("destino [%s]", got)
+	}
+}

@@ -27,7 +27,7 @@ Se o alvo tiver `hooks` ou `files`, o `plan` os traz em `plan.hooks` (comandos c
 
 Se `plan` ou `push` falhar com `deployer.json não confiável`, o config tem hooks, `files`, variáveis, `password_env`, algum alvo do tipo local, `source` fora da pasta ou `key` num caminho de rede e o usuário ainda não confiou nele. Nunca rode `deployer trust` por iniciativa própria, nem use `--yes` esperando que ele resolva. Leia o `deployer.json`, mostre ao usuário os hooks, os `files` com a origem, as variáveis, o `password_env`, o caminho de cada alvo local e o `source`, e peça que ele rode o comando ou autorize por escrito que você o rode.
 
-Nunca use `--mirror` (apaga também o que o deployer não enviou), `--allow-empty` (aceita uma origem sem arquivos e apaga tudo o que o deployer enviou) nem `--accept-new-host` (aceita a chave de um servidor SFTP desconhecido) sem pedido explícito do usuário. Se o push falhar por host desconhecido, explique e pergunte.
+Nunca use `--mirror` (apaga também o que o deployer não enviou), `--allow-empty` (aceita uma origem sem arquivos e apaga tudo o que o deployer enviou), `--force-delete` (apaga os arquivos antigos mesmo se o envio dos novos falhar) nem `--accept-new-host` (aceita a chave de um servidor SFTP desconhecido) sem pedido explícito do usuário. Se o push falhar por host desconhecido, explique e pergunte.
 
 ## 4. Códigos de saída
 
