@@ -159,7 +159,7 @@ func TestTrustSummaryShowsEverythingRaw(t *testing.T) {
 		t.Fatalf("código %d\n%s\n%s", code, out, errs)
 	}
 	for _, want := range []string{"hooks.local.before: echo antes", "hooks.remote.after: restart-svc", ".env", "../segredos/prod.env",
-		"${ZPROBE_HOST} em host", "${ZPROBE_PW} em password_env", "${ZPROBE_SRC} em source", "alvo loc:", "path local: " + other + "/o", "source fora da pasta do config:"} {
+		"servidor: sftp u@${ZPROBE_HOST}, path " + f.dst, "${ZPROBE_HOST} em host", "${ZPROBE_PW} em password_env", "${ZPROBE_SRC} em source", "alvo loc:", "path local: " + other + "/o", "source fora da pasta do config:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sem %q em:\n%s", want, out)
 		}

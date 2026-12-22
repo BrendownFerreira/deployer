@@ -71,6 +71,7 @@ O `--yes` não muda nenhuma linha da tabela.
 ### 4.4 O resumo
 
 Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no arquivo (sem expandir `${VAR}`):
+- o servidor de cada alvo `sftp` ou `ftp` listado (tipo, usuário, host, porta e `path`); sozinho ele não torna o config sensível;
 - os comandos de cada fase de `hooks`;
 - cada `files` como `destino ← origem`;
 - os nomes das variáveis `${...}` usadas e em que campo;

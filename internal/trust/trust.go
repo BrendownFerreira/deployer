@@ -24,10 +24,11 @@ import (
 type Var struct{ Field, Name string }
 
 type TargetSummary struct {
-	Name  string
-	Hooks config.Hooks
-	Files map[string]string
-	Vars  []Var
+	Name   string
+	Server string // para onde o alvo sftp/ftp vai, no texto cru; sozinho não torna o config sensível
+	Hooks  config.Hooks
+	Files  map[string]string
+	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
 	LocalPath string
@@ -117,6 +118,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
 			g.Vars = append(g.Vars, Var{"password_env", r})
 		}
+		if t.Type != "local" {
+			g.Server = server(fields)
+		}
 		if t.Type == "local" {
 			g.LocalPath = t.Path
 			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
@@ -174,6 +178,18 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	}
 	s.Sensitive = s.SourceOutside != "" || len(s.Vars) > 0 || len(s.Targets) > 0
 	return s, nil
+}
+
+// server descreve o destino com o texto cru dos campos: tipo usuário@host:porta, path.
+func server(fields map[string]any) string {
+	at := fmt.Sprint(fields["host"])
+	if u, _ := fields["user"].(string); u != "" {
+		at = u + "@" + at
+	}
+	if p := fields["port"]; p != nil {
+		at += fmt.Sprintf(":%v", p)
+	}
+	return fmt.Sprintf("%v %s, path %v", fields["type"], at, fields["path"])
 }
 
 func outside(dir, p string) bool {

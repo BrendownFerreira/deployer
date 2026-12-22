@@ -222,3 +222,19 @@ func TestAssessPasswordEnvRaw(t *testing.T) {
 		t.Errorf("vars = %+v", v)
 	}
 }
+
+// O resumo diz para onde o alvo vai, com o texto cru; o destino sozinho não torna o config sensível.
+func TestAssessServer(t *testing.T) {
+	t.Setenv("DEP_T_PORT", "2222")
+	for port, want := range map[string]string{
+		``:                        "sftp u@h, path /p",
+		`,"port":2200`:            "sftp u@h:2200, path /p",
+		`,"port":"${DEP_T_PORT}"`: "sftp u@h:${DEP_T_PORT}, path /p",
+	} {
+		cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k"`+port+`,"files":{".env":"e"}}}}`)
+		s, err := Assess(cfg, data)
+		if err != nil || len(s.Targets) != 1 || s.Targets[0].Server != want {
+			t.Errorf("%q: %+v, %v", port, s, err)
+		}
+	}
+}

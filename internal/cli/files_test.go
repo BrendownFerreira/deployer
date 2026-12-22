@@ -1,11 +1,18 @@
 package cli
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
 )
 
 const secretMark = "MARCADOR-SECRETO-123"
@@ -192,6 +199,76 @@ func TestFilesTextModeNeverPrintsSource(t *testing.T) {
 	for _, s := range []string{out, errs} {
 		if strings.Contains(s, ext) || strings.Contains(s, "origem-privada") || strings.Contains(s, secretMark) {
 			t.Fatalf("vazou: %s", s)
+		}
+	}
+}
+
+// Uma pasta do destino de files que é link levaria o segredo para fora da raiz: plan e push recusam.
+func TestFilesRefusesLinkedFolder(t *testing.T) {
+	ext := filepath.Join(t.TempDir(), "k.env")
+	write(t, ext, secretMark)
+	f := setup(t, func(_ map[string]any, tg map[string]any) { tg["files"] = map[string]any{"cfg/sub/.env": ext} })
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.FromSlash(f.dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, outside, filepath.Join(filepath.FromSlash(f.dst), "cfg"))
+	for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--yes"}, {"push", "local", "--yes", "--mirror"}} {
+		code, _, errs := run(t, false, append(args, "-c", f.cfg)...)
+		if code != 1 || !strings.Contains(errs, `"cfg"`) || !strings.Contains(errs, "link") {
+			t.Fatalf("%v: código %d, stderr: %s", args, code, errs)
+		}
+	}
+	if l, _ := os.ReadDir(outside); len(l) != 0 {
+		t.Fatalf("gravou através do link: %v", l)
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.FromSlash(f.dst), "cfg")); err != nil {
+		t.Fatalf("o link sumiu: %v", err)
+	}
+}
+
+// ftpNoChmod imita o servidor FTP que recusa o SITE CHMOD no primeiro envio.
+type ftpNoChmod struct {
+	transport.Transport
+	off atomic.Bool
+}
+
+func (f *ftpNoChmod) Caps() transport.Caps {
+	c := f.Transport.Caps()
+	c.Chmod = !f.off.Load()
+	return c
+}
+
+func (f *ftpNoChmod) Write(ctx context.Context, p string, r io.Reader, _ uint32) error {
+	f.off.Store(true)
+	return f.Transport.Write(ctx, p, r, 0)
+}
+
+func (f *ftpNoChmod) Chmod(context.Context, string, uint32) error {
+	f.off.Store(true)
+	return transport.ErrUnsupported
+}
+
+// Sem SITE CHMOD o envio segue, mas o aviso cita o arquivo de files que ficou sem o 600,
+// também no push seguinte, em que ele já não é reenviado.
+func TestFilesWarnsWhenModeNotApplied(t *testing.T) {
+	ext := filepath.Join(t.TempDir(), "k.env")
+	write(t, ext, secretMark)
+	f := setup(t, func(_ map[string]any, tg map[string]any) {
+		tg["type"], tg["host"], tg["user"], tg["password_env"] = "ftp", "h.example", "u", "FTP_PW"
+		tg["files"] = map[string]any{".env": ext}
+	})
+	t.Setenv("FTP_PW", "x")
+	for i := range 2 {
+		env := Env{Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) {
+			return &ftpNoChmod{Transport: local.New(1)}, nil
+		}}
+		code, _, errs := runIn(t, false, "", env, "push", "local", "--yes", "-c", f.cfg)
+		if code != 0 || !strings.Contains(errs, ".env: o servidor não aplicou a permissão 0600") {
+			t.Fatalf("push %d: código %d, stderr: %s", i, code, errs)
+		}
+		if strings.Contains(errs, "a.txt: o servidor") {
+			t.Fatalf("aviso para arquivo comum: %s", errs)
 		}
 	}
 }

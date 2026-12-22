@@ -433,7 +433,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 					sc.Entries[k].Mode = ""
 				}
 			}
-		case err != nil && !errors.Is(err, fs.ErrNotExist):
+		case err == nil: // um link levaria o arquivo, que costuma ser segredo, para fora da raiz do destino
+			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: files não grava através dela; aponte files para a pasta real", d)
+		case !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("stat de %s: %w", d, err)
 		}
 	}
@@ -542,6 +544,14 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress})
 		warn(ares.Warnings...)
 		transportWarnings()
+		if tg.Type == "ftp" && !t.Caps().Chmod { // o aviso do transporte é geral; o de um segredo cita o arquivo
+			idx := man.Index()
+			for _, e := range sc.Entries {
+				if g := idx[e.Path]; e.Files && g != nil && g.Mode != e.Mode {
+					warn(fmt.Sprintf("%s: o servidor não aplicou a permissão %s; confira quem pode ler esse arquivo", e.Path, e.Mode))
+				}
+			}
+		}
 
 		res = a.buildResult(ares)
 		rep.Result = res

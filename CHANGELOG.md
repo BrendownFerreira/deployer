@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
 
+### Security
+
+- `files` no longer writes through a linked folder on the destination, which could put a secret outside the target's `path`: `plan` and `push` stop with exit 1 and name the folder. If you link such a folder on purpose, point `files` at a real one.
+- The trust summary shows where each `sftp` and `ftp` target goes (user, host, port and path), as written in the config.
+- On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning.
+
 ## [0.2.0] - 2026-12-22
 
 Same code as v0.2.0-beta.5. This is what changed since v0.1.0; the beta sections below have the details.
