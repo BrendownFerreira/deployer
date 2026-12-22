@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.2.0-beta.4] - 2026-12-21
+## [0.2.0-beta.4] - 2026-12-22
 
 Fixes two ways a push could empty the destination and still exit 0. Upgrade before the next push if `source` is, or may become, a symlink or junction, or if a build fills it.
 

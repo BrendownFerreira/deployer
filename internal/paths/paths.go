@@ -134,15 +134,24 @@ func Real(p string) string {
 }
 
 // Under diz se child fica em parent (ou é ele) e devolve o caminho relativo. Compara a identidade das
-// pastas, não o texto: C:\x, \\?\Volume{guid}\x e \\localhost\C$\x são a mesma. parent precisa existir.
+// pastas, não o texto: C:\x, \\?\Volume{guid}\x e \\localhost\C$\x são a mesma.
+// Se parent ainda não existe, a identidade é a da pasta existente mais próxima e o resto vai por texto.
 func Under(parent, child string) (rel string, ok bool) {
-	pi, err := os.Stat(parent)
-	if err != nil {
-		return "", false
+	base, tail := Real(parent), "."
+	pi, err := os.Stat(base)
+	for ; err != nil; pi, err = os.Stat(base) {
+		if filepath.Dir(base) == base {
+			return "", false
+		}
+		base, tail = filepath.Dir(base), filepath.Join(filepath.Base(base), tail)
 	}
 	for d := Real(child); ; d = filepath.Dir(d) {
 		if di, err := os.Stat(d); err == nil && os.SameFile(pi, di) {
-			return rel, true
+			rel, err = filepath.Rel(tail, rel)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "", false
+			}
+			return strings.TrimPrefix(rel, "."+string(filepath.Separator)), true
 		}
 		if filepath.Dir(d) == d {
 			return "", false

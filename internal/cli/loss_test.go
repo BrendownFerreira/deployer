@@ -167,3 +167,18 @@ func TestMirrorKeepsStateBehindLink(t *testing.T) {
 		t.Fatalf("destino [%s]", got)
 	}
 }
+
+// No 1º deploy o path ainda não existe: a contenção do estado sai da pasta existente mais próxima.
+func TestFirstMirrorKeepsStateBehindLink(t *testing.T) {
+	f := setup(t, nil)
+	real := filepath.ToSlash(filepath.Join(filepath.Dir(f.src), "disco"))
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, real, f.dst)
+	f = reconf(t, f, func(tg map[string]any) { tg["path"], tg["state_dir"] = f.dst+"/novo/site", real+"/novo/site/.st" })
+	code, out, errs := run(t, false, "push", "local", "--mirror", "--yes", "--json", "-c", f.cfg)
+	if del := planList(t, jsonOf(t, out), "delete"); code != 0 || len(del) != 0 {
+		t.Fatalf("código %d, delete %v %s", code, del, errs)
+	}
+}

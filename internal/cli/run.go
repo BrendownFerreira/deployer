@@ -596,7 +596,7 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 	} else if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
 		g.rel = rel
 	} else if tg.Type == "local" { // path ou state_dir pode ser um link que leva para dentro do outro
-		if rel, ok := paths.Under(tg.Path, loc.Dir); ok {
+		if rel, ok := paths.Under(tg.Path, loc.Dir); ok && rel != "." {
 			g.rel = g.fold(filepath.ToSlash(rel))
 		}
 	}
