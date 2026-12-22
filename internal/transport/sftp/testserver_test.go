@@ -27,6 +27,7 @@ type srvOpts struct {
 	ecdsa     bool                                   // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
 	ecdsaOnly bool                                   // só chave de host ECDSA
 	onCmd     func(r *psftp.Request) error           // observa pedidos de alteração (InMem); erro aborta o pedido
+	noRDWR    bool                                   // recusa abrir para ler e gravar ao mesmo tempo (InMem)
 	onAuth    func()                                 // chamado a cada tentativa de senha
 	onExec    func(cmd string, stdout io.Writer) int // pedidos "exec"; devolve o exit-status
 }
@@ -113,6 +114,9 @@ func startServer(t *testing.T, o srvOpts) *testServer {
 	handlers := psftp.InMemHandler()
 	if o.onCmd != nil {
 		handlers.FileCmd = hookCmd{handlers.FileCmd, o.onCmd}
+	}
+	if o.noRDWR {
+		handlers.FilePut = writeOnly{handlers.FilePut}
 	}
 	go func() {
 		for {
@@ -207,4 +211,10 @@ func (h hookCmd) PosixRename(r *psftp.Request) error {
 		return err
 	}
 	return h.FileCmder.(psftp.PosixRenameFileCmder).PosixRename(r)
+}
+
+type writeOnly struct{ psftp.FileWriter }
+
+func (writeOnly) OpenFile(*psftp.Request) (psftp.WriterAtReaderAt, error) {
+	return nil, psftp.ErrSSHFxOpUnsupported
 }

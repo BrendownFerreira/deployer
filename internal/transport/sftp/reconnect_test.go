@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	"errors"
 	psftp "github.com/pkg/sftp"
 	"io"
 	"net"
@@ -328,5 +329,17 @@ func TestAlive(t *testing.T) {
 	}
 	if alive(io.EOF) == nil {
 		t.Error("queda tratada como conexão viva")
+	}
+}
+
+// Sem abrir para ler e gravar, quem renova a trava precisa saber que deve usar o outro caminho.
+func TestRewriteRefusedByServerIsUnsupported(t *testing.T) {
+	tr, _ := viaProxy(t, srvOpts{noRDWR: true}, nil)
+	yes := func([]byte) bool { return true }
+	if err := tr.Write(bg, "/w/a", strings.NewReader("um"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Rewrite(bg, "/w/a", []byte("ab"), yes); !errors.Is(err, transport.ErrUnsupported) {
+		t.Fatalf("err = %v, quero ErrUnsupported", err)
 	}
 }

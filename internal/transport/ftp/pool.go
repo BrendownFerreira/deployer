@@ -90,7 +90,9 @@ func (p *pool) get(ctx context.Context) (*conn, error) {
 			p.mu.Unlock()
 			return &conn{ServerConn: sc, last: time.Now()}, nil
 		}
-		timeout := ctx.Err() == nil && errors.As(err, &ne) && ne.Timeout()
+		dl, has := ctx.Deadline()
+		own := ctx.Err() != nil || has && !time.Now().Before(dl) // o prazo de quem chamou não diz nada do servidor
+		timeout := !own && errors.As(err, &ne) && ne.Timeout()
 		if timeout {
 			p.noDial, p.mute = time.Now().Add(dialPause), err
 		}

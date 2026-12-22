@@ -164,3 +164,20 @@ func TestSlowDialWaitsForHealthyConnection(t *testing.T) {
 		t.Fatalf("o servidor voltou: %v", err)
 	}
 }
+
+// expired é um contexto cujo prazo acabou de vencer, no instante em que Err ainda não mudou.
+type expired struct{ context.Context }
+
+func (expired) Deadline() (time.Time, bool) { return time.Now().Add(-time.Millisecond), true }
+
+func TestOwnDeadlineIsNotMuteServer(t *testing.T) {
+	p := newPool(1, func(context.Context) (*ftplib.ServerConn, error) {
+		return nil, &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+	})
+	if _, err := p.get(expired{context.Background()}); err == nil {
+		t.Fatal("devia falhar")
+	}
+	if !p.noDial.IsZero() {
+		t.Fatal("o prazo de quem chamou virou servidor mudo")
+	}
+}

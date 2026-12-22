@@ -232,7 +232,10 @@ func (s *client) Rewrite(ctx context.Context, p string, data []byte, check func(
 	return s.do(ctx, func(l *link) error {
 		f, err := l.c.OpenFile(p, os.O_RDWR)
 		if err != nil {
-			return mapErr(err)
+			if err = mapErr(err); !netErr(err) && !errors.Is(err, fs.ErrNotExist) { // há servidor que não abre para ler e gravar
+				err = fmt.Errorf("%w: %w", transport.ErrUnsupported, err)
+			}
+			return err
 		}
 		cur, err := io.ReadAll(f)
 		if err == nil && !check(cur) {
