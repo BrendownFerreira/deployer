@@ -101,7 +101,7 @@ deployer pull <alvo> [origem[/caminho]...]
 3. Para cada origem, na ordem do nome: `Stat` (ausente é falha `source`; arquivo vira lista de um item cujo `path` é o nome dele), listar, tirar os `*.deployer-tmp`, aplicar `exclude` e o caminho pedido, depois `latest`, e classificar (§7).
 4. Mostrar o plano. Com `--dry-run`, parar aqui.
 5. Perguntar `Baixar? [s/N]`; o plano mostra os comandos. Se não há arquivo a baixar nem hook a rodar, não pergunta.
-6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; `remote.after`; `local.after`; gravar o registro.
+6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; gravar o registro; `remote.after`; `local.after`. O registro vem antes dos `after`: um `after` interrompido não pode perder o que já chegou.
 
 **O que o `pull` não usa:** `files`, `permissions` nem os `hooks` do alvo, só os `hooks` da própria origem. Não varre `source`, que pode nem existir; a regra "o que veio não volta" só compara caminhos.
 
@@ -172,6 +172,8 @@ O servidor vira **entrada não confiável** para esta máquina.
 - segmento terminado em ponto ou espaço (no Windows);
 - dois nomes que só diferem em maiúsculas.
 
+Tamanho impossível na listagem (negativo, ou acima do que cabe em 63 bits) também é recusado, e fica fora dos totais.
+
 Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não é percorrida. `latest` escolhe **antes** dessa checagem, para o segundo mais novo não entrar calado no lugar.
 
 **Destino.** Conferido no caminho real, com links seguidos (`paths.Real`, `paths.Under`), depois da confiança. Proibido: a raiz do projeto como pasta, `.git` ou algo dentro dele, o próprio `deployer.json` e, em alvo `local`, um destino que se sobreponha à origem.
@@ -182,7 +184,7 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - O caminho comparado é o de `paths.Under(source, destino)`: links seguidos e nomes como estão no disco, porque o `exclude` diferencia maiúsculas e o disco pode não diferenciar. Nunca o texto de `to`.
 - Vale o `exclude` escrito no config (raiz e alvo) e os fixos do push. A exclusão implícita de `files` não conta: passaria aqui e quebraria o push seguinte.
 - Alvo com variável não definida em algum `exclude` não pode ser conferido: erro 2 que diz o alvo e a variável, só se algo cairia em `source`.
-- Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`.
+- Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`. A linha sugerida sai sem `/` no fim, porque ainda não se sabe se ele será arquivo ou pasta. Se `to` é o próprio `source`, é erro: não há linha que o exclua.
 - O push também passa a ignorar `*.deployer-tmp` na origem.
 
 **Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Qualquer erro do git, inclusive não estar instalado, é silêncio.
