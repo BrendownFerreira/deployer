@@ -47,7 +47,7 @@ func isLink(p string, fi fs.FileInfo) bool {
 
 func (l *local) info(p, rel string, fi fs.FileInfo) transport.Info {
 	i := transport.Info{
-		Path: rel, Dir: fi.IsDir(), Symlink: isLink(p, fi),
+		Path: rel, Dir: fi.IsDir(), Symlink: isLink(p, fi), Special: transport.IsSpecial(fi.Mode()),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
 	if l.caps.Chmod {
@@ -86,7 +86,10 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 			}
 			return nil
 		}
-		fi, err := d.Info()
+		fi, err := os.Lstat(p) // não d.Info(): no Windows os dados da pasta atrasam enquanto o arquivo está aberto
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // sumiu entre a listagem e a consulta
+		}
 		if err != nil {
 			return err
 		}
@@ -102,6 +105,29 @@ func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 		return transport.Info{}, err
 	}
 	return l.info(filepath.FromSlash(p), p, fi), nil
+}
+
+func (l *local) Follow(_ context.Context, p string) (transport.Info, error) {
+	fi, err := os.Stat(filepath.FromSlash(p))
+	if err != nil {
+		return transport.Info{}, err
+	}
+	return l.info(filepath.FromSlash(p), p, fi), nil
+}
+
+// Fetch faz uma tentativa só: numa pasta desta máquina não há conexão para cair.
+func (l *local) Fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (bool, error) {
+	w, err := transport.NewCapped(ctx, dst, want.Size)
+	if err != nil {
+		return false, err
+	}
+	f, err := os.Open(filepath.FromSlash(p))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return w.Settle(want, err, func() (transport.Info, error) { return l.Follow(ctx, p) })
 }
 
 func (l *local) Read(_ context.Context, p string) (io.ReadCloser, error) {
@@ -138,12 +164,12 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return patient(func() error { return os.Rename(tmp, dst) })
+	return Patient(func() error { return os.Rename(tmp, dst) })
 }
 
-// patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda
+// Patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda
 // sendo apagado causa por um instante "acesso negado" ou "em uso" (32, ERROR_SHARING_VIOLATION).
-func patient(op func() error) (err error) {
+func Patient(op func() error) (err error) {
 	for try := 0; ; try++ {
 		if err = op(); err == nil || try == 10 || runtime.GOOS != "windows" ||
 			!errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.Errno(32)) {
@@ -171,7 +197,7 @@ func (l *local) Close() error { return nil }
 func (l *local) Create(_ context.Context, p string, data []byte) error {
 	dst := filepath.FromSlash(p)
 	var f *os.File
-	err := patient(func() (err error) {
+	err := Patient(func() (err error) {
 		f, err = os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		return err
 	})

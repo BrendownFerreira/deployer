@@ -16,6 +16,7 @@ import (
 type Info struct {
 	Path         string // relativo à raiz listada, com "/"
 	Dir, Symlink bool
+	Special      bool // nem arquivo comum, nem pasta, nem link
 	Size         int64
 	MTime        time.Time
 	HasMTime     bool
@@ -92,6 +93,9 @@ func Join(elem ...string) string {
 	}
 	return j
 }
+
+// IsSpecial diz se m não é arquivo comum, pasta nem link (dispositivo, fifo, socket, junction do Windows).
+func IsSpecial(m fs.FileMode) bool { return m.Type()&^(fs.ModeDir|fs.ModeSymlink) != 0 }
 
 // UnixMode converte um fs.FileMode nos bits unix 07777 (permissões + setuid 04000, setgid 02000, sticky 01000).
 func UnixMode(m fs.FileMode) uint32 {
