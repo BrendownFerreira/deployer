@@ -23,6 +23,7 @@ Fixes two ways a push could empty the destination and still exit 0. Upgrade befo
 ### Security
 
 - Windows: a config that nobody trusted could open a connection to another machine through `source` (`plan`, `push`, `validate`, `explain`) or `key` (`plan`, `push`) with a network path such as `//host/share`, with `${VAR}` already expanded in the host name. Nothing on another machine is touched before trust now, and a `key` on a network path makes the config sensitive, so it asks for trust once.
+- Windows: a `source` that goes through a junction to a folder outside the project now asks for trust, as a symlink already did.
 - A secret that is part of another secret (user `app`, password `app_x`) left the rest of the longer one visible in the output.
 - `validate` and `explain` escape control characters in names that come from the config.
 - Release binaries are built with Go 1.27.5, which fixes four standard library vulnerabilities reachable from `deployer` (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052).

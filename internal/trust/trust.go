@@ -89,11 +89,11 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	if err := walk("source", raw["source"], &s.Vars); err != nil {
 		return Summary{}, err
 	}
-	// Remote antes de tudo: resolver um caminho UNC já conecta ao host, com ${VAR} expandida no nome
-	out := paths.Remote(cfg.Dir, cfg.Source)
+	// Resolve antes de tudo: resolver um caminho UNC já conecta ao host, com ${VAR} expandida no nome
+	source, out := paths.Resolve(cfg.Dir, cfg.Source)
 	if !out {
 		dir, derr := filepath.EvalSymlinks(cfg.Dir)
-		src, err := filepath.EvalSymlinks(cfg.Source)
+		src, err := filepath.EvalSymlinks(source)
 		out = derr != nil || err != nil || outside(dir, src)
 	}
 	if out {

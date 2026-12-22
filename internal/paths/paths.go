@@ -48,20 +48,27 @@ func CacheDir() (string, error) {
 // só um stat já conecta ao host. Decide sem tocar em p, seguindo pelo Readlink, que não abre o
 // alvo, os links abaixo de base. O volume da própria base não conta: o projeto já está nele.
 func Remote(base, p string) bool {
+	_, remote := Resolve(base, p)
+	return remote
+}
+
+// Resolve segue, como Remote, os links de p abaixo de base e devolve o caminho final. Vê também as
+// junctions, que o filepath.EvalSymlinks não segue. Fora do Windows devolve p como veio.
+func Resolve(base, p string) (final string, remote bool) {
 	if runtime.GOOS != "windows" {
-		return false
+		return p, false
 	}
 	for range 40 { // o mesmo limite de links do sistema
 		if strings.HasPrefix(filepath.FromSlash(p), `\??\`) { // o Windows aceita cru; o Abs o confundiria com uma pasta
-			return true
+			return p, true
 		}
 		abs, err := filepath.Abs(p)
 		if err != nil {
-			return true
+			return p, true
 		}
 		vol := filepath.VolumeName(abs)
 		if len(vol) > 2 && !strings.EqualFold(vol, filepath.VolumeName(base)) {
-			return true
+			return p, true
 		}
 		cur, rest := vol+`\`, strings.TrimPrefix(abs[len(vol):], `\`)
 		if rel, err := filepath.Rel(base, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, `..\`) {
@@ -85,9 +92,9 @@ func Remote(base, p string) bool {
 			break
 		}
 		if next == "" {
-			return false
+			return abs, false
 		}
 		p = next
 	}
-	return true
+	return p, true
 }
