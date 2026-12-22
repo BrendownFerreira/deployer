@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-beta.5] - 2026-12-22
+
+A push survives a dropped or frozen connection, and two pushes can no longer hold the same lock.
+
+### Added
+
+- SFTP: a connection that drops during `plan` or `push` is reopened for up to one minute and the interrupted operation continues; a file cut in the middle is sent again from the start. The server key is checked again on every reconnection, a refused login is not retried, and a warning says it happened. A remote hook command is never run twice: if the connection drops while it runs, the push fails.
+
+### Fixed
+
+- A server that stopped answering hung the push forever. An SFTP connection to a server that stopped answering is now closed and reopened, in under 2 minutes (a long, silent hook does not count: the server still answers keepalives). An FTP read or write stuck for 2 minutes fails, and if no connection to the server works any more, the remaining files fail at once.
+- Two pushes started at the same moment could both hold the lock. The lock file is now created exclusively on `sftp` and `local` targets.
+- A push longer than 30 minutes, including one waiting at the confirmation prompt, could have its lock taken as abandoned. The lock is now renewed every minute.
+- A push whose lock was taken with `--force-unlock` kept uploading over the other push. It now stops within about a minute, exits 1 and does not write its manifest: the lock is read again right before the state is saved.
+- Ctrl-C at a confirmation prompt did nothing until the second press, which left the lock behind. It now cancels at once, and `SIGTERM` or a closed terminal also ends the push cleanly and releases the lock.
+- SFTP: a connection that dropped at the exact moment a folder was being listed could make the list look complete with entries missing.
+- Windows: a file that an antivirus or another reader held open for an instant made a `local` upload fail with "Access is denied". It is now retried for up to 300 ms.
+
 ## [0.2.0-beta.4] - 2026-12-22
 
 Fixes two ways a push could empty the destination and still exit 0. Upgrade before the next push if `source` is, or may become, a symlink or junction, or if a build fills it.
@@ -86,6 +104,8 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.2.0-beta.5]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.5
+[0.2.0-beta.4]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.4
 [0.2.0-beta.3]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.1

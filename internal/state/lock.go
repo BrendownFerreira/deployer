@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,7 +10,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
@@ -18,6 +20,11 @@ import (
 const (
 	lockName  = "lock"
 	staleLock = 30 * time.Minute
+)
+
+var (
+	RenewEvery = time.Minute     // a trava viva é regravada; só a de um push morto chega a staleLock
+	settle     = 2 * time.Second // espera para ver quem ficou com a trava quando a criação não decide
 )
 
 type LockInfo struct {
@@ -30,6 +37,9 @@ type LockInfo struct {
 type ErrLocked struct{ Info LockInfo }
 
 func (e ErrLocked) Error() string {
+	if e.Info.Token == "" {
+		return "alvo bloqueado por outro push"
+	}
 	return fmt.Sprintf("alvo bloqueado por %s (pid %d) desde %s", e.Info.Host, e.Info.PID, e.Info.Time.Local().Format(time.DateTime))
 }
 
@@ -37,6 +47,13 @@ func (e ErrLocked) Error() string {
 // LockInfo vazio (Time zero), que conta como abandonado e pode ser retomado.
 func Peek(ctx context.Context, l Location) (*LockInfo, error) {
 	b, err := readAll(ctx, l, lockName)
+	for range 3 { // no Windows, a leitura no instante em que o dono regrava ou solta a trava é negada
+		if err == nil || !errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.Errno(32)) {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+		b, err = readAll(ctx, l, lockName)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -50,50 +67,201 @@ func Peek(ctx context.Context, l Location) (*LockInfo, error) {
 	return &li, nil
 }
 
+func pause(ctx context.Context, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Lock é o lock nas mãos deste push.
+type Lock struct {
+	l    Location
+	path string
+	stop context.CancelFunc
+	done chan struct{}
+
+	mu   sync.Mutex // Held não lê no meio de uma renovação
+	info LockInfo
+	last time.Time // última gravação que deu certo
+}
+
+func (k *Lock) mine(li *LockInfo) bool { return li != nil && li.Token == k.info.Token }
+
+// gone diz se o lock deixou de ser nosso. Confere duas vezes: parar um push saudável por uma leitura
+// ruim é pior que esperar settle. Sem resposta do destino vale false: não há como saber.
+func (k *Lock) gone(ctx context.Context) bool {
+	for range 2 {
+		cur, err := Peek(ctx, k.l)
+		if err != nil || k.mine(cur) {
+			return false
+		}
+		if pause(ctx, settle) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Held relê o lock e diz se ele ainda é nosso.
+func (k *Lock) Held(ctx context.Context) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !k.gone(ctx)
+}
+
+func (k *Lock) drop(ctx context.Context) {
+	if cur, err := Peek(ctx, k.l); err == nil && k.mine(cur) {
+		k.l.T.Remove(ctx, k.path)
+	}
+}
+
+// Release para a renovação e apaga o lock, se ainda for nosso.
+func (k *Lock) Release() {
+	k.stop()
+	<-k.done
+	// contexto novo: roda no encerramento, quando o do push pode já ter sido cancelado
+	k.drop(context.Background())
+}
+
+// renew regrava o horário, sem nunca passar por cima de quem assumiu o lock: quem assume apaga e recria
+// o arquivo, e Rewrite só grava no arquivo que acabou de conferir.
+func (k *Lock) renew(ctx context.Context) (held, done bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.info.Time = now()
+	b, _ := json.Marshal(k.info)
+	err := k.l.T.Rewrite(ctx, k.path, b, func(cur []byte) bool {
+		var li LockInfo
+		return json.Unmarshal(cur, &li) == nil && k.mine(&li)
+	})
+	if errors.Is(err, transport.ErrUnsupported) {
+		err = k.overwrite(ctx, b)
+	}
+	if errors.Is(err, transport.ErrChanged) || errors.Is(err, fs.ErrNotExist) {
+		return !k.gone(ctx), false
+	}
+	if err == nil {
+		k.last = time.Now()
+	}
+	return true, err == nil
+}
+
+// overwrite é o renew de quem não tem Rewrite (FTP). Quem assume o lock espera settle antes de conferir
+// que ficou com ele, então a gravação tem de cair dentro de settle da leitura. Numa rede em que nunca
+// cabe, passados 10 min grava assim mesmo: parecer abandonado seria pior.
+func (k *Lock) overwrite(ctx context.Context, b []byte) error {
+	start := time.Now()
+	cur, err := Peek(ctx, k.l)
+	if err != nil {
+		return err
+	}
+	if !k.mine(cur) {
+		return transport.ErrChanged
+	}
+	if time.Since(k.last) < staleLock/3 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, start.Add(settle))
+		defer cancel()
+	}
+	return k.l.T.Write(ctx, k.path, bytes.NewReader(b), 0o600)
+}
+
+func (k *Lock) keep(ctx context.Context, lost func()) {
+	defer close(k.done)
+	// a 1ª conferência vem cedo: pega o push que apagou o nosso lock achando que era o abandonado
+	last, wait := time.Now(), min(settle, RenewEvery)
+	for pause(ctx, min(5*time.Second, RenewEvery, settle)) == nil {
+		// o relógio de parede anda com a máquina suspensa (ao acordar, confere logo); o monotônico não recua
+		wall := time.Now().Round(0).Sub(last.Round(0))
+		if time.Since(last) < wait && wall < wait {
+			continue
+		}
+		held, done := k.renew(ctx)
+		if !held {
+			if lost != nil {
+				lost()
+			}
+			return
+		}
+		if done {
+			last, wait = time.Now(), RenewEvery
+		}
+	}
+}
+
+// now tem precisão de segundo para o JSON ter sempre o mesmo tamanho (ver Rewrite).
+func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
+
 // Acquire pega o lock. force ignora um lock recente de outro processo. Quando passa por cima
-// de um lock existente (abandonado ou forçado), devolve o antigo em stale.
-func Acquire(ctx context.Context, l Location, force bool) (release func(), stale *LockInfo, err error) {
+// de um lock existente (abandonado ou forçado), devolve o antigo em stale. Até o Release o lock é
+// renovado; lost é chamado (uma vez, de outra goroutine) se ele deixar de ser nosso.
+func Acquire(ctx context.Context, l Location, force bool, lost func()) (lock *Lock, stale *LockInfo, err error) {
 	if err = l.T.Mkdir(ctx, l.Dir); err != nil {
 		return nil, nil, err
 	}
+	p := transport.Join(l.Dir, lockName)
 	cur, err := Peek(ctx, l)
+	if err == nil && cur != nil && cur.Token == "" { // sem conteúdo: alguém pode estar no meio da criação
+		if err = pause(ctx, settle); err == nil {
+			cur, err = Peek(ctx, l)
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
+	var rmErr error
 	if cur != nil {
 		if time.Since(cur.Time) < staleLock && !force {
 			return nil, nil, ErrLocked{*cur}
 		}
 		stale = cur
+		if rmErr = l.T.Remove(ctx, p); errors.Is(rmErr, fs.ErrNotExist) {
+			rmErr = nil
+		}
 	}
 	host, _ := os.Hostname()
 	tok := make([]byte, 16)
 	if _, err = rand.Read(tok); err != nil {
 		return nil, nil, err
 	}
-	me := LockInfo{Host: host, PID: os.Getpid(), Time: time.Now().UTC(), Token: hex.EncodeToString(tok)}
-	b, _ := json.Marshal(me)
-	p := transport.Join(l.Dir, lockName)
-	// shortcut: lock gravar-e-reler tem janela de corrida curta; trocar por criação exclusiva onde o transporte suportar, se houver colisão real.
-	if err = l.T.Write(ctx, p, strings.NewReader(string(b)), 0o600); err != nil {
-		return nil, nil, err
+	k := &Lock{l: l, path: p, info: LockInfo{Host: host, PID: os.Getpid(), Time: now(), Token: hex.EncodeToString(tok)}, done: make(chan struct{}), last: time.Now()}
+	b, _ := json.Marshal(k.info)
+	err = l.T.Create(ctx, p, b)
+	unsure := stale != nil // outro que viu o mesmo lock abandonado pode apagar o que acabamos de criar
+	if errors.Is(err, transport.ErrUnsupported) {
+		// shortcut: sem criação exclusiva (FTP com state_dir) vale a última gravação, conferida após settle.
+		unsure = true
+		err = l.T.Write(ctx, p, bytes.NewReader(b), 0o600)
 	}
-	got, err := Peek(ctx, l)
+	if errors.Is(err, fs.ErrExist) { // de outro push, ou nosso, se a conexão caiu antes da resposta
+		unsure, err = true, nil
+	}
+	if err == nil && unsure {
+		err = pause(ctx, settle)
+	}
+	var got *LockInfo
+	if err == nil {
+		got, err = Peek(ctx, l)
+	}
 	if err != nil {
+		k.drop(context.WithoutCancel(ctx)) // cancelado ou sem resposta depois de criar
 		return nil, nil, err
 	}
-	if got == nil || got.Token != me.Token {
+	if !k.mine(got) {
 		if got == nil {
 			got = &LockInfo{}
 		}
+		if rmErr != nil && stale != nil && got.Token == stale.Token {
+			return nil, nil, fmt.Errorf("lock anterior não apagado: %w", rmErr)
+		}
 		return nil, nil, ErrLocked{*got}
 	}
-	release = func() {
-		// contexto novo: o release roda no encerramento, quando ctx pode já ter sido cancelado
-		bg := context.Background()
-		if cur, err := Peek(bg, l); err == nil && cur != nil && cur.Token == me.Token {
-			l.T.Remove(bg, p)
-		}
-	}
-	return release, stale, nil
+
+	rctx, stop := context.WithCancel(context.Background())
+	k.stop = stop
+	go k.keep(rctx, lost)
+	return k, stale, nil
 }

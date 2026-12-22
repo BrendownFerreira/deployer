@@ -42,6 +42,14 @@ type Transport interface {
 	// Write é atômico: grava <p>.<aleatório>.deployer-tmp (ver IsTemp) e renomeia. mode 0 = padrão do servidor.
 	// A pasta pai precisa existir (use Mkdir antes).
 	Write(ctx context.Context, p string, r io.Reader, mode uint32) error
+	// Create grava p só se ele ainda não existe: fs.ErrExist quando existe, ErrUnsupported quando o destino
+	// não garante isso. Não é atômico: outro processo pode ler o arquivo ainda vazio.
+	Create(ctx context.Context, p string, data []byte) error
+	// Rewrite abre p, passa o conteúdo a check e, se ele aceitar, grava data por cima pelo mesmo arquivo
+	// aberto (ErrChanged se recusar, fs.ErrNotExist se p não existe). Não trunca nem recria: p nunca some,
+	// e se outro apagar e recriar p no meio, o arquivo novo não é tocado. Para conteúdo pequeno e de
+	// tamanho fixo. ErrUnsupported quando não há.
+	Rewrite(ctx context.Context, p string, data []byte, check func(cur []byte) bool) error
 	Chmod(ctx context.Context, p string, mode uint32) error // ErrUnsupported quando não há
 	Mkdir(ctx context.Context, p string) error              // como MkdirAll
 	Remove(ctx context.Context, p string) error             // arquivo, symlink ou pasta vazia
@@ -54,7 +62,10 @@ type Runner interface {
 	Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (exit int, err error)
 }
 
-var ErrUnsupported = errors.New("unsupported")
+var (
+	ErrUnsupported = errors.New("unsupported")
+	ErrChanged     = errors.New("o conteúdo mudou")
+)
 
 // IsTemp diz se o nome (ou caminho) é um temporário de Write: <nome>.<hex ou dígitos>.deployer-tmp.
 // Fora de um Write em andamento é um órfão de envio interrompido.

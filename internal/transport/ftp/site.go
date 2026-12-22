@@ -22,21 +22,22 @@ type siteSession struct {
 }
 
 // newSiteDial devolve a função que abre e autentica uma sessão de controle (TLS como o Dial).
-func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config) func(context.Context) (*textproto.Conn, error) {
+func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config, stall time.Duration) func(context.Context) (*textproto.Conn, error) {
 	return func(ctx context.Context) (*textproto.Conn, error) {
 		nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return nil, err
 		}
 		fail := func(err error) (*textproto.Conn, error) { nc.Close(); return nil, err }
-		var c net.Conn = nc
+		ic := &idleConn{Conn: nc}
+		var c net.Conn = ic
 		if dl, ok := ctx.Deadline(); ok {
 			nc.SetDeadline(dl)
 		} else {
-			nc.SetDeadline(time.Now().Add(2 * dialTimeout))
+			nc.SetDeadline(time.Now().Add(min(2*dialTimeout, stall)))
 		}
 		if mode == "implicit" {
-			c = tls.Client(nc, tlsCfg)
+			c = tls.Client(ic, tlsCfg)
 		}
 		tp := textproto.NewConn(c)
 		if _, _, err := tp.ReadResponse(2); err != nil {
@@ -46,7 +47,7 @@ func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config) func(context
 			if _, _, err := cmd(tp, 2, "AUTH TLS"); err != nil {
 				return fail(err)
 			}
-			c = tls.Client(nc, tlsCfg)
+			c = tls.Client(ic, tlsCfg)
 			tp = textproto.NewConn(c)
 		}
 		code, _, err := cmd(tp, 0, "USER %s", user)
@@ -66,6 +67,7 @@ func newSiteDial(addr, mode, user, pass string, tlsCfg *tls.Config) func(context
 			}
 		}
 		nc.SetDeadline(time.Time{})
+		ic.limit = stall // até aqui valia o prazo do login
 		return tp, nil
 	}
 }

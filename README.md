@@ -79,7 +79,7 @@ Tags with a suffix, such as `v0.2.0-beta.1`, are published as GitHub **pre-relea
 A specific beta with `go install` (reports its version as `dev`, as above):
 
 ```sh
-go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.4
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.2.0-beta.5
 ```
 
 The newest beta, from its release archive (Linux x64 shown; change `linux_amd64` for your platform, then verify and install as in [Download a release](#download-a-release)):
@@ -254,7 +254,7 @@ State is what lets the next deploy be incremental and safe. It is kept **outside
 
 `plan` warns `estado guardado só nesta máquina` ("state stored only on this machine") when the state is local: another machine would see no history, treat the deploy as a first deploy (re-upload everything, delete nothing unless `--mirror`). To share one FTP target between several machines, set `state_dir` to a folder on the server **outside** the public root.
 
-Each target gets its own `<target-id>` subfolder (a short hash of type, host, port, path and user, so two accounts on the same host and folder never share state). Inside: the last `keep` manifests (default 5, `manifest-<timestamp>.json`), `deploys.log` (one JSON line per deploy, last 200 kept) and a `lock` file that exists only during a push. A second `push` on the same target exits with code 3. A lock older than 30 minutes counts as abandoned: `plan` says so, and `push` takes it over by itself with the warning `assumindo lock anterior (...)` ("taking over the previous lock"). `push --force-unlock` is only needed for a younger lock; use it only when you know the other push is dead.
+Each target gets its own `<target-id>` subfolder (a short hash of type, host, port, path and user, so two accounts on the same host and folder never share state). Inside: the last `keep` manifests (default 5, `manifest-<timestamp>.json`), `deploys.log` (one JSON line per deploy, last 200 kept) and a `lock` file that exists only during a push. A second `push` on the same target exits with code 3. The push renews its lock every minute, so a long push keeps it. A lock not renewed for 30 minutes counts as abandoned: `plan` says so, and `push` takes it over by itself with the warning `assumindo lock anterior (...)` ("taking over the previous lock"). `push --force-unlock` is only needed for a younger lock; use it only when you know the other push is dead (if it is alive, it notices within about a minute, stops with exit 1 and does not record its state).
 
 A small hash cache for the source files lives in your user cache folder (`<cache>/deployer/hash-cache/`). It is disposable: deleting it only makes the next `plan` slower.
 
@@ -351,15 +351,20 @@ css
 | Symptom | What it means |
 |---|---|
 | `aviso: manifesto <file>: ...; tratado como primeiro deploy` | The newest manifest of the target cannot be read (for example a truncated file). It is ignored with this warning and the plan is a first deploy: everything is re-uploaded and nothing is deleted unless you pass `--mirror`. The next push writes a new manifest |
-| `aviso: lock abandonado (...)` on `plan` | A push died more than 30 minutes ago. The next `push` takes the lock over by itself |
+| `aviso: lock abandonado (...)` on `plan` | A push died and its lock was last renewed more than 30 minutes ago. The next `push` takes the lock over by itself |
 | `aviso: temporários órfãos no destino: <N>` | An earlier push was interrupted mid-upload. The next `push` deletes those files |
+| `aviso: a conexão com o servidor caiu e foi refeita` | The SFTP connection dropped and was reopened; the push went on. Nothing to do |
+| `a conexão caiu e não deu para refazer` | The server stayed unreachable for a minute. Run `push` again when it is back; if the lock was left behind, wait 30 minutes or use `--force-unlock` |
+| `outro push assumiu o lock deste alvo` | Someone used `--force-unlock` while this push was running, or the lock file was deleted. This push stopped in the middle: run `plan` to see where the destination stands |
 | exit code 3 | Another push is running on the target; the message says which machine and since when |
 
 ## Known limitations
 
 - **Case-only renames on case-sensitive servers.** Renaming `Foo.txt` to `foo.txt` uploads `foo.txt` but never deletes `Foo.txt`, because on a case-insensitive destination (Windows, macOS, many FTP servers) both names are the same file and deleting one would delete the other. On a Linux server the old name stays; delete it by hand.
 - **SFTP account without a writable home.** By default the state of an SFTP target lives in the login's home (`~/.local/state/deployer/`). On a chrooted account whose home cannot be written, set `state_dir` to a folder the account can write.
-- **No I/O timeout on FTP transfers.** A server that stops answering mid-transfer can hang a push. Press Ctrl-C twice to exit; the lock left behind counts as abandoned after 30 minutes and the next push takes it over.
+- **A frozen server takes a while to notice.** With no answer at all, SFTP gives up on the connection in under 2 minutes (and then tries to reconnect for 1 more) and FTP in about 2 and a half. The first Ctrl-C waits for that; a second one exits at once and may leave the lock behind, which the next push takes over after 30 minutes.
+- **FTP does not resume.** A dropped FTP connection fails the file being sent; the others go on over a new connection, and the next push sends what is missing.
+- **Lock on FTP with `state_dir`.** FTP has no exclusive file creation, so the lock is written and checked again 2 seconds later, and renewing it uses one connection besides the `concurrency` ones. By default the state of an FTP target is on your machine, where this does not apply.
 - **`push --json` needs `--yes`.** Without it, `push --json` exits 1 whenever there is something to apply, because the plan is not shown for a person to confirm.
 
 ## Using with agents

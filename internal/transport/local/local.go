@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
+	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
 )
@@ -123,7 +125,19 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return patient(func() error { return os.Rename(tmp, dst) })
+}
+
+// patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda
+// sendo apagado causa por um instante "acesso negado" ou "em uso" (32, ERROR_SHARING_VIOLATION).
+func patient(op func() error) (err error) {
+	for try := 0; ; try++ {
+		if err = op(); err == nil || try == 10 || runtime.GOOS != "windows" ||
+			!errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.Errno(32)) {
+			return err
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
 }
 
 func (l *local) Chmod(_ context.Context, p string, mode uint32) error {
@@ -140,3 +154,38 @@ func (l *local) Mkdir(_ context.Context, p string) error {
 func (l *local) Remove(_ context.Context, p string) error { return os.Remove(filepath.FromSlash(p)) }
 
 func (l *local) Close() error { return nil }
+
+func (l *local) Create(_ context.Context, p string, data []byte) error {
+	dst := filepath.FromSlash(p)
+	var f *os.File
+	err := patient(func() (err error) {
+		f, err = os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		return err
+	})
+	if err != nil {
+		return err // já é fs.ErrExist quando o arquivo existe
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst)
+	}
+	return err
+}
+
+func (l *local) Rewrite(_ context.Context, p string, data []byte, check func([]byte) bool) error {
+	f, err := os.OpenFile(filepath.FromSlash(p), os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	cur, err := io.ReadAll(f)
+	if err == nil && !check(cur) {
+		err = transport.ErrChanged
+	}
+	if err == nil {
+		_, err = f.WriteAt(data, 0)
+	}
+	return errors.Join(err, f.Close())
+}
