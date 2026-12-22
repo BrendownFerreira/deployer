@@ -32,9 +32,22 @@ func (l *local) Home(context.Context) (string, error) {
 	return filepath.ToSlash(h), nil
 }
 
-func (l *local) info(rel string, fi fs.FileInfo) transport.Info {
+// isLink inclui a junction do Windows, que o Go marca só como irregular. Um arquivo do OneDrive também é
+// irregular e não é link: só o que leva a uma pasta (ou a lugar nenhum) conta.
+func isLink(p string, fi fs.FileInfo) bool {
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return true
+	}
+	if fi.Mode()&fs.ModeIrregular == 0 || fi.IsDir() {
+		return false
+	}
+	to, err := os.Stat(p)
+	return err != nil || to.IsDir()
+}
+
+func (l *local) info(p, rel string, fi fs.FileInfo) transport.Info {
 	i := transport.Info{
-		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0,
+		Path: rel, Dir: fi.IsDir(), Symlink: isLink(p, fi),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
 	if l.caps.Chmod {
@@ -77,7 +90,7 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 		if err != nil {
 			return err
 		}
-		out = append(out, l.info(rel, fi))
+		out = append(out, l.info(p, rel, fi))
 		return nil
 	})
 	return out, err
@@ -88,7 +101,7 @@ func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 	if err != nil {
 		return transport.Info{}, err
 	}
-	return l.info(p, fi), nil
+	return l.info(filepath.FromSlash(p), p, fi), nil
 }
 
 func (l *local) Read(_ context.Context, p string) (io.ReadCloser, error) {

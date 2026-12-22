@@ -227,9 +227,10 @@ func TestFilesRefusesLinkedFolder(t *testing.T) {
 	}
 }
 
-// ftpNoChmod imita o servidor FTP que recusa o SITE CHMOD no primeiro envio.
+// ftpNoChmod imita o servidor FTP que recusa o SITE CHMOD no primeiro envio; com ok, ele aceita.
 type ftpNoChmod struct {
 	transport.Transport
+	ok  bool
 	off atomic.Bool
 }
 
@@ -240,17 +241,20 @@ func (f *ftpNoChmod) Caps() transport.Caps {
 }
 
 func (f *ftpNoChmod) Write(ctx context.Context, p string, r io.Reader, _ uint32) error {
-	f.off.Store(true)
+	f.off.Store(!f.ok)
 	return f.Transport.Write(ctx, p, r, 0)
 }
 
 func (f *ftpNoChmod) Chmod(context.Context, string, uint32) error {
+	if f.ok {
+		return nil
+	}
 	f.off.Store(true)
 	return transport.ErrUnsupported
 }
 
-// Sem SITE CHMOD o envio segue, mas o aviso cita o arquivo de files que ficou sem o 600,
-// também no push seguinte, em que ele já não é reenviado.
+// Sem SITE CHMOD o envio segue, mas o aviso cita o arquivo de files que ficou sem o 600: no 1º envio, no push
+// seguinte (em que ele já não é reenviado) e quando ele substitui um que tinha o modo certo.
 func TestFilesWarnsWhenModeNotApplied(t *testing.T) {
 	ext := filepath.Join(t.TempDir(), "k.env")
 	write(t, ext, secretMark)
@@ -259,16 +263,36 @@ func TestFilesWarnsWhenModeNotApplied(t *testing.T) {
 		tg["files"] = map[string]any{".env": ext}
 	})
 	t.Setenv("FTP_PW", "x")
-	for i := range 2 {
+	for i, ok := range []bool{false, false, true, false} {
+		if i == 3 {
+			write(t, ext, secretMark+"x")
+		}
 		env := Env{Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) {
-			return &ftpNoChmod{Transport: local.New(1)}, nil
+			return &ftpNoChmod{Transport: local.New(1), ok: ok}, nil
 		}}
 		code, _, errs := runIn(t, false, "", env, "push", "local", "--yes", "-c", f.cfg)
-		if code != 0 || !strings.Contains(errs, ".env: o servidor não aplicou a permissão 0600") {
+		if code != 0 || strings.Contains(errs, ".env: pode ter ficado sem a permissão 0600") == ok {
 			t.Fatalf("push %d: código %d, stderr: %s", i, code, errs)
 		}
-		if strings.Contains(errs, "a.txt: o servidor") {
+		if strings.Contains(errs, "a.txt: pode ter ficado") {
 			t.Fatalf("aviso para arquivo comum: %s", errs)
 		}
+	}
+}
+
+// Pasta da origem que é link no destino (junction no Windows): nada é gravado do outro lado, nem o files dentro dela.
+func TestLinkedFolderAlsoInSourceIsNotWrittenThrough(t *testing.T) {
+	ext := filepath.Join(t.TempDir(), "k.env")
+	write(t, ext, secretMark)
+	f := setup(t, func(_ map[string]any, tg map[string]any) { tg["files"] = map[string]any{"cfg/.env": ext} })
+	write(t, filepath.Join(f.src, "cfg", "x.txt"), "x")
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.FromSlash(f.dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, outside, filepath.Join(filepath.FromSlash(f.dst), "cfg"))
+	_, out, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg)
+	if l, _ := os.ReadDir(outside); len(l) != 0 {
+		t.Fatalf("gravou através do link: %v\n%s\n%s", l, out, errs)
 	}
 }

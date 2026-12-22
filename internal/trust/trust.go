@@ -180,16 +180,17 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	return s, nil
 }
 
-// server descreve o destino com o texto cru dos campos: tipo usuário@host:porta, path.
+// server descreve o destino com o texto cru dos campos, cada um entre aspas: um valor não imita outro campo.
 func server(fields map[string]any) string {
-	at := fmt.Sprint(fields["host"])
-	if u, _ := fields["user"].(string); u != "" {
-		at = u + "@" + at
+	out := fmt.Sprint(fields["type"])
+	sep := " "
+	for _, f := range [][2]string{{"host", "host"}, {"port", "porta"}, {"user", "usuário"}, {"path", "path"}} {
+		if v := fields[f[0]]; v != nil {
+			out += fmt.Sprintf("%s%s %q", sep, f[1], fmt.Sprint(v))
+			sep = ", "
+		}
 	}
-	if p := fields["port"]; p != nil {
-		at += fmt.Sprintf(":%v", p)
-	}
-	return fmt.Sprintf("%v %s, path %v", fields["type"], at, fields["path"])
+	return out
 }
 
 func outside(dir, p string) bool {

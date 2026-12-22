@@ -268,3 +268,15 @@ func TestLoadRejectsDuplicateKeys(t *testing.T) {
 		}
 	}
 }
+
+// 22e2 é um inteiro válido no JSON: a porta usada é 2200, não a padrão.
+func TestPortExponent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	if err := os.WriteFile(p, []byte(`{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k","port":22e2}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil || cfg.Targets["r"].Port != 2200 {
+		t.Fatalf("%v, %+v", err, cfg)
+	}
+}

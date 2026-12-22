@@ -227,9 +227,9 @@ func TestAssessPasswordEnvRaw(t *testing.T) {
 func TestAssessServer(t *testing.T) {
 	t.Setenv("DEP_T_PORT", "2222")
 	for port, want := range map[string]string{
-		``:                        "sftp u@h, path /p",
-		`,"port":2200`:            "sftp u@h:2200, path /p",
-		`,"port":"${DEP_T_PORT}"`: "sftp u@h:${DEP_T_PORT}, path /p",
+		``:                        `sftp host "h", usuário "u", path "/p"`,
+		`,"port":2200`:            `sftp host "h", porta "2200", usuário "u", path "/p"`,
+		`,"port":"${DEP_T_PORT}"`: `sftp host "h", porta "${DEP_T_PORT}", usuário "u", path "/p"`,
 	} {
 		cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k"`+port+`,"files":{".env":"e"}}}}`)
 		s, err := Assess(cfg, data)

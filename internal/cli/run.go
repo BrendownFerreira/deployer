@@ -548,7 +548,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			idx := man.Index()
 			for _, e := range sc.Entries {
 				if g := idx[e.Path]; e.Files && g != nil && g.Mode != e.Mode {
-					warn(fmt.Sprintf("%s: o servidor não aplicou a permissão %s; confira quem pode ler esse arquivo", e.Path, e.Mode))
+					warn(fmt.Sprintf("%s: pode ter ficado sem a permissão %s, que o servidor não aplica; confira quem pode ler esse arquivo", e.Path, e.Mode))
 				}
 			}
 		}

@@ -14,12 +14,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
+- A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used.
 
 ### Security
 
 - `files` no longer writes through a linked folder on the destination, which could put a secret outside the target's `path`: `plan` and `push` stop with exit 1 and name the folder. If you link such a folder on purpose, point `files` at a real one.
 - The trust summary shows where each `sftp` and `ftp` target goes (user, host, port and path), as written in the config.
-- On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning.
+- On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning. A file that is sent again without its mode is no longer recorded with the old one, so the next push tries again.
+- On Windows, a `local` target no longer writes through a junction that takes the place of a source folder: it is now treated like a symlink.
 
 ## [0.2.0] - 2026-12-22
 

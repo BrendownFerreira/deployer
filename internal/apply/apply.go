@@ -389,8 +389,9 @@ func (r *runner) manifest() *manifest.Manifest {
 		if (chmodPending[e.Path] || r.modeLost[e.Path]) && ne.Kind == e.Kind {
 			// Vale o modo do Prev; sem ele, "" não é parseável e o plano agenda o chmod de novo
 			// (sem HasMode no destino, o manifesto é a única memória do modo aplicado).
+			// Arquivo enviado sem o modo é outro arquivo: não herda o do que ele substituiu.
 			ne.Mode = ""
-			if inPrev && pe.Kind == e.Kind {
+			if inPrev && pe.Kind == e.Kind && !r.modeLost[e.Path] {
 				ne.Mode = pe.Mode
 			}
 		}
