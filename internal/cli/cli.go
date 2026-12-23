@@ -176,7 +176,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de baixar")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.all, "all", false, "ignora latest e traz todos os arquivos")
-		fs.BoolVar(&o.force, "force", false, "sobrescreve os conflitos do plano; exige a origem escrita")
+		fs.BoolVar(&o.force, "force", false, "sobrescreve os conflitos do plano e os arquivos a comparar que forem diferentes; exige a origem escrita")
 		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
 	},
 	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },

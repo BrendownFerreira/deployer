@@ -674,7 +674,7 @@ type jsonPullFile struct {
 	MTime      *time.Time `json:"mtime"` // null quando o alvo não informa data
 	Action     string     `json:"action"`
 	Reason     string     `json:"reason,omitempty"`     // só em conflict e refused
-	Overwrites bool       `json:"overwrites,omitempty"` // conflito coberto pelo --force
+	Overwrites bool       `json:"overwrites,omitempty"` // coberto pelo --force: conflito, ou verify que pode dar diferente
 }
 
 type jsonPullResult struct {
@@ -724,7 +724,7 @@ func toJSONPull(srcs []*pull.Source) *jsonPull {
 				continue
 			}
 			f := jsonPullFile{Source: s.Cfg.Name, Path: it.Remote.Path, Size: it.Remote.Size, Action: string(it.Action),
-				Overwrites: it.Action == pull.Download && it.Force}
+				Overwrites: it.Force}
 			if it.Remote.HasMTime {
 				when := it.Remote.MTime.UTC()
 				f.MTime = &when
@@ -772,7 +772,10 @@ func (a *app) printPull(srcs []*pull.Source, verbose bool) {
 				}
 				mark, rest = "+", sz+when
 			case it.Action == pull.Verify:
-				mark, rest = "?", sz+"  existe aqui, sem registro; será comparado"
+				mark, rest = "?", sz+"  existe aqui com o mesmo tamanho; será comparado"
+				if it.Force {
+					rest += " e, se for diferente, sobrescrito"
+				}
 			case it.Action == pull.Same:
 				if same++; !listed(s, it) {
 					continue

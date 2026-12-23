@@ -304,7 +304,7 @@ func TestSkillJSONContract(t *testing.T) {
 		"plan.sources", "download_files", "download_bytes", "downloaded", "verified"}
 	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
-		"pull": true, "action": true, "conflict": true, "refused": true, "to": true, "created_by_hook": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
+		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "to": true, "created_by_hook": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
 	for _, n := range required {
 		known[n] = true
 		if !resolves(paths, n) {

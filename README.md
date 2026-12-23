@@ -249,7 +249,7 @@ What trust does not cover:
 | `--dry-run` | Lists and classifies; downloads nothing, runs nothing and records nothing about the files |
 | `--yes` | No question. Required without a terminal or with `--json` when there is something to download or run |
 | `--all` | Ignores `latest` |
-| `--force` | Overwrites the conflicts the plan showed; you must write at least one source on the command line |
+| `--force` | Overwrites the conflicts the plan showed, and the files it was going to compare when they turn out different; you must write at least one source on the command line |
 | `--accept-new-host`, `-c`, `--json`, `-v` | As in `push` |
 
 The command line only narrows what the config declares: a path is matched against the server's listing, never appended to a server path. `pull prod` asks `Baixar? [s/N]` ("Download?") after a plan like this:

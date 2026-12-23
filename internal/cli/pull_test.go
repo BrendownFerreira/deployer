@@ -281,7 +281,7 @@ func TestPullPlanLines(t *testing.T) {
 		"in/db (1 de 1; 1 em dia)\n  = 1.sql  1 B  20/12/2026 10:30  em dia\n",
 		"  ! HEAD  com um arquivo HEAD, o git trataria a pasta como repositório\n",
 		"  ! conflito.log  11 B  existe aqui, sem registro e com outro tamanho; --force sobrescreve\n",
-		"  ? igual.log  4 B  existe aqui, sem registro; será comparado\n",
+		"  ? igual.log  4 B  existe aqui com o mesmo tamanho; será comparado\n",
 		"  + novo.log  6 B  20/12/2026 10:30\n",
 		"A baixar: 2 arquivos, 10 B. Conflitos: 1. Recusados: 1\n")
 	_, out, _ = runHk(t, env, append(args, "--json")...)
@@ -294,6 +294,7 @@ func TestPullPlanLines(t *testing.T) {
 	}
 	_, out, _ = runHk(t, env, "pull", "local", "logs", "--force", "--dry-run", "-c", f.cfg)
 	wantAll(t, out, "  ! novo.log  existe aqui e não é um arquivo comum\n",
+		"  ? igual.log  4 B  existe aqui com o mesmo tamanho; será comparado e, se for diferente, sobrescrito\n",
 		"  ! conflito.log  11 B  existe aqui, sem registro e com outro tamanho; será sobrescrito\n", "A baixar: 2 arquivos, 15 B. Conflitos: 1. ")
 }
 
@@ -508,12 +509,15 @@ func TestPullForceDryRun(t *testing.T) {
 	if _, has := files[0]["overwrites"]; files[0]["action"] != "conflict" || files[0]["reason"] == nil || has {
 		t.Fatalf("sem --force: %v", files)
 	}
+	if _, has := files[1]["overwrites"]; files[1]["action"] != "verify" || has {
+		t.Fatalf("verify sem --force: %v", files[1])
+	}
 	code, out, errs := runHk(t, env, append(args, "--force")...)
 	_, files, _ = pullPlan(t, out)
 	if _, has := files[0]["reason"]; code != 0 || files[0]["action"] != "download" || files[0]["overwrites"] != true || has {
 		t.Fatalf("código %d, %v, stderr: %s", code, files, errs)
 	}
-	if _, has := files[1]["overwrites"]; files[1]["action"] != "verify" || has {
+	if files[1]["action"] != "verify" || files[1]["overwrites"] != true {
 		t.Fatalf("verify: %v", files[1])
 	}
 }
