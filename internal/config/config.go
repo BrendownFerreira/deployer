@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,6 +92,32 @@ type PullSource struct {
 	err         error    // variável não definida nos hooks desta origem
 }
 
+// whole converte o inteiro que o schema aceitou, inclusive 1.0 e 1e0; o teto evita que 1e30 vire negativo.
+func whole(f float64) int { return int(min(f, math.MaxInt32)) }
+
+func (t *Target) UnmarshalJSON(b []byte) error {
+	type plain Target
+	v := struct {
+		*plain
+		Keep        float64 `json:"keep"`
+		Concurrency float64 `json:"concurrency"`
+	}{plain: (*plain)(t)}
+	err := json.Unmarshal(b, &v)
+	t.Keep, t.Concurrency = whole(v.Keep), whole(v.Concurrency)
+	return err
+}
+
+func (s *PullSource) UnmarshalJSON(b []byte) error {
+	type plain PullSource
+	v := struct {
+		*plain
+		Latest float64 `json:"latest"`
+	}{plain: (*plain)(s)}
+	err := json.Unmarshal(b, &v)
+	s.Latest = whole(v.Latest)
+	return err
+}
+
 // ExcludeErr diz se algum exclude do alvo usa variável não definida.
 func (t *Target) ExcludeErr() error { return t.excErr }
 
@@ -151,7 +178,7 @@ func (c *Config) checkPull(t *Target) error {
 				return bad("%s: ${VAR} só vale em hooks", f.name)
 			}
 			if f.name != "exclude" && !validDest(f.value) {
-				return bad("%s: use um caminho relativo, com /", f.name)
+				return bad("%s: use um caminho relativo, com /, sem barra no fim nem segmento \".\" ou \"..\"", f.name)
 			}
 		}
 		if runtime.GOOS == "windows" { // "in." grava em "in", e a sobreposição textual abaixo não veria

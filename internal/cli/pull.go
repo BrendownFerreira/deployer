@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/hooks"
@@ -306,11 +307,7 @@ func (p *puller) fail(path, op string, err error) {
 // source traz uma origem. O erro é só o que para tudo; o resto vai para result.failed.
 func (p *puller) source(ctx context.Context, s *pull.Source) error {
 	name, hk, run := s.Cfg.Name, s.Cfg.Hooks, s.Cfg.Run
-	if s.State == pull.StateError { // já impressa antes da pergunta
-		p.failure(name, "source", s.Err)
-		return nil
-	}
-	if hasBefore(hk) && has(s, pull.Conflict, pull.Refused) {
+	if s.State != pull.StateError && hasBefore(hk) && has(s, pull.Conflict, pull.Refused) {
 		p.settle(s)
 		p.warn(fmt.Sprintf("origem %s pulada: resolva os conflitos antes; nenhum comando rodou", name))
 		return nil
@@ -325,6 +322,10 @@ func (p *puller) source(ctx context.Context, s *pull.Source) error {
 			}
 		}
 	}()
+	if s.State == pull.StateError { // já impressa antes da pergunta
+		p.failure(name, "source", s.Err)
+		return nil
+	}
 
 	for _, h := range []hookPhase{{"local", "before", hk.Local.Before, run.Local.Before}, {"remote", "before", hk.Remote.Before, run.Remote.Before}} {
 		if _, err := p.hooks(ctx, name, h); err != nil {
@@ -614,7 +615,7 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 			case l.Err != nil && l.Target == "":
 				out = add(out, fmt.Sprintf("origem %q: %v", s.Cfg.Name, l.Err))
 			case l.Err != nil:
-				out = add(out, l.Err.Error())
+				out = add(out, l.Err.Error()+" (o pull confere o exclude de todos os alvos, para o que veio do servidor não voltar num push)")
 			default:
 				missing[l.Target] = add(missing[l.Target], jsonLine(l.Line))
 			}
@@ -639,13 +640,24 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 	return leakError{out}
 }
 
-// jsonLine é s como string JSON, para colar no deployer.json: um "\[" cru ali seria inválido.
+// jsonLine é s como string JSON, para colar no deployer.json: um "\[" cru ali seria inválido. Os controles que
+// o encoding/json deixa crus saem como \uNNNN, porque o esc do terminal os trocaria por \xNN, também inválido.
 func jsonLine(s string) string {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // "\u0026" no lugar de "&" vale, mas ninguém reconhece a linha
 	_ = enc.Encode(s)
-	return strings.TrimSuffix(b.String(), "\n")
+	var out strings.Builder
+	for _, r := range strings.TrimSuffix(b.String(), "\n") {
+		if !escapable(r) {
+			out.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&out, `\u%04x`, u)
+		}
+	}
+	return out.String()
 }
 
 type jsonPull struct {

@@ -6,7 +6,7 @@
 "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json"
 ```
 
-The schema is strict: **an unknown field is an error**, which catches typos. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule; an invalid file exits with code 2.
+The schema is strict: **an unknown field is an error**, which catches typos. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule, and refuses a `pull` destination `to` that could never be written (reserved git names, names invalid on this system) or that is the config file itself (read as text only: links are followed by `pull`); an invalid file exits with code 2.
 
 Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/node.json](examples/node.json), [examples/static.json](examples/static.json).
 
@@ -199,7 +199,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 
 | Field | Required | Meaning |
 |---|---|---|
-| `path` | **yes** | File or folder on the server, relative to the target's `path`, with `/`, without `..` |
+| `path` | **yes** | File or folder on the server, relative to the target's `path`, with `/`, without `..`, no trailing `/` and no `.` segment |
 | `to` | no | Destination, relative to the folder of `deployer.json`, same rules; default: equal to `path`. A file source becomes a file, a folder a folder. If `source` is not the root and the files should land in it, write it: `"to": "public/uploads"` |
 | `latest` | no | Integer of at least 1: only the N files with the newest date (tie: the greatest name) |
 | `exclude` | no | Same syntax as `exclude`, relative to the source, **without the fixed exclusions of `push`**: a `deployer.json` in the source is an ordinary file, and `.git` shows up as refused |
@@ -219,7 +219,7 @@ Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replac
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
 - `pull` needs the target's connection variables and those of the hooks of the requested sources. When something it brings would fall inside `source`, it also needs the variables used in the `exclude` of **every** target (otherwise exit 2, naming the target and the variable).
-- `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires its variables.
+- `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires the variables `push` uses; a variable used only in the `hooks` of a `pull` source is required by `pull`, not by `validate`.
 - **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
 - **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. So `mysqldump -p${DB_PASS}` never prints the password.
 

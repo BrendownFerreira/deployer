@@ -5,6 +5,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -131,4 +132,21 @@ func FileMode(u uint32) fs.FileMode {
 		m |= fs.ModeSticky
 	}
 	return m
+}
+
+const maxRel = 4096
+
+// TooDeep barra, na listagem recursiva, o servidor cujas pastas se repetem sem fim.
+func TooDeep(rel string) error {
+	if len(rel) <= maxRel {
+		return nil
+	}
+	top, _, _ := strings.Cut(rel, "/")
+	return fmt.Errorf("listagem: caminho com mais de %d bytes abaixo de %.80q; o servidor está repetindo pastas sem fim?", maxRel, top)
+}
+
+// HeadReader é do transporte cujo Read guarda o arquivo inteiro antes de devolver: ReadHead para em max bytes,
+// o que um io.LimitReader por fora já não faria.
+type HeadReader interface {
+	ReadHead(ctx context.Context, p string, max int64) (io.ReadCloser, error)
 }

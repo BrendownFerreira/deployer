@@ -20,6 +20,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/pull"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/trust"
 	"github.com/BrendownFerreira/deployer/internal/update"
@@ -86,9 +87,12 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 				break
 			}
 			// o exclude das origens não tem variável: vale também para o alvo que ficou em bad
-			pull := cfg.Targets[n].Pull
-			for _, s := range slices.Sorted(maps.Keys(pull)) {
-				if _, e := match.NewBare(pull[s].Exclude); e != nil {
+			srcs := cfg.Targets[n].Pull
+			for _, s := range slices.Sorted(maps.Keys(srcs)) {
+				if err = pull.CheckTo(cfg, g.config, cfg.Targets[n], srcs[s]); err != nil {
+					break
+				}
+				if _, e := match.NewBare(srcs[s].Exclude); e != nil {
 					err = fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, n, s, e)
 					break
 				}

@@ -45,7 +45,7 @@ func Classify(remote transport.Info, local fs.FileInfo, rec *Rec) Item {
 	case local == nil:
 		it.Action = Download
 	case !local.Mode().IsRegular():
-		it.Action, it.Reason = Conflict, "existe aqui e não é um arquivo comum"
+		it.Action, it.Reason = Conflict, "existe aqui e não é um arquivo comum; mova ou apague o que está no caminho"
 	case rec != nil && rec.LocalSize == local.Size() && rec.LocalMTime.Equal(local.ModTime()):
 		it.Action = Download
 		if rec.Size == remote.Size && (!remote.HasMTime || rec.MTime.Equal(remote.MTime)) {

@@ -53,6 +53,7 @@ type e2eOut struct {
 	} `json:"plan"`
 	Result struct {
 		Downloaded []struct{ Source, Path string } `json:"downloaded"`
+		Verified   []struct{ Source, Path string } `json:"verified"`
 		Failed     []struct{ Path, Op string }     `json:"failed"`
 		Hooks      []struct{ Source string }       `json:"hooks"`
 	} `json:"result"`
@@ -223,8 +224,8 @@ func TestE2EPullDesignCase(t *testing.T) {
 	}
 
 	// 3: repetir
-	if r = step(0, "pull", "prod", "database", "logs", "--yes"); len(r.Result.Downloaded) != 0 {
-		t.Errorf("repetido baixou %v", r.Result.Downloaded)
+	if r = step(0, "pull", "prod", "database", "logs", "--yes"); len(r.Result.Downloaded)+len(r.Result.Verified) != 0 {
+		t.Errorf("repetido baixou %v, conferiu %v", r.Result.Downloaded, r.Result.Verified)
 	}
 
 	// 4: um cresce no servidor, o outro é editado aqui

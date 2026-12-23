@@ -336,6 +336,9 @@ func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
 			}
 			write(t, filepath.Join(dir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = sh ./x.sh\n")
 		},
+		"fsmonitor de um .git pronto": func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = sh ./x.sh\n")
+		},
 		// O .gitignore só existe no índice, e o conteúdo dele "falta": o git iria buscá-lo no remote.
 		"busca de objeto ausente": func(t *testing.T, dir string) {
 			blob := git(t, dir, "rev-parse", "HEAD:.gitignore")
@@ -368,6 +371,9 @@ func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
 			if os.Remove(mark) != nil {
 				t.Skipf("este git não dispara a via nem sem a proteção: %v, %s", err, o)
 			}
+			// o que o usuário já tenha nessas variáveis não vence o nosso
+			t.Setenv("GIT_ALLOW_PROTOCOL", "ext:file")
+			t.Setenv("GIT_NO_LAZY_FETCH", "0")
 			got, err := NotIgnored(bg, dir, []string{"in/a"})
 			if _, serr := os.Stat(mark); !os.IsNotExist(serr) {
 				t.Fatalf("o comando do config rodou: %q, %v", got, err)

@@ -157,7 +157,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	},
 	"validate": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
-		fs.StringVar(&o.tname, "target", "", "alvo cujas variáveis de ambiente precisam existir")
+		fs.StringVar(&o.tname, "target", "", "alvo cujas variáveis de ambiente do push precisam existir")
 	},
 	"plan": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"push": func(fs *flag.FlagSet, o *opts) {
@@ -254,6 +254,9 @@ func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, 
 			want = fmt.Sprintf("ao menos %d", -wantPos)
 		}
 		msg := fmt.Sprintf("%s espera %s argumento(s), recebeu %d", fs.Name(), want, len(pos))
+		if fs.Name() == "pull" {
+			msg += "; uso: deployer pull <alvo> [origem...]"
+		}
 		fmt.Fprintln(a.err, msg)
 		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false

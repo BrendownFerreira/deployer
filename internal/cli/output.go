@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/hooks"
@@ -200,15 +201,19 @@ func (a *app) printCommands(prefix string, hk config.Hooks) {
 // e separadores de linha/parágrafo.
 func escapable(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
 
-// esc troca esses caracteres por \xNN ou \uNNNN: caminhos e erros do destino não podem reescrever
+// esc troca esses caracteres, e cada byte inválido em UTF-8, por \xNN ou \uNNNN: caminhos e erros do destino não podem reescrever
 // o terminal, forjar linhas nem disfarçar nomes no plano antes de "Aplicar?".
 func esc(s string) string {
-	if !strings.ContainsFunc(s, escapable) {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, escapable) {
 		return s
 	}
 	var b strings.Builder
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		i += n
 		switch {
+		case r == utf8.RuneError && n == 1: // 0x9b solto é o CSI num terminal que não está em UTF-8
+			fmt.Fprintf(&b, `\x%02x`, s[i-1])
 		case !escapable(r):
 			b.WriteRune(r)
 		case r < 0x100:

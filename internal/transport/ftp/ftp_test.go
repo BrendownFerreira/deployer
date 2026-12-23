@@ -575,3 +575,20 @@ func TestDialRequiresPort(t *testing.T) {
 		t.Fatal("Dial sem porta deveria falhar")
 	}
 }
+
+// Pastas que se repetem sem fim não podem crescer a listagem para sempre.
+func TestListDepthLimit(t *testing.T) {
+	s := startServer(t, srvCfg{mode: "none"})
+	s.fs.Fs = afero.NewMemMapFs() // o disco do Linux não aceita um caminho desse tamanho
+	// o último nome passa do teto sem que o comando que o listaria passe do limite de linha do servidor de teste
+	dir := "/w"
+	for _, n := range []int{1000, 1000, 1000, 1100} {
+		dir += "/" + strings.Repeat("d", n)
+	}
+	if err := s.fs.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(t, s, "none").List(bg, "/w", nil); err == nil || !strings.Contains(err.Error(), "4096 bytes") {
+		t.Errorf("listagem funda: %v", err)
+	}
+}

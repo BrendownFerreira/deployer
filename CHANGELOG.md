@@ -23,12 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
-- A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used.
+- A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used. `keep` and `concurrency` written that way, which the schema accepts, were refused with an internal error.
+- `skill <unknown> --json` wrote no JSON object.
 - `validate` without `--target` called a config valid when a `local` target overlapped `source` and one of its variables was not set.
-- On Windows, a `local` target whose destination has a file with a name ending in a dot or a space (`dump.`): `push --mirror` deleted the neighbour without it (`dump`) instead. Writing to or deleting such a name now fails, for that file only.
+- On Windows, a `local` target whose destination has a file with a name ending in a dot or a space (`dump.`): `push --mirror` deleted the neighbour without it (`dump`) instead. Writing to or deleting such a name now fails, for that file only; a `path` or `state_dir` written that way makes the whole push fail.
 
 ### Security
 
+- Names with bytes that are not valid UTF-8 are escaped before reaching the terminal.
+- A hostile server can no longer exhaust memory with an endless lock file (read up to 64 KiB) or with folders that repeat forever (a relative path over 4096 bytes in a listing is an error).
 - `files` no longer writes through a linked folder on the destination, which could put a secret outside the target's `path`: `plan` and `push` stop with exit 1 and name the folder. If you link such a folder on purpose, point `files` at a real one.
 - The trust summary shows where each `sftp` and `ftp` target goes (user, host, port and path), as written in the config.
 - On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning. A file that is sent again without its mode is no longer recorded with the old one, so the next push tries again.

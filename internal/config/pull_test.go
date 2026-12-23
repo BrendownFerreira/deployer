@@ -170,3 +170,23 @@ func TestPullEmptyConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// O schema aceita 1.0 e 1e0 onde pede inteiro, como no port.
+func TestWholeNumbersLikePort(t *testing.T) {
+	load := func(fields string) (*Config, error) {
+		return Load(write(t, `{"targets":{"a":{"type":"sftp","host":"h","user":"u","path":"/srv",`+fields+`}}}`))
+	}
+	c, err := load(`"keep":5.0,"concurrency":2e0,"pull":{"x":{"path":"p","latest":1.0}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg := c.Targets["a"]; tg.Keep != 5 || tg.Concurrency != 2 || tg.Pull["x"].Latest != 1 {
+		t.Errorf("%d %d %d", tg.Keep, tg.Concurrency, tg.Pull["x"].Latest)
+	}
+	if c, err = load(`"keep":1e30,"concurrency":1e30`); err != nil || c.Targets["a"].Keep < 1 || c.Targets["a"].Concurrency < 1 {
+		t.Errorf("1e30: %v", err)
+	}
+	if _, err = load(`"pull":{"x":{"path":"p/"}}`); err == nil || !strings.Contains(err.Error(), `sem barra no fim nem segmento "." ou ".."`) {
+		t.Errorf("barra no fim: %v", err)
+	}
+}

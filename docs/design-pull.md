@@ -63,13 +63,14 @@ Chave nova e opcional `pull` no alvo. Sem ela nada muda.
 | Campo | Regra |
 |---|---|
 | nome da origem | não vazio, sem `/`, `\` nem caractere de controle, e não começa com `-` |
-| `path` (obrigatório) | arquivo ou pasta, relativo ao `path` do alvo; com `/`, sem `..` |
+| `path` (obrigatório) | arquivo ou pasta, relativo ao `path` do alvo; com `/`, sem `..`, sem barra no fim nem segmento `.` |
 | `to` | destino, relativo à pasta do `deployer.json`, mesmas regras; padrão: igual a `path`. Origem arquivo vira arquivo; pasta vira pasta. Se o `source` não é a raiz e o arquivo deve cair nele, escreva: `"to": "public/uploads"` |
 | `latest` | inteiro ≥ 1: só os N arquivos de data mais nova; empate: o maior nome |
 | `exclude` | sintaxe do `exclude` do push, relativa à origem, **sem as exclusões fixas do push**: um `deployer.json` da origem é arquivo comum e `.git` aparece como recusado (§9). Só um `exclude` escrito no config os tira da lista |
 | `hooks` | mesma forma do alvo; `remote` só em `sftp` (barrado no schema) |
 
 - No Windows, segmento de `to` terminado em ponto ou espaço é erro 2 ao ler o config, em todos os comandos, também quando `to` vem de `path`: essa origem precisa de um `to` escrito. Linux e macOS aceitam.
+- O `validate` recusa, com a mensagem do `pull`, o `to` que nunca pode ser gravado (§9) e o que é o próprio arquivo de config. Vale só o texto, sem seguir link: o que depende de link é recusado pelo `pull`.
 - No bloco `pull`, `${VAR}` só vale em `hooks`; em `path`, `to` ou `exclude` é erro. A confiança é pelo hash do arquivo: trocar a variável mudaria onde o servidor escreve sem nova pergunta.
 - `latest` e `exclude` não têm efeito quando a origem é um arquivo.
 - Dois destinos do mesmo alvo não podem ser iguais nem um conter o outro: erro 2 ao ler o config, com os dois nomes.
@@ -126,7 +127,7 @@ deployer pull <alvo> [origem[/caminho]...]
 | Erro ao gravar o conteúdo no temporário (escrita, `Sync`, `Close`) | é o disco daqui: para tudo, nunca é tratado como queda de rede |
 | Erro ao criar pasta ou no rename | falha só daquele arquivo |
 
-**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. E, logo antes do primeiro deles, a origem é listada de novo: se algo nasceu, sumiu ou mudou de tamanho ou data desde a listagem que valeu, é falha `source` (`a origem mudou no servidor durante a cópia; rode de novo`). Depois do primeiro `after` não se relê, porque ele pode ter apagado a pasta. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1. Se `latest` deixa arquivos de fora e há `remote.after`, o plano avisa quantos não serão baixados e que o comando pode apagá-los.
+**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. E, logo antes do primeiro deles, a origem é listada de novo: se algo nasceu, sumiu ou mudou de tamanho ou data desde a listagem que valeu, é falha `source` (`a origem mudou no servidor durante a cópia; rode de novo`). Depois do primeiro `after` não se relê, porque ele pode ter apagado a pasta. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1. Se `latest` deixa arquivos de fora e há `remote.after`, o plano avisa quantos não serão baixados e que o comando pode apagá-los. Origem em erro já no plano não roda comando nenhum, e os `after` dela saem no mesmo aviso; a pulada por conflito ou recusado avisa só que foi pulada.
 
 **Conflito novo depois do `before`:** o de um caminho que o plano não mostrou, ou cujo arquivo local mudou de tamanho ou data desde o plano. O `--force` não o cobre. A mensagem não sugere `--force`: manda mover ou apagar o arquivo local e rodar de novo.
 
@@ -191,11 +192,13 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`. A linha sugerida sai sem `/` no fim, porque ainda não se sabe se ele será arquivo ou pasta. Se `to` é o próprio `source`, é erro: não há linha que o exclua.
 - O push também passa a ignorar, na origem, os temporários do deployer (`<nome>.<hex>.deployer-tmp`).
 
-**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git -c core.fsmonitor=false -c safe.bareRepository=explicit check-ignore -z --stdin`, com `GIT_NO_LAZY_FETCH=1`: o config de git que veio com a pasta não pode rodar um programa (`core.fsmonitor`, ou a busca de um objeto ausente por `ext::`) que o resumo do `trust` não mostrou. Vai com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado, ou sem um `.git` (pasta ou arquivo) da pasta do `deployer.json` para cima, silêncio. Nos outros casos em que o git não responde, aviso de que não deu para conferir. Quem procura o `.git` é o deployer, e não o `git rev-parse`, que com a pasta de outro dono (sem `safe.directory`) ou com o `.git/config` inválido falha como se não houvesse repositório. O pull segue: é aviso, não bloqueio.
+**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git -c core.fsmonitor=false -c safe.bareRepository=explicit check-ignore -z --stdin`, com `GIT_NO_LAZY_FETCH=1` e `GIT_ALLOW_PROTOCOL=none` (o git antigo ignora a primeira, e a segunda recusa todo transporte; as duas vencem o que o usuário já tenha no ambiente): o config de git que veio com a pasta não pode rodar um programa (`core.fsmonitor`, ou a busca de um objeto ausente por `ext::`) que o resumo do `trust` não mostrou. Vai com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado, ou sem um `.git` (pasta ou arquivo) da pasta do `deployer.json` para cima, silêncio. Nos outros casos em que o git não responde, aviso de que não deu para conferir. Quem procura o `.git` é o deployer, e não o `git rev-parse`, que com a pasta de outro dono (sem `safe.directory`) ou com o `.git/config` inválido falha como se não houvesse repositório. O pull segue: é aviso, não bloqueio.
 - Origem com `before`: a pergunta se repete depois da releitura e antes de baixar, porque só ali existe o que ele criou. O aviso sai uma vez por origem.
 - Da origem que o `before` ainda vai criar, o plano e o `--dry-run` não dizem nada. Perguntar pelo `to` erra: com `/in/dump/` no `.gitignore`, a resposta para `in/dump` é "não ignorado", e a para `in/dump/` erra se vier um arquivo; com `*.sql`, as duas dizem "não ignorado", e o dump é.
 
 **Links e arquivos especiais** dentro da origem são pulados com aviso: até 20 por origem e uma linha com quantos faltam; `-v` lista todos. Origem que é link quebrado é erro, não "vazia".
+
+**Limites contra um servidor hostil.** A trava do push é lida até 64 KiB: acima disso é ilegível, segue a regra da trava ilegível e o resto não é lido. Na listagem recursiva de SFTP e FTP, caminho relativo com mais de 4096 bytes é erro, o que corta pastas que se repetem sem fim.
 
 **Comandos.** Nomes vindos do servidor nunca entram num comando.
 
@@ -295,3 +298,5 @@ A `description` passa a incluir "ou trazer de lá backups, logs e uploads", sen�
 - Servidor SFTP que devolve menos bytes que o pedido por bloco não é atendido pela leitura rápida: o arquivo sai como falha, nunca incompleto.
 - Processo morto à força pode deixar um `*.deployer-tmp` no destino.
 - Se a pasta de destino passa por uma junction, ou por um link para fora da pasta do `deployer.json`, o destino é recusado.
+- A listagem não tem teto de quantidade de entradas: um servidor que lista arquivos sem parar consome memória até o comando ser interrompido.
+- Um `files` de qualquer alvo cuja origem está dentro do `to` de um pull envia no `push` o que veio do servidor: a conferência da §9 olha só o `exclude`.

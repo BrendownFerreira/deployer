@@ -531,7 +531,7 @@ func TestParseCmdAtLeast(t *testing.T) {
 	if pos, _, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a", "b", "c"}, -2); !ok || len(pos) != 3 {
 		t.Fatalf("posicionais: %v", pos)
 	}
-	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0") {
+	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0; uso: deployer pull <alvo> [origem...]") {
 		t.Fatalf("pull sem alvo: código %d, stderr: %s", code, errs)
 	}
 }
@@ -842,5 +842,47 @@ func TestExplainTemp(t *testing.T) {
 	code, out, errs = run(t, false, "explain", "x.0a.deployer-tmp/", "-c", f.cfg)
 	if code != 0 || !strings.Contains(out, "  incluído") {
 		t.Fatalf("pasta: código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+// Byte solto (0x9b é o CSI de 8 bits) não sai cru; o U+FFFD de verdade fica.
+func TestEscapeInvalidUTF8(t *testing.T) {
+	for in, want := range map[string]string{"a\x9b31mX": `a\x9b31mX`, "\xff\u202e\ufffd\xc3": `\xff\u202e` + "\ufffd" + `\xc3`} {
+		if got := esc(in); got != want {
+			t.Errorf("esc(%q) = %q, quer %q", in, got, want)
+		}
+	}
+}
+
+// A linha é colada no deployer.json: nada que o esc do terminal troque por \xNN, que o JSON não aceita.
+func TestJSONLineStaysJSON(t *testing.T) {
+	const in = "/a\x7f\u0080\u009f\u00ad\U000e0001&\"\n/"
+	line := jsonLine(in)
+	var back string
+	if err := json.Unmarshal([]byte(esc(line)), &back); err != nil || back != in {
+		t.Fatalf("%q -> %q, %v", line, back, err)
+	}
+	for _, want := range []string{`\u007f`, `\u0080`, `\u009f`, `\u00ad`, `&`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("falta %s em %s", want, line)
+		}
+	}
+}
+
+func TestValidateRefusesPullDestination(t *testing.T) {
+	for _, to := range []string{".git/x", "HEAD", "GIT~1/a", "deployer.json"} {
+		f := setup(t, func(_, tg map[string]any) { tg["pull"] = obj{"d": obj{"path": "d", "to": to}} })
+		code, _, errs := run(t, false, "validate", "-c", f.cfg)
+		pcode, _, perrs := run(t, false, "pull", "local", "--dry-run", "-c", f.cfg)
+		if code != 2 || pcode != 2 || errs != perrs {
+			t.Errorf("%s: validate %d %q, pull %d %q", to, code, errs, pcode, perrs)
+		}
+	}
+}
+
+func TestSkillUnknownSubcommandJSON(t *testing.T) {
+	code, out, _ := run(t, false, "skill", "foo", "--json")
+	if m := jsonOf(t, out); code != 2 || m["command"] != "skill" || m["error"] == nil {
+		t.Fatalf("código %d, %s", code, out)
 	}
 }

@@ -665,3 +665,40 @@ func TestRemoteCdQuotesPath(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A trava de um servidor que não termina o arquivo não pode ir inteira para a memória, e pastas que se
+// repetem sem fim não podem crescer a listagem para sempre.
+func TestHostileServerLimits(t *testing.T) {
+	s := startServer(t, srvOpts{password: "pw"})
+	op, _ := env(t, s, map[string]string{"PW": "pw"})
+	tg := target(s)
+	tg.PasswordEnv = "PW"
+	tr, err := Dial(bg, tg, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Mkdir(bg, "/w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Write(bg, "/w/lock", strings.NewReader(strings.Repeat("x", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := tr.(transport.HeadReader).ReadHead(bg, "/w/lock", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(rc); len(b) != 10 {
+		t.Errorf("ReadHead: %d bytes", len(b))
+	}
+	dir := "/w"
+	for range 17 {
+		dir += "/" + strings.Repeat("d", 250)
+	}
+	if err := tr.Mkdir(bg, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.List(bg, "/w", nil); err == nil || !strings.Contains(err.Error(), "4096 bytes") {
+		t.Errorf("listagem funda: %v", err)
+	}
+}

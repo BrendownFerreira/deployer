@@ -22,7 +22,7 @@ var (
 	// ErrLocalChanged: o arquivo daqui mudou, ou apareceu, depois que o plano o mediu.
 	ErrLocalChanged = errors.New("o arquivo local mudou desde o plano; mova ou apague o arquivo local e rode de novo")
 	// ErrDiffers: um verify que baixou conteúdo diferente do local.
-	ErrDiffers = errors.New("o conteúdo local é diferente do que está no servidor")
+	ErrDiffers = errors.New("o conteúdo local é diferente do que está no servidor; para trocar pelo do servidor, rode de novo com --force e a origem escrita na linha")
 )
 
 // Dest é a pasta onde uma origem grava. Tudo passa por um os.Root: um link que sai dela, ou uma

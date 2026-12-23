@@ -160,7 +160,7 @@ func TestGetVerify(t *testing.T) {
 	}
 
 	write(t, p, "meu!")
-	if _, err := x.d.Get(bg, x.tr, x.from, "f", x.item(t, "f", Verify)); !errors.Is(err, ErrDiffers) || read(t, p) != "meu!" {
+	if _, err := x.d.Get(bg, x.tr, x.from, "f", x.item(t, "f", Verify)); !errors.Is(err, ErrDiffers) || !strings.Contains(err.Error(), "--force e a origem escrita") || read(t, p) != "meu!" {
 		t.Fatalf("diferente: %v, %q", err, read(t, p))
 	}
 	it := x.item(t, "f", Verify)

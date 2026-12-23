@@ -40,7 +40,9 @@ func projectSkill() bool {
 
 func (a *app) cmdSkill(args []string) int {
 	if len(args) == 0 || (args[0] != "install" && args[0] != "show") {
-		fmt.Fprint(a.err, "uso: deployer skill install [--dir <raiz> | --project] | deployer skill show\n")
+		const use = "uso: deployer skill install [--dir <raiz> | --project] | deployer skill show"
+		fmt.Fprintln(a.err, use)
+		a.usageJSON(append([]string{"skill"}, args...), use)
 		return 2
 	}
 	name := "skill " + args[0]

@@ -183,3 +183,21 @@ func TestLateRenewalGivesUp(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	rel.Release()
 }
+
+// Acima do teto a trava é ilegível, mesmo que o começo dela valha.
+func TestPeekHugeLockIsUnreadable(t *testing.T) {
+	l := newLoc(t)
+	if err := l.T.Mkdir(ctx, l.Dir); err != nil {
+		t.Fatal(err)
+	}
+	valid := `{"host":"h","pid":1,"time":"2026-12-23T00:00:00Z","token":"x"}`
+	for size, token := range map[int]string{maxLock: "x", maxLock + 1: ""} {
+		body := valid + strings.Repeat(" ", size-len(valid))
+		if err := l.T.Write(ctx, transport.Join(l.Dir, lockName), strings.NewReader(body), 0); err != nil {
+			t.Fatal(err)
+		}
+		if li, err := Peek(ctx, l); err != nil || li == nil || li.Token != token {
+			t.Errorf("%d bytes: %+v, %v", size, li, err)
+		}
+	}
+}

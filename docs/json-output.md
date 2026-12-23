@@ -16,12 +16,12 @@ Every command except `skill` accepts `--json`, but not all of them write the obj
 | `validate` | Always: on success and on failure. The object has no `plan` and no `result` (both `null`) |
 | `init` | Only when it fails (for example the file already exists). On success it prints `deployer.json criado` as text |
 | `explain <path>` | Only when it fails. On success it prints text |
-| `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the `-c` value as given), on failure the usual object with `error` |
+| `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the absolute path of the file), on failure the usual object with `error` |
 | `version --check` | Always; carries `update` and `version`. A failed check is a warning, not an error |
 | `version` (without `--check`) | Never: prints the version as text |
 | `skill install`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
 
-A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2. This includes `skill install --json` and `skill show --json`, whose `command` is `skill install` / `skill show`.
+A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2. This includes `skill install --json` and `skill show --json`, whose `command` is `skill install` / `skill show`, and an unknown `skill` subcommand, whose `command` is `skill`.
 
 ## Shape
 
@@ -51,6 +51,8 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | `version` | string, optional | Only for `version --check`: the running version |
 
 Treat unknown fields as additions; do not fail on them.
+
+File and folder names are written as they are, control and bidirectional characters included (JSON escapes only part of them): filter them before showing them on a terminal.
 
 ### `plan`
 
@@ -137,7 +139,7 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 | `source` | string | Source name |
 | `path` | string | Relative to the source; for a source that is a file, its name |
 | `size` | integer | Size on the server |
-| `mtime` | string or `null` | `null` when the target gives no date |
+| `mtime` | string or `null` | `null` when the target gives no date, and for a refused folder, which comes with `size` 0 and counts once |
 | `action` | string | `download`, `verify` (same size as the file here, which has no matching record: it will be compared and, if different, it is a conflict, or overwritten with `--force`), `conflict`, `refused` or `same` |
 | `reason` | string, optional | Only in `refused` and `conflict` |
 | `overwrites` | boolean, optional | `true` when `--force` covers the file here: a conflict, which then shows as `download`, or a `verify`, overwritten only if different. Also with `--dry-run --force` |
@@ -157,7 +159,7 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 All lists are always present.
 
 - A source with `after` hooks in which a file grew lists that file twice, in `downloaded` (with `grew`) and in `failed` (`download`): adding both counts it twice.
-- An `after` hook of the plan that is not in `result.hooks` did not run, and a warning names it. One interrupted midway is in `result.hooks` with `exit_code: null` and is also in that warning.
+- A source in `error` or skipped because of a conflict or refused file runs no command at all. An `after` hook of the plan that is not in `result.hooks` did not run, and a warning names it (`não rodou [...] depois: ...`), except for a skipped source, whose warning is `origem <name> pulada: resolva os conflitos antes; nenhum comando rodou`, and for a source the command never reached because it stopped midway. One interrupted midway is in `result.hooks` with `exit_code: null` and is also in that warning.
 - When the command stops midway (network, local disk or Ctrl-C), `result` holds what was done, what never started is **not** in `result.failed`, and `error` is set. Check `error` too.
 
 ### When a destination would be pushed back

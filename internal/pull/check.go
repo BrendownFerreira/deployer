@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
@@ -16,13 +17,30 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/paths"
 )
 
+func badDest(tg *config.Target, src *config.PullSource, why string) error {
+	return fmt.Errorf("%w: alvo %q: origem %q: destino %q: %s", config.ErrConfig, tg.Name, src.Name, src.To, why)
+}
+
+const isConfig = "é o próprio arquivo de configuração"
+
+// CheckTo confere o destino só pelo texto: não segue link, e por isso o validate o usa sem confiança.
+func CheckTo(cfg *config.Config, cfgPath string, tg *config.Target, src *config.PullSource) error {
+	if why := Refuse(src.To); why != "" {
+		return badDest(tg, src, why)
+	}
+	to := filepath.Join(cfg.Dir, filepath.FromSlash(src.To))
+	abs, err := filepath.Abs(cfgPath)
+	if err == nil && (to == abs || (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(to, abs)) {
+		return badDest(tg, src, isConfig)
+	}
+	return nil
+}
+
 // CheckDest confere, no caminho real, o destino de uma origem. Segue links: só depois da confiança.
 func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *config.PullSource) error {
-	bad := func(why string) error {
-		return fmt.Errorf("%w: alvo %q: origem %q: destino %q: %s", config.ErrConfig, tg.Name, src.Name, src.To, why)
-	}
-	if why := Refuse(src.To); why != "" {
-		return bad(why)
+	bad := func(why string) error { return badDest(tg, src, why) }
+	if err := CheckTo(cfg, cfgPath, tg, src); err != nil {
+		return err
 	}
 	real := paths.Real(filepath.Join(cfg.Dir, filepath.FromSlash(src.To)))
 	if _, ok := paths.Under(real, cfg.Dir); ok {
@@ -37,7 +55,7 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 	}
 	if fi, err := os.Stat(real); err == nil {
 		if ci, err := os.Stat(cfgPath); err == nil && os.SameFile(fi, ci) {
-			return bad("é o próprio arquivo de configuração")
+			return bad(isConfig)
 		}
 	}
 	if tg.Type == "local" {
@@ -56,7 +74,9 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error) {
 	// O config do git pode ter vindo com a pasta, e o resumo da confiança não mostra o que ele rodaria: aqui não roda.
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "check-ignore", "-z", "--stdin")
-	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+	// git antigo ignora GIT_NO_LAZY_FETCH e busca mesmo assim: aí GIT_ALLOW_PROTOCOL recusa todo transporte.
+	// No fim da lista, as duas vencem o que o usuário já tenha.
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()

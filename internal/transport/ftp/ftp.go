@@ -266,6 +266,9 @@ func (c *client) List(ctx context.Context, root string, prune func(string, bool)
 			if prune != nil && prune(r, dirEntry) {
 				continue
 			}
+			if err := transport.TooDeep(r); err != nil {
+				return err
+			}
 			out = append(out, c.info(r, e))
 			if dirEntry {
 				if err := walk(path.Join(dir, e.Name), r); err != nil {

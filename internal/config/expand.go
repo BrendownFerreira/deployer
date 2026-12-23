@@ -95,7 +95,7 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 		if json.Unmarshal(t.PortRaw, &s) != nil {
 			var n float64 // 22e2 e 22.0 também são inteiros para o schema, e Atoi os recusaria
 			_ = json.Unmarshal(t.PortRaw, &n)
-			t.Port = int(n)
+			t.Port = whole(n)
 		} else if s, _ = one("port", s, &t.connErr); t.connErr == nil {
 			if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 65535 {
 				t.Port = n

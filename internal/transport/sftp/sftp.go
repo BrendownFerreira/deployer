@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -223,6 +224,9 @@ func (l *link) walk(ctx context.Context, dir, rel string, prune func(string, boo
 		if prune != nil && prune(r, fi.IsDir()) {
 			continue
 		}
+		if err := transport.TooDeep(r); err != nil {
+			return err
+		}
 		*out = append(*out, info(r, fi))
 		if fi.IsDir() {
 			if err := l.walk(ctx, path.Join(dir, fi.Name()), r, prune, out); err != nil {
@@ -314,6 +318,10 @@ func (l *link) fetch(ctx context.Context, p string, want transport.Info, dst tra
 // Read traz o arquivo inteiro para a memória (só o estado do deployer passa por aqui), para poder
 // recomeçar se a conexão cair no meio. O Stat final prova que ela não caiu (ver List).
 func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
+	return s.ReadHead(ctx, p, math.MaxInt64)
+}
+
+func (s *client) ReadHead(ctx context.Context, p string, max int64) (io.ReadCloser, error) {
 	var b []byte
 	err := s.do(ctx, func(l *link) error {
 		f, err := l.c.Open(p)
@@ -321,7 +329,7 @@ func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 			return err
 		}
 		defer f.Close()
-		if b, err = io.ReadAll(ctxReader{ctx, f}); err != nil {
+		if b, err = io.ReadAll(io.LimitReader(ctxReader{ctx, f}, max)); err != nil {
 			return err
 		}
 		_, err = f.Stat()

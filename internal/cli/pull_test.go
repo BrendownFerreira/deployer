@@ -293,7 +293,7 @@ func TestPullPlanLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, out, _ = runHk(t, env, "pull", "local", "logs", "--force", "--dry-run", "-c", f.cfg)
-	wantAll(t, out, "  ! novo.log  existe aqui e não é um arquivo comum\n",
+	wantAll(t, out, "  ! novo.log  existe aqui e não é um arquivo comum; mova ou apague o que está no caminho\n",
 		"  ? igual.log  4 B  existe aqui com o mesmo tamanho; será comparado e, se for diferente, sobrescrito\n",
 		"  ! conflito.log  11 B  existe aqui, sem registro e com outro tamanho; será sobrescrito\n", "A baixar: 2 arquivos, 15 B. Conflitos: 1. ")
 }
@@ -687,7 +687,7 @@ func TestPullLeakUndefinedExclude(t *testing.T) {
 			t.Fatalf("source %q: código %d, stderr: %s", c.source, code, errs)
 		}
 		if code == 2 {
-			wantAll(t, errs, `alvo "outro"`, "FALTA")
+			wantAll(t, errs, `alvo "outro"`, "FALTA", "o pull confere o exclude de todos os alvos")
 		}
 	}
 }
@@ -1995,4 +1995,15 @@ func TestPullPlanShowsReplaced(t *testing.T) {
 			t.Errorf("--force %v: %v, quero %v\n%s", force, got, want, out)
 		}
 	}
+}
+
+// Origem em erro não roda nada, e o after que ficou pendente é citado como nas outras falhas.
+func TestPullSourceErrorNamesPendingAfter(t *testing.T) {
+	f, fk, env := pullFx(t, obj{"miss": obj{"path": "miss", "to": "in/miss", "hooks": obj{"local": obj{"after": []string{"echo M"}}}}})
+	code, out, errs := runHk(t, env, "pull", "local", "--yes", "--json", "-c", f.cfg)
+	warns, _ := json.Marshal(jsonOf(t, out)["warnings"])
+	if code != 1 || len(fk.cmds) != 0 {
+		t.Fatalf("código %d, comandos %q, stderr: %s", code, fk.cmds, errs)
+	}
+	wantAll(t, string(warns), "origem miss: não rodou [local] depois: echo M; pode ter sobrado arquivo no servidor")
 }

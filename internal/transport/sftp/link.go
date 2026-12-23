@@ -249,7 +249,7 @@ func (s *client) Rewrite(ctx context.Context, p string, data []byte, check func(
 			}
 			return err
 		}
-		cur, err := io.ReadAll(f)
+		cur, err := io.ReadAll(io.LimitReader(f, 64<<10)) // só a trava passa por aqui; cortada, check a recusa
 		if err == nil && !check(cur) {
 			err = transport.ErrChanged
 		}
