@@ -28,6 +28,7 @@ func TestSettle(t *testing.T) {
 		{"cresceu durante a cópia", 12, listed, nil, nil, true, nil, 10},
 		{"cresceu depois do último byte", 10, listed, nil, &Info{Size: 12, MTime: t0, HasMTime: true}, true, nil, 10},
 		{"interrompida", 7, listed, nil, &listed, false, ErrShort, 7},
+		{"veio menos e o servidor cresceu", 7, listed, nil, &Info{Size: 12, MTime: t0, HasMTime: true}, false, ErrChanged, 7},
 		{"encolheu", 7, listed, nil, &Info{Size: 7, MTime: t0, HasMTime: true}, false, ErrChanged, 7},
 		{"trocado com o mesmo tamanho", 10, listed, nil, &Info{Size: 10, MTime: t0.Add(time.Second), HasMTime: true}, false, ErrChanged, 10},
 		{"sem data, inteiro", 10, Info{Size: 10}, nil, nil, false, nil, 10},
@@ -63,6 +64,19 @@ func TestSettle(t *testing.T) {
 			t.Errorf("%s: gravou %d bytes", c.name, fi.Size())
 		}
 		f.Close()
+	}
+}
+
+func TestSettleStatError(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w, _ := NewCapped(context.Background(), f, 10)
+	fail := errors.New("a consulta falhou")
+	if grew, err := w.Settle(Info{Size: 10}, nil, func() (Info, error) { return Info{}, fail }); grew || err != fail {
+		t.Fatalf("%v, %v", grew, err)
 	}
 }
 

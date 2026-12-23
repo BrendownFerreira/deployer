@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -46,9 +47,11 @@ func isLink(p string, fi fs.FileInfo) bool {
 }
 
 func (l *local) info(p, rel string, fi fs.FileInfo) transport.Info {
+	link := isLink(p, fi)
 	i := transport.Info{
-		Path: rel, Dir: fi.IsDir(), Symlink: isLink(p, fi), Special: transport.IsSpecial(fi.Mode()),
-		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
+		Path: rel, Dir: fi.IsDir(), Symlink: link,
+		Special: transport.IsSpecial(fi.Mode()) && (link || fi.Mode().Type() != fs.ModeIrregular), // OneDrive é arquivo comum
+		Size:    fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
 	if l.caps.Chmod {
 		i.Mode, i.HasMode = transport.UnixMode(fi.Mode()), true
@@ -66,6 +69,9 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 	}
 	var out []transport.Info
 	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if p != base && errors.Is(err, fs.ErrNotExist) {
+			return nil // a pasta sumiu antes de ser lida
+		}
 		if err != nil {
 			return err
 		}
@@ -87,6 +93,11 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 			return nil
 		}
 		fi, err := os.Lstat(p) // não d.Info(): no Windows os dados da pasta atrasam enquanto o arquivo está aberto
+		// o Windows tira o ponto e o espaço do fim do caminho: por ele viria o vizinho, ou nada
+		odd := runtime.GOOS == "windows" && strings.TrimRight(d.Name(), ". ") != d.Name()
+		if odd {
+			fi, err = d.Info()
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil // sumiu entre a listagem e a consulta
 		}
@@ -94,6 +105,9 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 			return err
 		}
 		out = append(out, l.info(p, rel, fi))
+		if odd && d.IsDir() {
+			return filepath.SkipDir
+		}
 		return nil
 	})
 	return out, err
