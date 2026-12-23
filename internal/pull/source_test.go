@@ -273,7 +273,7 @@ func TestReadCaseClash(t *testing.T) {
 	s := read1(t, p, db())
 	want(t, s, "A.log", "a.log")
 	all(t, s, Refused)
-	if s.Items[0].Reason != "outro nome só difere em maiúsculas" {
+	if s.Items[0].Reason != "outro nome só difere em maiúsculas ou em caracteres invisíveis" {
 		t.Fatal(s.Items[0].Reason)
 	}
 }

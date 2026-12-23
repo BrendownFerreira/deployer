@@ -238,7 +238,7 @@ func (s *Source) classify(p Params, chosen []transport.Info, repeated map[string
 		case repeated[i.Path]:
 			reason = "nome repetido na listagem"
 		case clash[i.Path]:
-			reason = "outro nome só difere em maiúsculas"
+			reason = "outro nome só difere em maiúsculas ou em caracteres invisíveis"
 		}
 		if reason != "" {
 			s.Items = append(s.Items, Item{Remote: i, Action: Refused, Reason: reason})
