@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -1819,4 +1820,136 @@ func TestPullVerifyAsks(t *testing.T) {
 	if code, _, errs := runHk(t, env, "pull", "local", "-c", f.cfg); code != 1 || !strings.Contains(errs, "precisa de --yes") {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
+}
+
+// onAnswer responde "s" à pergunta, depois de rodar do.
+type onAnswer struct {
+	do   func()
+	done bool
+}
+
+func (r *onAnswer) Read(b []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.do()
+	r.done = true
+	return copy(b, "s\n"), nil
+}
+
+// O after pode apagar a pasta inteira no servidor: o que nasceu ou mudou depois da listagem não veio.
+func TestPullAfterNeedsUnchangedSource(t *testing.T) {
+	const changed = "falha (source) logs: a origem mudou no servidor durante a cópia; rode de novo"
+	for name, c := range map[string]struct {
+		opts      obj // campos a mais da origem
+		args      []string
+		asking    func(f fx) // durante a pergunta
+		copied    func(f fx) // com a.log já aqui, antes de b.log
+		failsList bool       // a releitura falha
+		bad       bool
+	}{
+		"nada mudou":                       {},
+		"nada mudou, com latest":           {opts: obj{"latest": 1}},
+		"nada mudou, com --all":            {opts: obj{"latest": 1}, args: []string{"--all"}},
+		"nada mudou, com --force":          {args: []string{"logs", "--force"}},
+		"nasce na pergunta":                {asking: func(f fx) { put(t, f, "logs/c.log", "novo", 0) }, bad: true},
+		"nasce na cópia":                   {copied: func(f fx) { put(t, f, "logs/c.log", "novo", 0) }, bad: true},
+		"nasce fora do latest":             {opts: obj{"latest": 1}, copied: func(f fx) { put(t, f, "logs/c.log", "novo", -5) }, bad: true},
+		"nasce no exclude":                 {opts: obj{"exclude": []string{"*.tmp"}}, copied: func(f fx) { put(t, f, "logs/c.tmp", "novo", 0) }},
+		"cresce depois de copiado":         {copied: func(f fx) { put(t, f, "logs/a.log", "a e mais", 0) }, bad: true},
+		"só a data muda depois de copiado": {copied: func(f fx) { put(t, f, "logs/a.log", "a", 3) }, bad: true},
+		"aparece um link":                  {copied: func(f fx) { linkDir(t, f.src, filepath.Join(f.dst, "logs", "l")) }, bad: true},
+		"some depois de copiado": {copied: func(f fx) {
+			if err := os.Remove(filepath.Join(f.dst, "logs", "a.log")); err != nil {
+				t.Error(err)
+			}
+		}, bad: true},
+		"a releitura falha": {failsList: true, bad: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := obj{"path": "logs", "to": "in/logs", "hooks": obj{
+				"remote": obj{"after": []string{"ra", "r2"}}, "local": obj{"after": []string{"echo la>la.txt"}}}}
+			maps.Copy(logs, c.opts)
+			f, fk, _ := pullFxWith(t, obj{"logs": logs}, oneAtATime)
+			put(t, f, "logs/a.log", "a", 0)
+			put(t, f, "logs/b.log", "b", 1)
+			// o primeiro after apaga a pasta: não se relê depois dele
+			fk.on = map[string]func(){"; ra": func() {
+				if err := os.RemoveAll(filepath.Join(f.dst, "logs")); err != nil {
+					t.Error(err)
+				}
+			}}
+			lists := 0
+			srv := &oddServer{fakeRunner: fk,
+				fetch: func(_ context.Context, p string) error {
+					if p == "logs/b.log" && c.copied != nil {
+						c.copied(f)
+					}
+					return nil
+				},
+				list: func(_ string, in []transport.Info) ([]transport.Info, error) {
+					if lists++; lists > 1 && c.failsList {
+						return nil, errors.New("negado")
+					}
+					return in, nil
+				}}
+			env := srv.env()
+			env.IsTTY, env.Getenv, env.Now = func() bool { return true }, os.Getenv, time.Now
+			var out, errb bytes.Buffer
+			in := &onAnswer{do: func() {
+				if c.asking != nil {
+					c.asking(f)
+				}
+			}}
+			code := MainEnv(append([]string{"pull", "local", "-c", f.cfg}, c.args...), in, &out, &errb, env)
+			errs := errb.String()
+			if here(f, "in/logs/b.log") != "b" {
+				t.Errorf("b.log não veio:\n%s", errs)
+			}
+			if !c.bad {
+				if code != 0 || len(fk.cmds) != 2 || strings.TrimSpace(here(f, "la.txt")) != "la" || lists != 2 {
+					t.Fatalf("código %d, comandos %q, listagens %d\n%s", code, fk.cmds, lists, errs)
+				}
+				return
+			}
+			if code != 1 || len(fk.cmds) != 0 || here(f, "la.txt") != "<ausente>" {
+				t.Fatalf("código %d, comandos %q\n%s\n%s", code, fk.cmds, out.String(), errs)
+			}
+			wantAll(t, errs, changed, pendingAfter("logs", "remoto", "ra"), pendingAfter("logs", "remoto", "r2"), pendingAfter("logs", "local", "echo la>la.txt"))
+		})
+	}
+}
+
+// Sem after não há o que proteger, e a releitura não repete os avisos da origem.
+func TestPullRereadsOnlyForAfter(t *testing.T) {
+	for _, after := range []string{"", "ra"} {
+		f, fk, _ := pullFx(t, obj{"db": obj{"path": "db", "to": "in/db", "latest": 1, "hooks": remoteHooks("", after)}})
+		put(t, f, "db/1", "1", 0)
+		put(t, f, "db/2", "2", 1)
+		n := 0
+		srv := &oddServer{fakeRunner: fk, list: func(_ string, in []transport.Info) ([]transport.Info, error) { n++; return in, nil }}
+		code, _, errs := pullYes(t, srv.env(), f)
+		if want := 1 + len(fk.cmds); code != 0 || n != want || strings.Count(errs, "não será baixado") != len(fk.cmds) {
+			t.Errorf("after %q: código %d, listagens %d\n%s", after, code, n, errs)
+		}
+	}
+}
+
+// Queda de rede ou Ctrl-C na releitura param o comando, como em qualquer listagem.
+func TestPullRereadStops(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"a": obj{"path": "a", "to": "in/a", "hooks": remoteHooks("", "ra")}, "b": obj{"path": "b", "to": "in/b"}})
+	put(t, f, "a/1", "1", 0)
+	put(t, f, "b/1", "1", 0)
+	lists := 0
+	srv := &oddServer{fakeRunner: fk, list: func(_ string, in []transport.Info) ([]transport.Info, error) {
+		if lists++; lists > 2 {
+			return nil, transport.Lost(errors.New("cabo fora"))
+		}
+		return in, nil
+	}}
+	code, _, errs := pullYes(t, srv.env(), f)
+	if code != 1 || len(fk.cmds) != 0 || here(f, "in/a/1") != "1" || here(f, "in/b/1") != "<ausente>" {
+		t.Fatalf("código %d, comandos %q, stderr: %s", code, fk.cmds, errs)
+	}
+	wantAll(t, errs, "erro: ", "cabo fora", pendingAfter("a", "remoto", "ra"))
 }

@@ -207,8 +207,8 @@ func (p *puller) registry(src *config.PullSource) *pull.Registry {
 	return pull.OpenRegistry(p.stateDir, pull.KeyOf(p.o.config, p.tg, filepath.Join(p.cfg.Dir, filepath.FromSlash(src.To)), src))
 }
 
-// read lê a origem e mostra os avisos dela. O erro é só o que para tudo; o da origem fica em Source.Err, já sem segredos.
-func (p *puller) read(ctx context.Context, src *config.PullSource) (*pull.Source, error) {
+// list lê a origem, sem avisos. O erro é só o que para tudo; o da origem fica em Source.Err, já sem segredos.
+func (p *puller) list(ctx context.Context, src *config.PullSource) (*pull.Source, error) {
 	s := pull.Read(ctx, pull.Params{T: p.t, Root: p.tg.Path, Project: p.cfg.Dir, Ask: p.asks[src.Name], All: p.o.all, Force: p.o.force,
 		Reg: p.registry(src)}, src)
 	if s.State == pull.StateError {
@@ -216,6 +216,15 @@ func (p *puller) read(ctx context.Context, src *config.PullSource) (*pull.Source
 			return nil, fmt.Errorf("origem %q: %w", src.Name, s.Err)
 		}
 		s.Err = errors.New(p.a.scrub(destMsg(src.To, s.Err)))
+	}
+	return s, nil
+}
+
+// read é o list que também mostra os avisos da origem.
+func (p *puller) read(ctx context.Context, src *config.PullSource) (*pull.Source, error) {
+	s, err := p.list(ctx, src)
+	if err != nil {
+		return nil, err
 	}
 	if p.links[src.Name] == nil {
 		p.links[src.Name] = map[string]bool{}
@@ -355,6 +364,16 @@ func (p *puller) source(ctx context.Context, s *pull.Source) error {
 	if len(p.res.Failed) > failed || len(s.Skipped) > 0 {
 		return nil
 	}
+	if len(after[0].shown)+len(after[1].shown) > 0 { // só antes do primeiro: ele pode apagar a origem
+		now, err := p.list(ctx, s.Cfg)
+		if err != nil {
+			return err
+		}
+		if err := unchanged(s, now); err != nil {
+			p.fail(name, "source", err)
+			return nil
+		}
+	}
 	for i, h := range after {
 		n, err := p.hooks(ctx, name, h)
 		after[i].shown = h.shown[n:]
@@ -365,6 +384,21 @@ func (p *puller) source(ctx context.Context, s *pull.Source) error {
 			p.fail(name, "source", err)
 			return nil
 		}
+	}
+	return nil
+}
+
+// unchanged diz se now, relida depois da cópia, é a origem que veio: um after apagaria o que nasceu ou mudou no meio.
+func unchanged(s, now *pull.Source) error {
+	const msg = "a origem mudou no servidor durante a cópia; rode de novo"
+	if now.State == pull.StateError {
+		return fmt.Errorf("%s (%w)", msg, now.Err)
+	}
+	if now.State != s.State || now.AvailFiles != s.AvailFiles || !slices.Equal(now.Skipped, s.Skipped) ||
+		!slices.EqualFunc(now.Items, s.Items, func(a, b pull.Item) bool {
+			return a.Remote.Path == b.Remote.Path && a.Remote.Size == b.Remote.Size && a.Remote.MTime.Equal(b.Remote.MTime)
+		}) {
+		return errors.New(msg)
 	}
 	return nil
 }

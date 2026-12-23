@@ -102,7 +102,7 @@ deployer pull <alvo> [origem[/caminho]...]
 3. Para cada origem, na ordem do nome: `Stat` (ausente é falha `source`; arquivo vira lista de um item cujo `path` é o nome dele), listar, tirar os temporários do deployer (`<nome>.<hex>.deployer-tmp`), aplicar `exclude` e o caminho pedido, depois `latest`, e classificar (§7).
 4. Mostrar o plano. Com `--dry-run`, parar aqui.
 5. Perguntar `Baixar? [s/N]`; o plano mostra os comandos. Se não há arquivo a baixar nem hook a rodar, não pergunta.
-6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; gravar o registro; `remote.after`; `local.after`. O registro vem antes dos `after`: um `after` interrompido não pode perder o que já chegou.
+6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; gravar o registro; se há `after`, listar de novo e comparar; `remote.after`; `local.after`. O registro vem antes dos `after`: um `after` interrompido não pode perder o que já chegou.
 
 **O que o `pull` não usa:** `files`, `permissions` nem os `hooks` do alvo, só os `hooks` da própria origem. Não varre `source`, que pode nem existir; a regra "o que veio não volta" só compara caminhos.
 
@@ -126,7 +126,7 @@ deployer pull <alvo> [origem[/caminho]...]
 | Erro ao gravar o conteúdo no temporário (escrita, `Sync`, `Close`) | é o disco daqui: para tudo, nunca é tratado como queda de rede |
 | Erro ao criar pasta ou no rename | falha só daquele arquivo |
 
-**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1. Se `latest` deixa arquivos de fora e há `remote.after`, o plano avisa quantos não serão baixados e que o comando pode apagá-los.
+**Os `after` só rodam se tudo da origem chegou inteiro:** nenhum arquivo em falha, conflito, recusado, link pulado ou que cresceu durante a cópia. E, logo antes do primeiro deles, a origem é listada de novo: se algo nasceu, sumiu ou mudou de tamanho ou data desde a listagem que valeu, é falha `source` (`a origem mudou no servidor durante a cópia; rode de novo`). Depois do primeiro `after` não se relê, porque ele pode ter apagado a pasta. Quando não rodam, um aviso diz qual comando ficou pendente e que pode ter sobrado arquivo no servidor, e a saída é 1. Se `latest` deixa arquivos de fora e há `remote.after`, o plano avisa quantos não serão baixados e que o comando pode apagá-los.
 
 **Conflito novo depois do `before`:** o de um caminho que o plano não mostrou, ou cujo arquivo local mudou de tamanho ou data desde o plano. O `--force` não o cobre. A mensagem não sugere `--force`: manda mover ou apagar o arquivo local e rodar de novo.
 
@@ -286,6 +286,7 @@ A `description` passa a incluir "ou trazer de lá backups, logs e uploads", sen�
 ## 14. Limites conhecidos
 
 - Um dump ainda sendo gravado é indistinguível de um log crescendo: o gerador deve gravar com outro nome e renomear no fim, como no exemplo da §4.
+- Entre a releitura que libera os `after` e o comando sobra uma janela: o que nasce ali um `after` que limpa a pasta apaga sem ter vindo. E numa pasta que nunca para de mudar o `after` pode nunca rodar. Nos dois casos o caminho é um `before` que move a pasta para outro nome, com a origem apontada para ele.
 - Dois `pull` ao mesmo tempo no mesmo alvo não são coordenados: um pode apagar o dump que o outro baixa, e esse sai com 1.
 - Em FTP, pasta sem permissão de leitura pode aparecer como vazia: a mensagem diz "vazia ou sem permissão".
 - Em FTP sem data, um arquivo trocado por outro do mesmo tamanho não é percebido: apague a cópia local e rode de novo.

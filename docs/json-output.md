@@ -150,7 +150,7 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 |---|---|---|
 | `downloaded` | object[] | `{ "source", "path", "local", "bytes" }`, `local` relative to the folder of `deployer.json`. `"grew": true` when the file grew during the copy: it holds the listed size, and the next `pull` fetches it again |
 | `verified` | object[] | Same shape: files that were already identical here and were only recorded |
-| `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict` (changed on this machine), `refused` (name that cannot be written here), `download` (the file did not come, or grew in a source with `after`) or `source` (the whole source: missing or unreadable, a failed hook, a destination that cannot be used or that `push` would send back, something found after `before`) |
+| `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict` (changed on this machine), `refused` (name that cannot be written here), `download` (the file did not come, or grew in a source with `after`) or `source` (the whole source: missing or unreadable, a failed hook, a destination that cannot be used or that `push` would send back, something found after `before`, or a source that changed on the server during the copy, which keeps its `after` hooks from running) |
 | `hooks` | object[] | Like `result.hooks` of `push`, plus `source`. Unlike `push`, a hook that fails does not set `error`: it is a `source` item in `failed` |
 
 All lists are always present.
