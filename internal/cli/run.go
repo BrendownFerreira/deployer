@@ -45,6 +45,8 @@ const (
 // errFailed marca "houve falhas" (código 1): o detalhe já foi impresso e está em result.failed ou no plano.
 var errFailed = errors.New("falhas durante o envio")
 
+var errNoRunner = fmt.Errorf("%w: hooks.remote exige um alvo que execute comandos (sftp)", config.ErrConfig)
+
 // errLockLost: o push para no meio porque o lock deixou de ser dele.
 var errLockLost = errors.New("outro push assumiu o lock deste alvo (ou o arquivo foi apagado); este parou no meio: rode plan para conferir o destino")
 
@@ -87,19 +89,29 @@ func (a *app) finish(rep *report, g global, err error) int {
 	if msg != "" {
 		msg = a.scrub(msg)
 		rep.Error = msg
-		lines := []string{msg}
-		if errors.As(err, new(leakError)) {
-			lines = strings.Split(msg, "\n")
-		}
-		for i := range lines {
-			lines[i] = esc(lines[i])
-		}
-		fmt.Fprintln(a.err, "erro: "+strings.Join(lines, "\n"))
+		fmt.Fprintln(a.err, "erro: "+escErr(err, msg))
 	}
 	if g.json {
 		a.writeJSON(rep)
 	}
 	return code
+}
+
+// escErr é o esc de msg, o texto de err; só as quebras de linha de um leakError são daqui e ficam.
+func escErr(err error, msg string) string {
+	if !errors.As(err, new(leakError)) {
+		return esc(msg)
+	}
+	lines := strings.Split(msg, "\n")
+	for i := range lines {
+		lines[i] = esc(lines[i])
+	}
+	return strings.Join(lines, "\n")
+}
+
+// printFailure imprime uma falha de err; path e msg já vêm sem segredos.
+func (a *app) printFailure(path, op string, err error, msg string) {
+	fmt.Fprintf(a.err, "falha (%s) %s: %s\n", esc(op), esc(path), escErr(err, msg))
 }
 
 func lockedMsg(li state.LockInfo) string {
@@ -510,7 +522,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After) > 0 {
 		rn, ok := t.(transport.Runner)
 		if !ok {
-			return fmt.Errorf("%w: hooks.remote exige um alvo que execute comandos (sftp)", config.ErrConfig)
+			return errNoRunner
 		}
 		rex = hooks.Remote(rn, tg.Path)
 	}
@@ -629,7 +641,7 @@ func (a *app) buildResult(ares apply.Result) *jsonResult {
 	res := newResult(ares)
 	for i, f := range res.Failed {
 		res.Failed[i].Path, res.Failed[i].Err = a.scrub(f.Path), a.scrub(f.Err)
-		fmt.Fprintf(a.err, "falha (%s) %s: %s\n", esc(f.Op), esc(res.Failed[i].Path), esc(res.Failed[i].Err))
+		a.printFailure(res.Failed[i].Path, f.Op, nil, res.Failed[i].Err)
 	}
 	return res
 }

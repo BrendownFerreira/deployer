@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/pull"
@@ -24,7 +25,7 @@ type busyError struct{ msg string }
 
 func (e busyError) Error() string { return e.msg }
 
-// leakError tem uma linha por item: finish passa esc em cada uma, porque as quebras são daqui.
+// leakError tem uma linha por item: escErr passa esc em cada uma, porque as quebras são daqui.
 type leakError struct{ lines []string }
 
 func (e leakError) Error() string { return strings.Join(e.lines, "\n") }
@@ -89,6 +90,8 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 	}
 	defer t.Close()
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
+	p := &puller{a: a, o: o, cfg: cfg, tg: tg, t: t, stateDir: stateDir, targets: targets, asks: asks, warn: warn,
+		res: &jsonPullResult{Downloaded: []jsonPulled{}, Verified: []jsonPulled{}, Failed: []jsonFailure{}, Hooks: []jsonPullHook{}}}
 	defer func() {
 		if w, ok := t.(interface{ Warnings() []string }); ok {
 			warn(w.Warnings()...)
@@ -103,16 +106,10 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 
 	var srcs []*pull.Source
 	for _, src := range list {
-		dest := filepath.Join(cfg.Dir, filepath.FromSlash(src.To))
-		s := pull.Read(ctx, pull.Params{T: t, Root: tg.Path, Project: cfg.Dir, Ask: asks[src.Name], All: o.all, Force: o.force,
-			Reg: pull.OpenRegistry(stateDir, pull.KeyOf(o.config, tg, dest, src))}, src)
-		if s.State == pull.StateError {
-			if ctx.Err() != nil || errors.Is(s.Err, transport.ErrLost) {
-				return fmt.Errorf("origem %q: %w", src.Name, s.Err)
-			}
-			s.Err = errors.New(a.scrub(sourceMsg(s)))
+		s, err := p.read(ctx, src)
+		if err != nil {
+			return err
 		}
-		warn(sourceWarnings(tg, s)...)
 		srcs = append(srcs, s)
 	}
 	rep.Plan = toJSONPull(srcs)
@@ -120,12 +117,10 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 		a.printPull(srcs, o.verbose)
 	}
 	failed := false
-	if o.dryRun {
-		for _, s := range srcs {
-			if s.State == pull.StateError {
-				failed = true
-				fmt.Fprintf(a.err, "falha (source) %s: %s\n", esc(s.Cfg.Name), esc(s.Err.Error()))
-			}
+	for _, s := range srcs { // antes da pergunta: o plano em texto não mostra a origem em erro
+		if s.State == pull.StateError {
+			failed = true
+			a.printFailure(s.Cfg.Name, "source", s.Err, s.Err.Error())
 		}
 	}
 	if err := checkLeaks(ctx, cfg, srcs, targets, o.verbose); err != nil {
@@ -150,13 +145,309 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 			warn(fmt.Sprintf("origem %s: o git não ignora o que vem do servidor; acrescente ao .gitignore: %s", s.Cfg.Name, line))
 		}
 	}
-	if !o.dryRun {
-		return errors.New("pull: use --dry-run")
+	if o.dryRun {
+		if failed {
+			return errFailed
+		}
+		return nil
 	}
-	if failed {
+	if slices.ContainsFunc(list, func(src *config.PullSource) bool { return hasRemote(src.Hooks) }) {
+		rn, ok := t.(transport.Runner)
+		if !ok {
+			return errNoRunner
+		}
+		p.remote = hooks.Remote(rn, tg.Path)
+	}
+	if !o.yes && slices.ContainsFunc(srcs, hasWork) {
+		if o.json { // com --json o plano não é mostrado, então não há o que confirmar
+			return errors.New("pull --json precisa de --yes")
+		}
+		if !a.env.IsTTY() {
+			return errors.New("pull precisa de --yes quando não há terminal")
+		}
+		fmt.Fprint(a.out, "Baixar? [s/N] ")
+		if !yes(a.line(ctx)) {
+			return errors.New("cancelado")
+		}
+	}
+	rep.Result = p.res
+	return p.run(ctx, srcs)
+}
+
+func hasBefore(h config.Hooks) bool { return len(h.Local.Before)+len(h.Remote.Before) > 0 }
+func hasRemote(h config.Hooks) bool { return len(h.Remote.Before)+len(h.Remote.After) > 0 }
+
+func has(s *pull.Source, actions ...pull.Action) bool {
+	return slices.ContainsFunc(s.Items, func(it pull.Item) bool { return slices.Contains(actions, it.Action) })
+}
+
+// hasWork diz se s tem algo a baixar ou um hook que vai rodar.
+func hasWork(s *pull.Source) bool {
+	blocked := has(s, pull.Conflict, pull.Refused)
+	switch {
+	case s.State == pull.StateError:
+		return false
+	case hasBefore(s.Cfg.Hooks):
+		return !blocked
+	case !s.Cfg.Hooks.Empty() && !blocked && len(s.Skipped) == 0:
+		return true
+	}
+	return has(s, pull.Download, pull.Verify)
+}
+
+// puller é o que a leitura e a execução das origens têm em comum.
+type puller struct {
+	a        *app
+	o        opts
+	cfg      *config.Config
+	tg       *config.Target
+	t        transport.Transport
+	remote   hooks.Exec // nil quando nenhuma origem tem hooks.remote
+	stateDir string
+	targets  []pull.PushExclude
+	asks     map[string]pull.Ask
+	warn     func(...string)
+	res      *jsonPullResult
+	same     int
+	bytes    int64
+	pending  bool // algum after não rodou
+}
+
+func (p *puller) registry(src *config.PullSource) *pull.Registry {
+	return pull.OpenRegistry(p.stateDir, pull.KeyOf(p.o.config, p.tg, filepath.Join(p.cfg.Dir, filepath.FromSlash(src.To)), src))
+}
+
+// read lê a origem e mostra os avisos dela. O erro é só o que para tudo; o da origem fica em Source.Err, já sem segredos.
+func (p *puller) read(ctx context.Context, src *config.PullSource) (*pull.Source, error) {
+	s := pull.Read(ctx, pull.Params{T: p.t, Root: p.tg.Path, Project: p.cfg.Dir, Ask: p.asks[src.Name], All: p.o.all, Force: p.o.force,
+		Reg: p.registry(src)}, src)
+	if s.State == pull.StateError {
+		if stops(ctx, s.Err) {
+			return nil, fmt.Errorf("origem %q: %w", src.Name, s.Err)
+		}
+		s.Err = errors.New(p.a.scrub(destMsg(src.To, s.Err)))
+	}
+	p.warn(sourceWarnings(p.tg, s)...)
+	return s, nil
+}
+
+// stops diz se err para o comando inteiro, e não só a origem ou o arquivo.
+func stops(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, transport.ErrLost) || errors.Is(err, transport.ErrSink)
+}
+
+func (p *puller) run(ctx context.Context, srcs []*pull.Source) (err error) {
+	for _, s := range srcs {
+		if err = p.source(ctx, s); err != nil {
+			break
+		}
+	}
+	if !p.o.json {
+		head := "Concluído"
+		if err != nil { // o que faltou não está em failed: "Concluído ... 0 falhas" enganaria
+			head = "Interrompido"
+		}
+		fmt.Fprintf(p.a.out, "%s: %s (%s), %d em dia", head, count(len(p.res.Downloaded), "baixado"), size(p.bytes), p.same)
+		if n := len(p.res.Verified); n > 0 {
+			fmt.Fprint(p.a.out, ", "+count(n, "conferido"))
+		}
+		fmt.Fprintln(p.a.out, ", "+count(len(p.res.Failed), "falha"))
+	}
+	if err == nil && (len(p.res.Failed) > 0 || p.pending) {
 		return errFailed
 	}
+	return err
+}
+
+func count(n int, one string) string {
+	if n != 1 {
+		one += "s"
+	}
+	return fmt.Sprintf("%d %s", n, one)
+}
+
+// failure anota uma falha em result.failed, sem imprimir.
+func (p *puller) failure(path, op string, err error) jsonFailure {
+	f := jsonFailure{p.a.scrub(path), op, p.a.scrub(err.Error())}
+	p.res.Failed = append(p.res.Failed, f)
+	return f
+}
+
+func (p *puller) fail(path, op string, err error) {
+	f := p.failure(path, op, err)
+	p.a.printFailure(f.Path, op, err, f.Err)
+}
+
+// source traz uma origem. O erro é só o que para tudo; o resto vai para result.failed.
+func (p *puller) source(ctx context.Context, s *pull.Source) error {
+	name, hk, run := s.Cfg.Name, s.Cfg.Hooks, s.Cfg.Run
+	if s.State == pull.StateError { // já impressa antes da pergunta
+		p.failure(name, "source", s.Err)
+		return nil
+	}
+	if hasBefore(hk) && has(s, pull.Conflict, pull.Refused) {
+		p.settle(s)
+		p.warn(fmt.Sprintf("origem %s pulada: resolva os conflitos antes; nenhum comando rodou", name))
+		return nil
+	}
+
+	after := []hookPhase{{"remote", "after", hk.Remote.After, run.Remote.After}, {"local", "after", hk.Local.After, run.Local.After}}
+	defer func() { // sobra em after o que não rodou, qualquer que tenha sido a saída
+		for i, label := range []string{"remoto", "local"} {
+			for _, c := range after[i].shown {
+				p.pending = true
+				p.warn(fmt.Sprintf("origem %s: não rodou [%s] depois: %s; pode ter sobrado arquivo no servidor", name, label, c))
+			}
+		}
+	}()
+
+	for _, h := range []hookPhase{{"local", "before", hk.Local.Before, run.Local.Before}, {"remote", "before", hk.Remote.Before, run.Remote.Before}} {
+		if _, err := p.hooks(ctx, name, h); err != nil {
+			if stops(ctx, err) {
+				return err
+			}
+			p.fail(name, "source", err)
+			p.warn(fmt.Sprintf("origem %s: hooks.%s.before falhou; pode ter sobrado arquivo no servidor", name, h.where))
+			return nil
+		}
+	}
+	if hasBefore(hk) {
+		shown := s.Items
+		var err error
+		if s, err = p.read(ctx, s.Cfg); err != nil {
+			return err
+		}
+		if err = p.recheck(ctx, s, shown); err != nil {
+			if stops(ctx, err) {
+				return err
+			}
+			p.fail(name, "source", err)
+			return nil
+		}
+	}
+
+	failed := len(p.res.Failed)
+	p.settle(s)
+	if has(s, pull.Download, pull.Verify) {
+		if err := p.transfer(ctx, s); err != nil {
+			return err
+		}
+	}
+	if len(p.res.Failed) > failed || len(s.Skipped) > 0 {
+		return nil
+	}
+	for i, h := range after {
+		n, err := p.hooks(ctx, name, h)
+		after[i].shown = h.shown[n:]
+		if err != nil {
+			if stops(ctx, err) {
+				return err
+			}
+			p.fail(name, "source", err)
+			return nil
+		}
+	}
 	return nil
+}
+
+// settle conta os em dia e leva os conflitos e os recusados para result.failed.
+func (p *puller) settle(s *pull.Source) {
+	for _, it := range s.Items {
+		switch it.Action {
+		case pull.Same:
+			p.same++
+		case pull.Conflict, pull.Refused:
+			p.fail(s.Cfg.Name+"/"+it.Remote.Path, string(it.Action), errors.New(it.Reason))
+		}
+	}
+}
+
+// recheck confere a origem relida depois do before contra o plano mostrado.
+func (p *puller) recheck(ctx context.Context, s *pull.Source, shown []pull.Item) error {
+	switch s.State {
+	case pull.StateError:
+		return s.Err
+	case pull.StateHook:
+		return errors.New("não existe no servidor")
+	}
+	pull.Recheck(shown, s.Items)
+	if err := pull.CheckDest(p.cfg, p.o.config, p.tg, s.Cfg); err != nil {
+		return err
+	}
+	return checkLeaks(ctx, p.cfg, []*pull.Source{s}, p.targets, p.o.verbose)
+}
+
+type hookPhase struct {
+	where, phase string
+	shown, run   []string
+}
+
+// hooks roda uma fase e diz quantos comandos dela foram até o fim, com ou sem sucesso.
+func (p *puller) hooks(ctx context.Context, name string, h hookPhase) (int, error) {
+	ex := p.remote
+	if h.where == "local" {
+		ex = hooks.Local(p.cfg.Dir)
+	}
+	res, err := p.a.runHooks(ctx, ex, p.o.json, h.where, h.phase, h.shown, h.run)
+	n := 0
+	for _, r := range res {
+		p.res.Hooks = append(p.res.Hooks, jsonPullHook{name, r})
+		if r.ExitCode != nil {
+			n++
+		}
+	}
+	return n, err
+}
+
+// transfer baixa o que falta de s e grava o registro. O erro é só o que para tudo.
+func (p *puller) transfer(ctx context.Context, s *pull.Source) error {
+	name := s.Cfg.Name
+	d, err := pull.OpenDest(p.cfg.Dir, s.Dir())
+	if err != nil {
+		p.fail(name, "source", errors.New(destMsg(s.Cfg.To, err)))
+		return nil
+	}
+	defer d.Close()
+	const grew = "cresceu durante a cópia: veio até o tamanho listado"
+	reg := p.registry(s.Cfg)
+	out, err := pull.Transfer(ctx, p.t, p.tg.Path, s, d, reg, p.tg.Concurrency, func(o pull.Outcome) {
+		if o.Err != nil {
+			return
+		}
+		path := name + "/" + o.Item.Remote.Path
+		if p.o.verbose && !p.o.json {
+			fmt.Fprintf(p.a.err, "download %s\n", esc(path))
+		}
+		if o.Got.Grew {
+			p.warn(path + " " + grew)
+		}
+	})
+	for _, o := range out { // em ordem de nome, para o JSON não depender de quem chegou antes
+		r := o.Item.Remote
+		path := name + "/" + r.Path
+		if o.Err != nil {
+			op := "download"
+			if errors.Is(o.Err, pull.ErrLocalChanged) || errors.Is(o.Err, pull.ErrDiffers) {
+				op = "conflict"
+			}
+			p.fail(path, op, errors.New(destMsg(s.Cfg.To, o.Err)))
+			continue
+		}
+		got := jsonPulled{Source: name, Path: r.Path, Local: s.Local(r.Path), Bytes: r.Size, Grew: o.Got.Grew}
+		if o.Got.Same {
+			p.res.Verified = append(p.res.Verified, got)
+		} else {
+			p.res.Downloaded = append(p.res.Downloaded, got)
+			p.bytes = pull.AddBytes(p.bytes, r.Size)
+		}
+		if h := s.Cfg.Hooks; o.Got.Grew && len(h.Remote.After)+len(h.Local.After) > 0 {
+			p.fail(path, "download", errors.New(grew))
+		}
+	}
+	if err := reg.Save(context.WithoutCancel(ctx)); err != nil {
+		p.warn(fmt.Sprintf("origem %s: registro não gravado: %v; o próximo pull compara os arquivos", name, err))
+	}
+	return err
 }
 
 // checkLock só consulta a trava do push. Ocupada, ela barra as origens que rodam comando no servidor.
@@ -176,7 +467,7 @@ func (a *app) checkLock(ctx context.Context, o opts, tg *config.Target, list []*
 	}
 	var remote []string
 	for _, src := range list {
-		if len(src.Hooks.Remote.Before)+len(src.Hooks.Remote.After) > 0 {
+		if hasRemote(src.Hooks) {
 			remote = append(remote, src.Name)
 		}
 	}
@@ -187,12 +478,12 @@ func (a *app) checkLock(ctx context.Context, o opts, tg *config.Target, list []*
 	return nil
 }
 
-// sourceMsg é o motivo de uma origem em erro.
-func sourceMsg(s *pull.Source) string {
-	if strings.Contains(s.Err.Error(), "path escapes from parent") { // o os.Root não exporta este erro
-		return fmt.Sprintf("o destino %s passa por um link que o pull não segue; aponte to para a pasta real", s.Cfg.To)
+// destMsg é o texto de err, de uma origem gravada em to.
+func destMsg(to string, err error) string {
+	if strings.Contains(err.Error(), "path escapes from parent") { // o os.Root não exporta este erro
+		return fmt.Sprintf("o destino %s passa por um link que o pull não segue; aponte to para a pasta real", to)
 	}
-	return s.Err.Error()
+	return err.Error()
 }
 
 func sourceWarnings(tg *config.Target, s *pull.Source) (out []string) {
@@ -310,6 +601,26 @@ type jsonPullFile struct {
 	Action     string     `json:"action"`
 	Reason     string     `json:"reason,omitempty"`     // só em conflict e refused
 	Overwrites bool       `json:"overwrites,omitempty"` // conflito coberto pelo --force
+}
+
+type jsonPullResult struct {
+	Downloaded []jsonPulled   `json:"downloaded"`
+	Verified   []jsonPulled   `json:"verified"` // já eram iguais aqui, e só foram registrados
+	Failed     []jsonFailure  `json:"failed"`
+	Hooks      []jsonPullHook `json:"hooks"`
+}
+
+type jsonPulled struct {
+	Source string `json:"source"`
+	Path   string `json:"path"`
+	Local  string `json:"local"` // relativo à pasta do deployer.json
+	Bytes  int64  `json:"bytes"`
+	Grew   bool   `json:"grew,omitempty"`
+}
+
+type jsonPullHook struct {
+	Source string `json:"source"`
+	hooks.Result
 }
 
 // listed diz se it aparece na lista: os em dia só onde servem para saber qual é o atual.
