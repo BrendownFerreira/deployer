@@ -1957,3 +1957,38 @@ func TestPullRereadStops(t *testing.T) {
 	}
 	wantAll(t, errs, "erro: ", "cabo fora", pendingAfter("a", "remoto", "ra"))
 }
+
+// O after apaga no servidor e o nome se repete: o plano diz que a cópia daqui, talvez a única, será trocada.
+func TestPullPlanShowsReplaced(t *testing.T) {
+	f, _, env := pullFx(t, obj{"logs": obj{"path": "logs", "to": "in/logs"}})
+	for name, body := range map[string]string{"app.log": "dia 1: tudo", "vazio.log": "", "meu.log": "abc"} {
+		put(t, f, "logs/"+name, body, 0)
+		inSync(t, f, "logs", name)
+	}
+	put(t, f, "logs/app.log", "dia 2", 1)
+	put(t, f, "logs/vazio.log", "agora tem", 1)
+	put(t, f, "logs/novo.log", "novo", 1)
+	put(t, f, "logs/meu.log", "do servidor", 1)
+	write(t, filepath.Join(f.src, "in/logs/meu.log"), "editado")
+	args := []string{"pull", "local", "logs", "--dry-run", "-c", f.cfg}
+	_, out, _ := runHk(t, env, args...)
+	wantAll(t, out, "  + app.log  5 B  21/12/2026 10:30  substitui o daqui (11 B)\n",
+		"  + vazio.log  9 B  21/12/2026 10:30  substitui o daqui (0 B)\n", "  + novo.log  4 B  21/12/2026 10:30\n")
+	for _, force := range []bool{false, true} {
+		args, want := append(args, "--json"), obj{"app.log": float64(11), "vazio.log": float64(0)}
+		if force {
+			args, want["meu.log"] = append(args, "--force"), float64(7)
+		}
+		_, out, _ = runHk(t, env, args...)
+		_, files, _ := pullPlan(t, out)
+		got := obj{}
+		for _, i := range files {
+			if n, has := i["replaces_bytes"]; has {
+				got[i["path"].(string)] = n
+			}
+		}
+		if len(files) != 4 || !maps.Equal(got, want) {
+			t.Errorf("--force %v: %v, quero %v\n%s", force, got, want, out)
+		}
+	}
+}

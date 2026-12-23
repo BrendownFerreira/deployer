@@ -673,8 +673,9 @@ type jsonPullFile struct {
 	Size       int64      `json:"size"`
 	MTime      *time.Time `json:"mtime"` // null quando o alvo não informa data
 	Action     string     `json:"action"`
-	Reason     string     `json:"reason,omitempty"`     // só em conflict e refused
-	Overwrites bool       `json:"overwrites,omitempty"` // coberto pelo --force: conflito, ou verify que pode dar diferente
+	Reason     string     `json:"reason,omitempty"`         // só em conflict e refused
+	Overwrites bool       `json:"overwrites,omitempty"`     // coberto pelo --force: conflito, ou verify que pode dar diferente
+	Replaces   *int64     `json:"replaces_bytes,omitempty"` // tamanho do arquivo daqui que o download substitui; ponteiro porque 0 também sai
 }
 
 type jsonPullResult struct {
@@ -725,6 +726,10 @@ func toJSONPull(srcs []*pull.Source) *jsonPull {
 			}
 			f := jsonPullFile{Source: s.Cfg.Name, Path: it.Remote.Path, Size: it.Remote.Size, Action: string(it.Action),
 				Overwrites: it.Force}
+			if it.Action == pull.Download && it.Local != nil {
+				n := it.Local.Size()
+				f.Replaces = &n
+			}
 			if it.Remote.HasMTime {
 				when := it.Remote.MTime.UTC()
 				f.MTime = &when
@@ -771,6 +776,9 @@ func (a *app) printPull(srcs []*pull.Source, verbose bool) {
 					continue
 				}
 				mark, rest = "+", sz+when
+				if it.Local != nil {
+					rest += "  substitui o daqui (" + size(it.Local.Size()) + ")"
+				}
 			case it.Action == pull.Verify:
 				mark, rest = "?", sz+"  existe aqui com o mesmo tamanho; será comparado"
 				if it.Force {

@@ -141,6 +141,7 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 | `action` | string | `download`, `verify` (same size as the file here, which has no matching record: it will be compared and, if different, it is a conflict, or overwritten with `--force`), `conflict`, `refused` or `same` |
 | `reason` | string, optional | Only in `refused` and `conflict` |
 | `overwrites` | boolean, optional | `true` when `--force` covers the file here: a conflict, which then shows as `download`, or a `verify`, overwritten only if different. Also with `--dry-run --force` |
+| `replaces_bytes` | integer, optional | Only in a `download` that replaces a file here: the size of that file, 0 included. Absent when there is nothing to replace |
 
 `same` items are listed only when the source has `latest` or was asked for by path (so you can tell which backup is current); otherwise they are only counted in `sources[].same`. To ask for one item, pass `source/path`; for a source that is a file, or that has `hooks`, just `source`.
 
