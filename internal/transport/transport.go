@@ -39,7 +39,13 @@ type Transport interface {
 	List(ctx context.Context, root string, prune func(rel string, dir bool) bool) ([]Info, error)
 	// Stat devolve fs.ErrNotExist (via errors.Is) quando p não existe.
 	Stat(ctx context.Context, p string) (Info, error)
+	// Follow é o Stat que segue p quando ele é um link; link quebrado é erro.
+	Follow(ctx context.Context, p string) (Info, error)
 	Read(ctx context.Context, p string) (io.ReadCloser, error)
+	// Fetch copia para dst, em fluxo, o arquivo p listado como want, com até 3 tentativas (dst volta a
+	// zero em cada uma) e nenhum byte além de want.Size. grew: o arquivo cresceu, e dst tem o trecho
+	// listado. Erros: ErrLost, ErrSink, ErrShort, ErrSize, ErrChanged (mudou no meio) ou o do servidor.
+	Fetch(ctx context.Context, p string, want Info, dst Sink) (grew bool, err error)
 	// Write é atômico: grava <p>.<aleatório>.deployer-tmp (ver IsTemp) e renomeia. mode 0 = padrão do servidor.
 	// A pasta pai precisa existir (use Mkdir antes).
 	Write(ctx context.Context, p string, r io.Reader, mode uint32) error
