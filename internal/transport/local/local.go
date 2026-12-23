@@ -4,6 +4,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -151,7 +152,24 @@ func (l *local) Read(_ context.Context, p string) (io.ReadCloser, error) {
 	return os.Open(filepath.FromSlash(p))
 }
 
+// refuse barra o que grava ou apaga por um nome terminado em ponto ou espaço: o Windows os tira do caminho,
+// e o atingido seria o vizinho sem eles. O Chmod não passa aqui: no Windows ele não faz nada.
+func refuse(p string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		if seg != "." && seg != ".." && strings.TrimRight(seg, ". ") != seg {
+			return fmt.Errorf("nome terminado em ponto ou espaço: %q; o Windows o confunde com outro arquivo", seg)
+		}
+	}
+	return nil
+}
+
 func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (err error) {
+	if err := refuse(p); err != nil {
+		return err
+	}
 	dst := filepath.FromSlash(p)
 	// CreateTemp usa O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
 	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.deployer-tmp")
@@ -204,14 +222,25 @@ func (l *local) Chmod(_ context.Context, p string, mode uint32) error {
 }
 
 func (l *local) Mkdir(_ context.Context, p string) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
 	return os.MkdirAll(filepath.FromSlash(p), 0o755)
 }
 
-func (l *local) Remove(_ context.Context, p string) error { return os.Remove(filepath.FromSlash(p)) }
+func (l *local) Remove(_ context.Context, p string) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
+	return os.Remove(filepath.FromSlash(p))
+}
 
 func (l *local) Close() error { return nil }
 
 func (l *local) Create(_ context.Context, p string, data []byte) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
 	dst := filepath.FromSlash(p)
 	var f *os.File
 	err := Patient(func() (err error) {
@@ -232,6 +261,9 @@ func (l *local) Create(_ context.Context, p string, data []byte) error {
 }
 
 func (l *local) Rewrite(_ context.Context, p string, data []byte, check func([]byte) bool) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(filepath.FromSlash(p), os.O_RDWR, 0)
 	if err != nil {
 		return err
