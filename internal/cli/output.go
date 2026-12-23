@@ -30,6 +30,8 @@ type report struct {
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
 	Error    string       `json:"error,omitempty"`
 	Version  string       `json:"version,omitempty"` // só em version --check
+
+	warned map[string]bool // os de Warnings: procurar na lista seria quadrático
 }
 
 type jsonChmod struct {

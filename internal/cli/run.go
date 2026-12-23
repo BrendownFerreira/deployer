@@ -64,7 +64,7 @@ type opts struct {
 }
 
 func newReport(cmd, target string) *report {
-	return &report{Format: 1, Command: cmd, Target: target, Warnings: []string{}}
+	return &report{Format: 1, Command: cmd, Target: target, Warnings: []string{}, warned: map[string]bool{}}
 }
 
 // finish traduz err em código de saída e imprime o erro e, com --json, o objeto único.
@@ -168,9 +168,10 @@ func (a *app) finishUpdate(rep *report, g global, err error, info *update.Info) 
 func (a *app) warn(rep *report, jsonMode bool, msgs ...string) {
 	for _, m := range msgs {
 		m = a.scrub(m)
-		if slices.Contains(rep.Warnings, m) {
+		if rep.warned[m] {
 			continue
 		}
+		rep.warned[m] = true
 		rep.Warnings = append(rep.Warnings, m)
 		if !jsonMode {
 			fmt.Fprintln(a.err, "aviso: "+esc(m))

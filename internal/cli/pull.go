@@ -91,6 +91,7 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 	defer t.Close()
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	p := &puller{a: a, o: o, cfg: cfg, tg: tg, t: t, stateDir: stateDir, targets: targets, asks: asks, warn: warn,
+		links: map[string]map[string]bool{}, gitWarned: map[string]bool{},
 		res: &jsonPullResult{Downloaded: []jsonPulled{}, Verified: []jsonPulled{}, Failed: []jsonFailure{}, Hooks: []jsonPullHook{}}}
 	defer func() {
 		if w, ok := t.(interface{ Warnings() []string }); ok {
@@ -127,22 +128,8 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 		return err
 	}
 	for _, s := range srcs {
-		rels := locals(s)
-		if len(rels) == 0 {
-			continue
-		}
-		left, err := pull.NotIgnored(ctx, cfg.Dir, rels)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			warn("não deu para conferir o .gitignore: " + err.Error())
-		} else if len(left) > 0 {
-			line := match.Literal(s.Cfg.To)
-			if !s.File {
-				line += "/"
-			}
-			warn(fmt.Sprintf("origem %s: o git não ignora o que vem do servidor; acrescente ao .gitignore: %s", s.Cfg.Name, line))
+		if err := p.gitCheck(ctx, s); err != nil {
+			return err
 		}
 	}
 	if o.dryRun {
@@ -211,6 +198,9 @@ type puller struct {
 	same     int
 	bytes    int64
 	pending  bool // algum after não rodou
+
+	links     map[string]map[string]bool // por origem, os links pulados já avisados
+	gitWarned map[string]bool            // origens que já receberam a linha do .gitignore
 }
 
 func (p *puller) registry(src *config.PullSource) *pull.Registry {
@@ -227,8 +217,34 @@ func (p *puller) read(ctx context.Context, src *config.PullSource) (*pull.Source
 		}
 		s.Err = errors.New(p.a.scrub(destMsg(src.To, s.Err)))
 	}
-	p.warn(sourceWarnings(p.tg, s)...)
+	if p.links[src.Name] == nil {
+		p.links[src.Name] = map[string]bool{}
+	}
+	p.warn(sourceWarnings(p.tg, s, p.links[src.Name], p.o.verbose)...)
 	return s, nil
+}
+
+// gitCheck avisa, uma vez por origem, quando o git não ignora o que vem dela. O erro é só cancelamento.
+func (p *puller) gitCheck(ctx context.Context, s *pull.Source) error {
+	rels := locals(s)
+	if len(rels) == 0 || p.gitWarned[s.Cfg.Name] {
+		return nil
+	}
+	left, err := pull.NotIgnored(ctx, p.cfg.Dir, rels)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		p.warn("não deu para conferir o .gitignore: " + err.Error())
+	} else if len(left) > 0 {
+		p.gitWarned[s.Cfg.Name] = true
+		line := match.Literal(s.Cfg.To)
+		if !s.File {
+			line += "/"
+		}
+		p.warn(fmt.Sprintf("origem %s: o git não ignora o que vem do servidor; acrescente ao .gitignore: %s", s.Cfg.Name, line))
+	}
+	return nil
 }
 
 // stops diz se err para o comando inteiro, e não só a origem ou o arquivo.
@@ -323,6 +339,9 @@ func (p *puller) source(ctx context.Context, s *pull.Source) error {
 			}
 			p.fail(name, "source", err)
 			return nil
+		}
+		if err = p.gitCheck(ctx, s); err != nil { // o que o before criou não estava no plano
+			return err
 		}
 	}
 
@@ -486,7 +505,9 @@ func destMsg(to string, err error) string {
 	return err.Error()
 }
 
-func sourceWarnings(tg *config.Target, s *pull.Source) (out []string) {
+// sourceWarnings são os avisos da leitura de s. links são os pulados já avisados numa leitura anterior:
+// eles contam no limite e não se repetem.
+func sourceWarnings(tg *config.Target, s *pull.Source, links map[string]bool, verbose bool) (out []string) {
 	if s.State != pull.StateOK {
 		return nil
 	}
@@ -498,8 +519,19 @@ func sourceWarnings(tg *config.Target, s *pull.Source) (out []string) {
 		}
 		out = append(out, msg)
 	}
+	rest := 0
 	for _, p := range s.Skipped {
-		out = append(out, fmt.Sprintf("link ou arquivo especial pulado: %s/%s", name, p))
+		switch {
+		case links[p]:
+		case len(links) < listLimit || verbose:
+			links[p] = true
+			out = append(out, fmt.Sprintf("link ou arquivo especial pulado: %s/%s", name, p))
+		default:
+			rest++
+		}
+	}
+	if rest > 0 {
+		out = append(out, fmt.Sprintf("links ou arquivos especiais pulados em %s: mais %d (use -v para listar tudo)", name, rest))
 	}
 	if s.Left > 0 && len(s.Cfg.Hooks.Remote.After) > 0 {
 		msg := fmt.Sprintf("%d arquivos não serão baixados, e hooks.remote.after pode apagá-los", s.Left)
@@ -550,8 +582,7 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 			case l.Err != nil:
 				out = add(out, l.Err.Error())
 			default:
-				b, _ := json.Marshal(l.Line) // a linha é colada no deployer.json, e um "\[" cru ali não é JSON
-				missing[l.Target] = add(missing[l.Target], string(b))
+				missing[l.Target] = add(missing[l.Target], jsonLine(l.Line))
 			}
 		}
 	}
@@ -572,6 +603,15 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 		out = append(out, "excluir do push não apaga nada no servidor")
 	}
 	return leakError{out}
+}
+
+// jsonLine é s como string JSON, para colar no deployer.json: um "\[" cru ali seria inválido.
+func jsonLine(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // "\u0026" no lugar de "&" vale, mas ninguém reconhece a linha
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 type jsonPull struct {

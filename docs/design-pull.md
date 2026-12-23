@@ -189,8 +189,10 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - O push também passa a ignorar `*.deployer-tmp` na origem.
 
 **Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado, ou sem um `.git` (pasta ou arquivo) da pasta do `deployer.json` para cima, silêncio. Nos outros casos em que o git não responde, aviso de que não deu para conferir. Quem procura o `.git` é o deployer, e não o `git rev-parse`, que com a pasta de outro dono (sem `safe.directory`) ou com o `.git/config` inválido falha como se não houvesse repositório. O pull segue: é aviso, não bloqueio.
+- Origem com `before`: a pergunta se repete depois da releitura e antes de baixar, porque só ali existe o que ele criou. O aviso sai uma vez por origem.
+- Da origem que o `before` ainda vai criar, o plano e o `--dry-run` não dizem nada. Perguntar pelo `to` erra: com `/in/dump/` no `.gitignore`, a resposta para `in/dump` é "não ignorado", e a para `in/dump/` erra se vier um arquivo; com `*.sql`, as duas dizem "não ignorado", e o dump é.
 
-**Links e arquivos especiais** dentro da origem são pulados com aviso. Origem que é link quebrado é erro, não "vazia".
+**Links e arquivos especiais** dentro da origem são pulados com aviso: até 20 por origem e uma linha com quantos faltam; `-v` lista todos. Origem que é link quebrado é erro, não "vazia".
 
 **Comandos.** Nomes vindos do servidor nunca entram num comando.
 

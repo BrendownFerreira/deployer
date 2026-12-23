@@ -642,12 +642,12 @@ func TestPullLeak(t *testing.T) {
 	}
 }
 
-// A linha é colada no deployer.json: um "\[" cru ali seria JSON inválido.
+// A linha é colada no deployer.json: um "\[" cru ali seria JSON inválido, e um "\u0026" ninguém reconhece.
 func TestPullLeakLineIsJSON(t *testing.T) {
-	f, _, env := pullFx(t, obj{"logs": obj{"path": "logs", "to": "n[1]"}})
+	f, _, env := pullFx(t, obj{"logs": obj{"path": "logs", "to": "R&D[1]"}})
 	put(t, f, "logs/a.log", "x", 0)
 	_, _, errs := runHk(t, env, "pull", "local", "--dry-run", "-c", f.cfg)
-	wantAll(t, errs, `  "/n\\[1\\]/"`+"\n")
+	wantAll(t, errs, `  "/R&D\\[1\\]/"`+"\n")
 }
 
 func TestPullLeakFilesDoesNotCount(t *testing.T) {
@@ -769,6 +769,138 @@ func TestPullSkippedLinks(t *testing.T) {
 	code, _, errs := runHk(t, env, "pull", "local", "--dry-run", "-c", f.cfg)
 	if code != 0 || !strings.Contains(errs, "aviso: link ou arquivo especial pulado: logs/atalho\n") {
 		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+}
+
+// Até listLimit avisos por origem, contando a releitura depois do before; o resto é uma linha.
+func TestPullSkippedLinksLimit(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{
+		"a": obj{"path": "a", "to": "in/a", "hooks": remoteHooks("rb", "")},
+		"b": obj{"path": "b", "to": "in/b"},
+	})
+	put(t, f, "a/x", "x", 0)
+	put(t, f, "b/x", "x", 0)
+	first := 0
+	srv := &oddServer{fakeRunner: fk, list: func(root string, in []transport.Info) ([]transport.Info, error) {
+		if strings.HasSuffix(root, "/b") {
+			return append(in, transport.Info{Path: "l", Symlink: true}), nil
+		}
+		for i := range listLimit + 5 {
+			in = append(in, transport.Info{Path: fmt.Sprintf("l%03d", first+i), Symlink: true})
+		}
+		return in, nil
+	}}
+	const each, rest = "link ou arquivo especial pulado: a/l", "links ou arquivos especiais pulados em a: mais "
+	_, _, errs := runHk(t, srv.env(), "pull", "local", "--dry-run", "-c", f.cfg)
+	if strings.Count(errs, each) != listLimit {
+		t.Errorf("limite:\n%s", errs)
+	}
+	wantAll(t, errs, "aviso: "+rest+"5 (use -v para listar tudo)\n", "pulado: b/l\n")
+	if _, _, errs = runHk(t, srv.env(), "pull", "local", "--dry-run", "-v", "-c", f.cfg); strings.Count(errs, each) != listLimit+5 || strings.Contains(errs, rest) {
+		t.Errorf("-v:\n%s", errs)
+	}
+	_, out, _ := pullYes(t, srv.env(), f, "--json")
+	if strings.Count(out, each) != listLimit || strings.Count(out, rest) != 1 {
+		t.Errorf("releitura igual:\n%s", out)
+	}
+	fk.on = map[string]func(){"; rb": func() { first = 100 }} // o before troca todos
+	_, out, _ = pullYes(t, srv.env(), f, "--json")
+	if strings.Count(out, each) != listLimit || !strings.Contains(out, rest+"25 (") {
+		t.Errorf("releitura com outros links:\n%s", out)
+	}
+}
+
+// gitInit faz do projeto um repositório, ou pula o teste sem git.
+func gitInit(t *testing.T, f fx) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sem git")
+	}
+	if o, err := exec.Command("git", "-C", f.src, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatal(string(o))
+	}
+}
+
+// O dump que o before cria só existe depois do plano: é a releitura que o confere.
+func TestPullGitWarningAfterBefore(t *testing.T) {
+	const dirLine = "origem dump: o git não ignora o que vem do servidor; acrescente ao .gitignore: /in/dump/"
+	for name, c := range map[string]struct {
+		file, ignore string
+		there        bool // a origem já existe, e o plano avisa
+		want         string
+	}{
+		"pasta":                {"dump/x.sql", "", false, dirLine},
+		"arquivo":              {"dump", "", false, "ao .gitignore: /in/dump"},
+		"já existia":           {"dump/x.sql", "", true, dirLine},
+		"era pasta, é arquivo": {"dump", "", true, dirLine}, // a linha mudaria, e o aviso é um só
+		"ignorada pelo nome":   {"dump/x.sql", "*.sql", false, ""},
+		"ignorada como pasta":  {"dump/x.sql", "/in/dump/", false, ""},
+		"ignorada só se pasta": {"dump", "/in/dump/", false, "ao .gitignore: /in/dump"},
+	} {
+		f, fk, env := pullFx(t, obj{"dump": obj{"path": "dump", "to": "in/dump", "hooks": remoteHooks("rb", "ra")}})
+		gitInit(t, f)
+		write(t, filepath.Join(f.src, ".gitignore"), c.ignore)
+		if c.there {
+			put(t, f, "dump/velho", "x", 0)
+		}
+		fk.on = map[string]func(){"; rb": func() {
+			if c.file == "dump" {
+				if err := os.RemoveAll(filepath.Join(f.dst, "dump")); err != nil {
+					t.Error(err)
+				}
+			}
+			put(t, f, c.file, "dados", 0)
+		}}
+		_, _, errs := runHk(t, env, "pull", "local", "--dry-run", "-c", f.cfg)
+		if strings.Contains(errs, "gitignore") != c.there {
+			t.Errorf("%s: no plano:\n%s", name, errs)
+		}
+		code, _, errs := pullYes(t, env, f, "-v")
+		n := 0
+		if c.want != "" {
+			n = 1
+			if at := strings.Index(errs, c.want+"\n"); at < 0 || at > strings.Index(errs, "download dump/") {
+				t.Errorf("%s: o aviso sai antes de baixar:\n%s", name, errs)
+			}
+		}
+		if code != 0 || len(fk.cmds) != 2 || strings.Count(errs, "gitignore") != n {
+			t.Errorf("%s: código %d, comandos %q, stderr: %s", name, code, fk.cmds, errs)
+		}
+		for _, dir := range []string{f.dst, filepath.Join(f.src, "in")} {
+			if err := os.RemoveAll(filepath.Join(dir, "dump")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.there {
+			put(t, f, "dump/velho", "x", 0)
+		}
+		_, out, _ := pullYes(t, env, f, "--json")
+		if w := fmt.Sprint(jsonOf(t, out)["warnings"]); strings.Count(w, "gitignore") != n || !strings.Contains(w, c.want) {
+			t.Errorf("%s: warnings: %s", name, w)
+		}
+	}
+}
+
+func TestPullGitUnansweredAfterBefore(t *testing.T) {
+	f, fk, env := pullFx(t, obj{"dump": obj{"path": "dump", "to": "in/dump", "hooks": remoteHooks("rb", "ra")}})
+	gitInit(t, f)
+	write(t, filepath.Join(f.src, ".git", "config"), "[")
+	fk.on = map[string]func(){"; rb": func() { put(t, f, "dump/x.sql", "dados", 0) }}
+	code, _, errs := pullYes(t, env, f)
+	if code != 0 || len(fk.cmds) != 2 || here(f, "in/dump/x.sql") != "dados" || strings.Count(errs, "aviso: não deu para conferir o .gitignore: ") != 1 {
+		t.Fatalf("código %d, comandos %q, stderr: %s", code, fk.cmds, errs)
+	}
+}
+
+// Um Ctrl-C durante a conferência não pode sair como aviso, e o pull não segue.
+func TestPullGitCheckCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var warns []string
+	p := &puller{cfg: &config.Config{Dir: t.TempDir()}, gitWarned: map[string]bool{}, warn: func(m ...string) { warns = append(warns, m...) }}
+	s := &pull.Source{Cfg: &config.PullSource{Name: "dump", To: "in"}, State: pull.StateOK, Items: []pull.Item{{Action: pull.Download}}}
+	if err := p.gitCheck(ctx, s); !errors.Is(err, context.Canceled) || len(warns) != 0 {
+		t.Fatalf("%v, avisos %q", err, warns)
 	}
 }
 
@@ -1544,5 +1676,147 @@ func TestPullSourceErrorScrubbed(t *testing.T) {
 		if last == "--yes" {
 			wantFailed(t, pullResult(t, out), "a source")
 		}
+	}
+}
+
+func TestPullRefusedAndLinksInPlan(t *testing.T) {
+	f, fk, env := pullFx(t, obj{"logs": obj{"path": "logs", "to": "in"}})
+	put(t, f, "logs/.git/x", "x", 0)
+	put(t, f, "logs/a", "x", 0)
+	_, out, _ := runHk(t, env, "pull", "local", "--dry-run", "-c", f.cfg)
+	wantAll(t, out, "(1 de 1)") // a pasta recusada não é um dos arquivos
+	_, out, _ = runHk(t, env, "pull", "local", "--dry-run", "--json", "-c", f.cfg)
+	if _, files, _ := pullPlan(t, out); files[0]["action"] != "refused" || files[0]["reason"] == nil {
+		t.Errorf("files: %v", files)
+	}
+	if err := os.RemoveAll(filepath.Join(f.dst, "logs", ".git")); err != nil { // o recusado também conta como "não vazia"
+		t.Fatal(err)
+	}
+	srv := &oddServer{fakeRunner: fk, list: func(string, []transport.Info) ([]transport.Info, error) {
+		return []transport.Info{{Path: "l", Symlink: true}}, nil
+	}}
+	if _, _, errs := runHk(t, srv.env(), "pull", "local", "--dry-run", "-c", f.cfg); strings.Contains(errs, "vazia") || !strings.Contains(errs, "pulado: logs/l\n") {
+		t.Errorf("só um link: %s", errs)
+	}
+}
+
+func TestPullKeepsFileEditedMeanwhile(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"logs": obj{"path": "logs", "to": "in/logs"}})
+	put(t, f, "logs/a.log", "servidor", 0)
+	srv := &oddServer{fakeRunner: fk, fetch: func(context.Context, string) error {
+		write(t, filepath.Join(f.src, "in/logs/a.log"), "meu")
+		return nil
+	}}
+	code, out, errs := pullYes(t, srv.env(), f, "--json")
+	wantFailed(t, pullResult(t, out), "logs/a.log conflict")
+	if code != 1 || here(f, "in/logs/a.log") != "meu" {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+// A origem a, ao baixar, vê surgir um link no destino da b: só o OpenDest da b o encontra.
+func TestPullDestLinkedMidway(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"a": obj{"path": "a", "to": "in/a"}, "b": obj{"path": "b", "to": "in/b", "hooks": remoteHooks("", "ra")}})
+	put(t, f, "a/1", "1", 0)
+	put(t, f, "b/1", "1", 0)
+	out := t.TempDir()
+	srv := &oddServer{fakeRunner: fk, fetch: func(_ context.Context, p string) error {
+		if p == "a/1" {
+			linkDir(t, out, filepath.Join(f.src, "in/b"))
+		}
+		return nil
+	}}
+	code, _, errs := pullYes(t, srv.env(), f)
+	if code != 1 || strings.Contains(errs, "escapes") {
+		t.Errorf("código %d, stderr: %s", code, errs)
+	}
+	wantAll(t, errs, "falha (source) b: o destino in/b passa por um link", pendingAfter("b", "remoto", "ra"))
+}
+
+func TestPullSubdirLinkedMidway(t *testing.T) {
+	f, fk, _ := pullFxWith(t, obj{"a": obj{"path": "a", "to": "in/a"}}, oneAtATime)
+	put(t, f, "a/1", "1", 0)
+	put(t, f, "a/sub/2", "1", 0)
+	out := t.TempDir()
+	srv := &oddServer{fakeRunner: fk, fetch: func(_ context.Context, p string) error {
+		if p == "a/1" {
+			linkDir(t, out, filepath.Join(f.src, "in/a/sub"))
+		}
+		return nil
+	}}
+	code, _, errs := pullYes(t, srv.env(), f)
+	if code != 1 || strings.Contains(errs, "escapes") || !strings.Contains(errs, "falha (download) a/sub/2: o destino in/a passa por um link") {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+}
+
+func TestPullLostAfterBefore(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"a": obj{"path": "a", "to": "in/a", "hooks": remoteHooks("rb", "ra")}, "b": obj{"path": "b", "to": "in/b"}})
+	put(t, f, "a/1", "1", 0)
+	put(t, f, "b/1", "1", 0)
+	srv := &oddServer{fakeRunner: fk, follow: func(string) error {
+		if len(fk.cmds) > 0 {
+			return transport.Lost(errors.New("cabo fora"))
+		}
+		return nil
+	}}
+	code, out, errs := pullYes(t, srv.env(), f)
+	if code != 1 || len(srv.fetched) != 0 {
+		t.Fatalf("código %d, baixou %q\n%s\n%s", code, srv.fetched, out, errs)
+	}
+	wantAll(t, errs, "erro: ", "cabo fora", pendingAfter("a", "remoto", "ra"))
+}
+
+func TestPullRefusedSkipsHooks(t *testing.T) {
+	f, fk, env := pullFx(t, obj{"dump": obj{"path": "dump", "to": "in/dump", "hooks": remoteHooks("rb", "ra")}})
+	put(t, f, "dump/HEAD", "x", 0)
+	put(t, f, "dump/y", "x", 0)
+	code, _, errs := pullYes(t, env, f)
+	if code != 1 || len(fk.cmds) != 0 || here(f, "in/dump/y") != "<ausente>" {
+		t.Fatalf("código %d, comandos %q, stderr: %s", code, fk.cmds, errs)
+	}
+}
+
+func TestPullGrewSkipsLocalAfter(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"d": obj{"path": "d", "to": "in/d", "hooks": obj{"local": obj{"after": []string{"echo la>la.txt"}}}}})
+	put(t, f, "d/x", "x", 0)
+	srv := &oddServer{fakeRunner: fk, fetch: func(context.Context, string) error { put(t, f, "d/x", "xyz", 1); return nil }}
+	if code, _, errs := pullYes(t, srv.env(), f); code != 1 || here(f, "la.txt") != "<ausente>" {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+}
+
+// O after daqui pode mover o destino: o pull já não o segura aberto.
+func TestPullLocalAfterMovesDest(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("só o Windows prende uma pasta aberta")
+	}
+	f, _, env := pullFx(t, obj{"d": obj{"path": "d", "to": "in/d", "hooks": obj{"local": obj{"after": []string{`move in fora`}}}}})
+	put(t, f, "d/x", "x", 0)
+	code, out, errs := pullYes(t, env, f)
+	if code != 0 || here(f, "fora/d/x") != "x" {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+func TestPullFileErrorScrubbed(t *testing.T) {
+	t.Setenv("X", "segredo")
+	f, fk, _ := pullFx(t, obj{"a": obj{"path": "a", "to": "in/a", "hooks": obj{"local": obj{"after": []string{"echo ${X}"}}}}})
+	put(t, f, "a/1", "x", 0)
+	srv := &oddServer{fakeRunner: fk, fetch: func(context.Context, string) error { return errors.New("negado segredo") }}
+	for _, args := range [][]string{{"--json"}, nil} {
+		if _, out, errs := pullYes(t, srv.env(), f, args...); strings.Contains(out+errs, "segredo") || !strings.Contains(errs, "negado ***") {
+			t.Fatalf("%q:\n%s\n%s", args, out, errs)
+		}
+	}
+}
+
+// O verify também trafega o arquivo inteiro.
+func TestPullVerifyAsks(t *testing.T) {
+	f, _, env := pullFx(t, obj{"a": obj{"path": "a", "to": "in/a"}})
+	put(t, f, "a/1", "x", 0)
+	write(t, filepath.Join(f.src, "in/a/1"), "x")
+	if code, _, errs := runHk(t, env, "pull", "local", "-c", f.cfg); code != 1 || !strings.Contains(errs, "precisa de --yes") {
+		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
 }
