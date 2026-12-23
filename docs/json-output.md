@@ -47,7 +47,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |
 | `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets |
 | `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan`, `push` and `pull` when the command succeeded, by `plan`, `push`, `pull` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
-| `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a `push` or `pull` finished with failed items (see [Exit codes](#exit-codes)). Secrets are replaced by `***` |
+| `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a `push` or `pull` finished with failed items. A `pull` also exits 1 without it when an `after` did not run (only `warnings` says so, and `result.failed` may be empty) and, with `--dry-run`, when a source is in `error` (see `plan.sources[].error`). See [Exit codes](#exit-codes). Secrets are replaced by `***` |
 | `version` | string, optional | Only for `version --check`: the running version |
 
 Treat unknown fields as additions; do not fail on them.
@@ -150,8 +150,8 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 |---|---|---|
 | `downloaded` | object[] | `{ "source", "path", "local", "bytes" }`, `local` relative to the folder of `deployer.json`. `"grew": true` when the file grew during the copy: it holds the listed size, and the next `pull` fetches it again |
 | `verified` | object[] | Same shape: files that were already identical here and were only recorded |
-| `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict`, `refused`, `download` or `source` |
-| `hooks` | object[] | Like `result.hooks` of `push`, plus `source` |
+| `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict` (changed on this machine), `refused` (name that cannot be written here), `download` (the file did not come, or grew in a source with `after`) or `source` (the whole source: missing or unreadable, a failed hook, a destination that cannot be used or that `push` would send back, something found after `before`) |
+| `hooks` | object[] | Like `result.hooks` of `push`, plus `source`. Unlike `push`, a hook that fails does not set `error`: it is a `source` item in `failed` |
 
 All lists are always present.
 
@@ -183,7 +183,7 @@ Besides the ones shared with `push`, `warnings` may hold: an empty source (`vazi
 | Code | Meaning | `error` |
 |---|---|---|
 | 0 | Success | absent |
-| 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a `push` or `pull` in which some items failed (see [`pull`](#pull)) | present, except when the only problem is failed items |
+| 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a `push` or `pull` in which some items failed (see [`pull`](#pull)) | present, except when the only problem is failed items or, in `pull`, an `after` that did not run (see `warnings`) or, with `--dry-run`, a source in `error` (see `plan.sources[].error`) |
 | 2 | Configuration or usage error: invalid `deployer.json`, unknown target or `pull` source, bad flag, untrusted config, `--mirror` refused because the state folder's position is unknown, or a `pull` destination that `push` would send back | present |
 | 3 | The target is in use: another push holds its lock. The message says who and since when. In `pull`, only when a requested source has remote hooks, and never with `--dry-run` | present |
 

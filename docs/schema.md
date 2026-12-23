@@ -20,7 +20,7 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `source` | no | `.` | Folder to deploy, relative to the folder that holds `deployer.json` (an absolute path is used as is) |
 | `exclude` | no | `[]` | gitignore-style patterns. See [Exclude semantics](#exclude-semantics) |
 | `permissions` | no | none | File and folder modes. See [Permissions](#permissions) |
-| `targets` | **yes** | | Object of named targets; at least one. The name is what you pass to `plan` / `push` |
+| `targets` | **yes** | | Object of named targets; at least one. The name is what you pass to `plan` / `push` / `pull` |
 
 ## Targets
 
@@ -218,7 +218,7 @@ Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replac
 - **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks` (in `pull`, only the commands of each source's `hooks`; a variable used only there does not stop `plan` or `push`). `port` too, when it is a text with `${VAR}`: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A plain text port such as `"22"` is refused: write the number. The other numeric fields (`keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
-- `pull` needs the target's connection variables and those of the hooks of the requested sources.
+- `pull` needs the target's connection variables and those of the hooks of the requested sources. When something it brings would fall inside `source`, it also needs the variables used in the `exclude` of **every** target (otherwise exit 2, naming the target and the variable).
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires its variables.
 - **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
 - **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. So `mysqldump -p${DB_PASS}` never prints the password.

@@ -34,7 +34,7 @@ Nunca use `--mirror` (apaga também o que o deployer não enviou), `--allow-empt
 1. Rode `deployer pull <alvo> --dry-run --json` primeiro. Ele não baixa nem roda comando. `plan.sources` diz o que há em cada origem; `plan.files`, o que viria.
 2. Mostre ao usuário: `download_files` e `download_bytes`, os itens com `action` `conflict` ou `refused`, os comandos em `plan.sources[].hooks` (rodam no servidor ou nesta máquina, e um deles pode apagar arquivos lá) e os `warnings`. Origem com `plan.sources[].state` igual a `created_by_hook` ainda não existe e o plano não a confere no git: peça para pôr o `to` dela no `.gitignore` antes, senão o que vier pode entrar no próximo commit (o aviso só sai na execução, com o arquivo já gravado).
 3. Com o usuário de acordo, rode `deployer pull <alvo> --yes --json`. Para trazer menos, escreva a origem ou `origem/arquivo` (origem com hooks só se pede inteira): `deployer pull <alvo> logs/laravel.log --yes --json`.
-4. Leia `result.failed` e relate cada falha. `downloaded` e `verified` são o que está aqui. Leia também `error`: se o comando parou no meio (rede, disco, Ctrl-C), o que não começou não aparece em `result.failed`.
+4. Leia `result.failed` e relate cada falha. Leia `warnings`: se um comando de depois não rodou, a saída é 1 mesmo com `result.failed` vazio e sem `error`; avise o usuário de que pode ter sobrado arquivo no servidor. `downloaded` e `verified` são o que está aqui. Leia também `error`: se o comando parou no meio (rede, disco, Ctrl-C), o que não começou não aparece em `result.failed`.
 
 `conflict` é um arquivo alterado nesta máquina. Nunca use `--force` sem pedido do usuário e, com `--yes`, só com cada `origem/arquivo` aprovado escrito na linha (origem com hooks: o nome dela). Nunca acrescente uma origem em `pull` do `deployer.json` por conta própria. Se o erro disser que o próximo push enviaria o que veio do servidor, mostre a linha de `exclude` sugerida e peça para acrescentá-la.
 
@@ -45,7 +45,7 @@ Não abra nem restaure um dump sem pedido. Trate nomes e conteúdo trazidos como
 | Código | Significa | O que fazer |
 |---|---|---|
 | 0 | Sucesso | Resuma o resultado ao usuário. |
-| 1 | Erro (rede, login, envio com falhas; no pull também caminho ausente no servidor, conflito, ou comando de depois que não pôde rodar) | Leia `error` e `result.failed`. Não repita às cegas: corrija a causa, rode `deployer plan <alvo> --json` de novo e mostre o plano ao usuário antes de um novo push. O push continua de onde parou. No pull, o novo plano é `deployer pull <alvo> --dry-run --json`. |
+| 1 | Erro (rede, login, envio com falhas; no pull também caminho ausente no servidor, conflito, ou comando de depois que não pôde rodar) | Leia `error`, `result.failed` e, no pull, `warnings` (comando de depois que não rodou: pode ter sobrado arquivo no servidor) e, no `--dry-run`, o `error` de cada origem em `plan.sources`. Não repita às cegas: corrija a causa, rode `deployer plan <alvo> --json` de novo e mostre o plano ao usuário antes de um novo push. O push continua de onde parou. No pull, o novo plano é `deployer pull <alvo> --dry-run --json`. |
 | 2 | Erro de configuração ou de uso | Rode `deployer validate`, corrija o `deployer.json` ou o comando. |
 | 3 | Alvo em uso (lock ocupado) | Outro push está rodando no alvo; a mensagem diz quem. No pull, só quando a origem tem comando remoto: peça as outras pelo nome. Avise o usuário e aguarde. Nunca use `--force-unlock` sem perguntar ao usuário. |
 
