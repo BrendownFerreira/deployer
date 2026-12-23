@@ -110,6 +110,9 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 		}
 		return nil
 	})
+	if err == nil {
+		_, err = os.Lstat(base) // a origem inteira pode ter sumido no meio: parcial não é sucesso
+	}
 	return out, err
 }
 

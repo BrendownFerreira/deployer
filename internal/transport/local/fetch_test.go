@@ -151,6 +151,24 @@ func TestListSkipsVanished(t *testing.T) {
 	}
 }
 
+// A origem que some no meio não pode sair como listagem parcial e sem erro.
+func TestListRootVanishes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "o")
+	os.MkdirAll(filepath.Join(dir, "a"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "b"), 0o755)
+	is, err := New(1).List(context.Background(), dir, func(rel string, _ bool) bool {
+		if rel == "a" {
+			if err := os.Rename(dir, dir+"x"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false
+	})
+	if err == nil {
+		t.Fatalf("List = %+v sem erro", is)
+	}
+}
+
 func TestFetchFollowsFileLink(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "ultimo")
