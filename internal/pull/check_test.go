@@ -262,3 +262,47 @@ func TestNotIgnored(t *testing.T) {
 	t.Setenv("PATH", "")
 	check("sem git", rels, nil)
 }
+
+// O repositório em que o próprio git se recusa a responder ainda é um repositório.
+func TestNotIgnoredBrokenRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sem git")
+	}
+	dir := t.TempDir()
+	if o, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatal(string(o))
+	}
+	sub := filepath.Join(dir, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := func(name, dir string) {
+		t.Helper()
+		if got, err := NotIgnored(bg, dir, []string{"x"}); got != nil || err == nil || strings.Contains(err.Error(), "fatal") {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+	}
+	t.Run("outro dono", func(t *testing.T) {
+		none := filepath.Join(t.TempDir(), "vazio")
+		write(t, none, "")
+		t.Setenv("GIT_CONFIG_GLOBAL", none)
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+		wantErr("outro dono", dir)
+		wantErr("outro dono, numa subpasta", sub)
+	})
+	write(t, filepath.Join(dir, ".git", "config"), "[")
+	wantErr("config inválido", dir)
+	short := filepath.Join(t.TempDir(), "atalho")
+	link(t, sub, short)
+	wantErr("por um link", short)
+
+	file := t.TempDir() // .git arquivo, de um worktree ou submódulo cuja pasta sumiu
+	write(t, filepath.Join(file, ".git"), "gitdir: nao-existe")
+	wantErr(".git arquivo", file)
+
+	t.Setenv("PATH", "")
+	if got, err := NotIgnored(bg, dir, []string{"x"}); got != nil || err != nil {
+		t.Errorf("sem git: %q, %v", got, err)
+	}
+}

@@ -177,6 +177,45 @@ func TestGetVerify(t *testing.T) {
 	x.noTemp(t)
 }
 
+// O local que sumiu durante a cópia e voltou antes do rename não foi comparado: fica como está, ainda que
+// pareça o mesmo. A volta tem de cair entre a comparação e o rename; o laço repete até acertar essa janela.
+func TestGetVerifyKeepsFileThatCameBack(t *testing.T) {
+	x := destFixture(t)
+	p, away := filepath.Join(x.proj, "in", "f"), filepath.Join(x.proj, "fora")
+	end := time.Now().Add(20 * time.Second)
+	for n := 0; time.Now().Before(end); n++ {
+		write(t, p, "meu!")
+		it := x.item(t, "f", Verify)
+		wait, back := time.Duration(n%400)*5*time.Microsecond, make(chan bool)
+		tr := during{Transport: x.tr, act: func() {
+			if err := os.Rename(p, away); err != nil {
+				t.Error(err)
+			}
+			go func() {
+				for s := time.Now(); time.Since(s) < wait; {
+					runtime.Gosched()
+				}
+				if _, err := os.Lstat(p); err == nil { // o baixado já chegou
+					back <- false
+					return
+				}
+				back <- os.Rename(away, p) == nil
+			}()
+		}}
+		_, err := x.d.Get(bg, tr, x.from, "f", it)
+		if <-back && errors.Is(err, ErrLocalChanged) {
+			if got := read(t, p); got != "meu!" {
+				t.Fatalf("mexeu no que voltou: %q", got)
+			}
+			x.noTemp(t)
+			return
+		}
+		os.Remove(p)
+		os.Remove(away)
+	}
+	t.Fatal("o arquivo que voltou nunca foi preservado")
+}
+
 func TestGetFailureLeavesNothing(t *testing.T) {
 	x := destFixture(t)
 	for _, want := range []error{transport.ErrSink, transport.ErrShort} {

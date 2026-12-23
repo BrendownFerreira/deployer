@@ -96,6 +96,7 @@ func (d *Dest) Get(ctx context.Context, t transport.Transport, from, name string
 		g.Same, err = d.equal(tmp, l)
 		switch {
 		case errors.Is(err, fs.ErrNotExist): // o local sumiu durante a cópia: não há o que perder
+			it.Local = nil // o que voltar antes do rename não foi comparado
 		case err != nil:
 			return g, err
 		case g.Same:

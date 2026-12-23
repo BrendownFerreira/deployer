@@ -26,8 +26,9 @@ func hfsName(s string) string {
 }
 
 // tooLong: o limite de um segmento; acima dele o Look erraria e a origem inteira cairia.
-func tooLong(seg string) bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+// O do macOS depende do disco (255 UTF-16 no HFS+, talvez 255 bytes no APFS): vale o de bytes, que nunca é o maior.
+func tooLong(goos, seg string) bool {
+	if goos == "windows" {
 		return len(utf16.Encode([]rune(seg))) > 255
 	}
 	return len(seg) > 255
@@ -40,7 +41,7 @@ func Refuse(rel string) string {
 		switch {
 		case strings.EqualFold(bare, ".git") || gitShort.MatchString(bare):
 			return "nome reservado do git"
-		case tooLong(seg):
+		case tooLong(runtime.GOOS, seg):
 			return "nome comprido demais para este sistema"
 		case strings.EqualFold(bare, "HEAD"):
 			return "com um arquivo HEAD, o git trataria a pasta como repositório"

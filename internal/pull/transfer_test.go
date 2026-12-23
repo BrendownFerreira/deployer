@@ -246,7 +246,7 @@ func TestTransferDropsInterrupted(t *testing.T) {
 	}
 }
 
-// drop é uma queda cujo primeiro errors.Is espera os outros: todos passam juntos por onde a parada é decidida.
+// drop é uma queda cujo errors.Is passa por meet, para os workers chegarem juntos aonde a parada é decidida.
 type drop struct{ meet func() }
 
 func (d *drop) Error() string { return "caiu" }
@@ -259,9 +259,16 @@ func TestTransferSameDropIsOneFailure(t *testing.T) {
 	x := xfer(t, "a", "b")
 	var both sync.WaitGroup
 	both.Add(2)
+	var n atomic.Int32
+	// o mesmo valor nos dois, como o de transport.Lost sobre uma causa só
+	same := &drop{func() {
+		if n.Add(1) <= 2 {
+			both.Done()
+			both.Wait()
+		}
+	}}
 	for _, rel := range []string{"a", "b"} {
-		err := &drop{sync.OnceFunc(func() { both.Done(); both.Wait() })}
-		x.tr.hook[rel] = func(context.Context) (bool, error) { return false, err }
+		x.tr.hook[rel] = func(context.Context) (bool, error) { return false, same }
 	}
 	out, err := x.run(bg, 2)
 	if !errors.Is(err, transport.ErrLost) || len(out) != 1 || !errors.Is(out[0].Err, transport.ErrLost) {

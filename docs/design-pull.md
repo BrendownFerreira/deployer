@@ -170,7 +170,7 @@ O servidor vira **entrada não confiável** para esta máquina.
 - segmento `.git`, e os nomes curtos que o Windows dá a ele: todo segmento que começa com `gi` e tem `~` seguido de dígito (`GIT~2`, `GI2837~1`). Para esta comparação e a do `HEAD`, saem antes do segmento os pontos que o HFS+ ignora (U+200C–U+200F, U+202A–U+202E, U+206A–U+206F, U+FEFF), em todos os sistemas: `.g<U+200C>it` é `.git`;
 - segmento `HEAD`: com ele, o git trata a pasta baixada como repositório e executa o `config` que veio dela, num simples `git status`;
 - segmento terminado em ponto ou espaço (no Windows);
-- segmento comprido demais para o sistema: mais de 255 unidades UTF-16 no Windows e no macOS, mais de 255 bytes nos outros;
+- segmento comprido demais para o sistema: mais de 255 unidades UTF-16 no Windows, mais de 255 bytes nos outros. No macOS o limite real depende do disco e não foi medido no APFS; o de bytes é o mais restrito e serve a todos: um nome recusado a mais custa menos que a origem inteira cair;
 - dois nomes que só diferem em maiúsculas ou nos pontos que o HFS+ ignora.
 
 Tamanho impossível na listagem (negativo, ou acima do que cabe em 63 bits) também é recusado, e fica fora dos totais.
@@ -188,7 +188,7 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`. A linha sugerida sai sem `/` no fim, porque ainda não se sabe se ele será arquivo ou pasta. Se `to` é o próprio `source`, é erro: não há linha que o exclua.
 - O push também passa a ignorar `*.deployer-tmp` na origem.
 
-**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado ou fora de um repositório, silêncio; dentro de um e sem resposta do git (`git rev-parse --is-inside-work-tree` diz onde se está), aviso de que não deu para conferir. O pull segue: é aviso, não bloqueio.
+**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado, ou sem um `.git` (pasta ou arquivo) da pasta do `deployer.json` para cima, silêncio. Nos outros casos em que o git não responde, aviso de que não deu para conferir. Quem procura o `.git` é o deployer, e não o `git rev-parse`, que com a pasta de outro dono (sem `safe.directory`) ou com o `.git/config` inválido falha como se não houvesse repositório. O pull segue: é aviso, não bloqueio.
 
 **Links e arquivos especiais** dentro da origem são pulados com aviso. Origem que é link quebrado é erro, não "vazia".
 

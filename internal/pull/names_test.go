@@ -20,11 +20,11 @@ func TestRefuse(t *testing.T) {
 		bad = append(bad, "x.", "x ", ".git ", ".git.", "a./b", "a:b", `a\b`, "NUL", ".git::$INDEX_ALLOCATION",
 			"a<b", "a>b", `a"b`, "a|b", "a?b", "a*b", "a\nb", "a\x1fb/c")
 	}
-	// Limite por segmento: 255 unidades UTF-16 no Windows e no macOS, 255 bytes nos outros.
+	// Limite por segmento: 255 unidades UTF-16 no Windows, 255 bytes nos outros.
 	r := strings.Repeat
 	long := []string{r("a", 256), "x/" + r("a", 256) + "/y"}
 	good = append(good, r("a", 255), r("a", 255)+"/"+r("a", 255))
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		good = append(good, r("ç", 255), r("\U0001F600", 127)+"a")
 		long = append(long, r("ç", 256), r("\U0001F600", 128))
 	} else {
@@ -44,6 +44,29 @@ func TestRefuse(t *testing.T) {
 	for _, n := range good {
 		if why := Refuse(n); why != "" {
 			t.Errorf("%q recusado: %s", n, why)
+		}
+	}
+}
+
+// O limite de cada sistema, conferido em todos: o macOS aceita só o que cabe nas duas contas.
+func TestTooLong(t *testing.T) {
+	r := strings.Repeat
+	for _, c := range []struct {
+		seg                    string
+		windows, darwin, linux bool
+	}{
+		{r("a", 255), false, false, false},
+		{r("a", 256), true, true, true},
+		{r("ç", 127) + "a", false, false, false},
+		{r("ç", 128), false, true, true},
+		{r("ç", 256), true, true, true},
+		{r("\U0001F600", 64), false, true, true},
+		{r("\U0001F600", 128), true, true, true},
+	} {
+		for goos, want := range map[string]bool{"windows": c.windows, "darwin": c.darwin, "linux": c.linux} {
+			if got := tooLong(goos, c.seg); got != want {
+				t.Errorf("%s, %d bytes: %v", goos, len(c.seg), got)
+			}
 		}
 	}
 }

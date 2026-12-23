@@ -52,25 +52,20 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 }
 
 // NotIgnored devolve os caminhos de rels (relativos a dir) que o git não ignora.
-// Sem git ou fora de um repositório é nil, nil; dentro de um, falha do git é erro.
+// Sem git instalado, ou sem .git de dir para cima, é nil, nil; fora isso, falha do git é erro.
 func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error) {
-	git := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		return cmd
-	}
-	cmd := git("check-ignore", "-z", "--stdin")
+	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
+	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()
 	if ctx.Err() != nil { // no Windows o git morto pelo cancelamento sai com 1, como "nenhum ignorado"
 		return nil, ctx.Err()
 	}
 	if ee := (*exec.ExitError)(nil); err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nenhum ignorado
-		inside, e := git("rev-parse", "--is-inside-work-tree").Output()
-		if ctx.Err() == nil && e == nil && strings.TrimSpace(string(inside)) == "true" {
-			return nil, errors.New("o git não respondeu ao check-ignore")
+		if errors.Is(err, exec.ErrNotFound) || !inRepo(dir) {
+			return nil, nil
 		}
-		return nil, ctx.Err()
+		return nil, errors.New("o git não respondeu ao check-ignore")
 	}
 	ignored := map[string]bool{}
 	for _, r := range strings.Split(string(out), "\x00") {
@@ -83,6 +78,19 @@ func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error
 		}
 	}
 	return left, nil
+}
+
+// inRepo procura o .git, pasta ou arquivo, de dir para cima. Não pergunta ao git: com outro dono ou config
+// inválido, ele falha como se não houvesse repositório.
+func inRepo(dir string) bool {
+	for d := paths.Real(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
 }
 
 // PushExclude é o que o push de um alvo deixa de fora: só o exclude escrito no config e os fixos.
