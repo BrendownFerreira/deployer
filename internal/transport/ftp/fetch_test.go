@@ -249,6 +249,7 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
+	var busy atomic.Bool // at "421": só o primeiro MLST é recusado
 	serve := func(c net.Conn, first bool) {
 		defer c.Close()
 		data, err := net.Listen("tcp", "127.0.0.1:0")
@@ -291,6 +292,10 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 				d.Close()
 				reply("226", "226 ok")
 			case "MLST":
+				if at == "421" && busy.CompareAndSwap(false, true) {
+					reply("", "421 muitas conexoes")
+					continue
+				}
 				reply(cmd, "250-x\r\n type=file;size=10;modify=20260101000000; /a\r\n250 fim")
 			case "TYPE":
 				reply("", "200 ok")
@@ -463,6 +468,97 @@ func TestFetchRepeats421(t *testing.T) {
 			t.Fatal("conteúdo errado")
 		}
 	}
+}
+
+// O 421 na consulta final, depois dos dados, também repete.
+func TestFetchRepeats421AtFinalStat(t *testing.T) {
+	fastRetry(t)
+	s := &testSrv{port: frozen(t, "421", nil)}
+	tr := dial(t, s, "none").(*client)
+	d := &countSink{File: sink(t)}
+	want := transport.Info{Size: 10, HasMTime: true, MTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if _, err := tr.Fetch(bg, "/a", want, d); err != nil || d.tries != 2 {
+		t.Fatalf("err = %v em %d tentativas, quero nil em 2", err, d.tries)
+	}
+}
+
+// Sem MLST, o arquivo que sumiu vem da listagem sem resposta 550: não é o servidor que caiu.
+func TestFetchGoneWithoutMLSTIsNotLost(t *testing.T) {
+	fastRetry(t)
+	s := startServer(t, srvCfg{noMLST: true})
+	seed(t, s, 10)
+	tr := dial(t, s, "none").(*client)
+	dials := 0
+	onDataDial(t, s, func(_ context.Context, open func() (net.Conn, error)) (net.Conn, error) {
+		if dials++; dials > maxTries { // a consulta final
+			if err := os.Remove(filepath.Join(s.dir, "a")); err != nil {
+				t.Error(err)
+			}
+			return open()
+		}
+		c, err := open()
+		return resetConn{c}, err
+	})
+	var op *net.OpError
+	if _, err := tr.Fetch(bg, "/a", transport.Info{Size: 10}, sink(t)); !errors.As(err, &op) || errors.Is(err, transport.ErrLost) || dials != maxTries+1 {
+		t.Fatalf("err = %v em %d conexões de dados, quero o erro da rede, sem ErrLost", err, dials)
+	}
+}
+
+// replyConn mostra a seen cada resposta que o cliente lê.
+type replyConn struct {
+	net.Conn
+	seen func([]byte)
+}
+
+func (c replyConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.seen(b[:n])
+	return n, err
+}
+
+// O Ctrl-C que chega junto com a resposta não entrega como boa uma conexão já fechada.
+func TestCancelWithReplyDeliversNoConn(t *testing.T) {
+	var code string
+	var cancel context.CancelFunc
+	real := netDial
+	t.Cleanup(func() { netDial = real })
+	netDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := real(ctx, network, addr)
+		return replyConn{c, func(b []byte) {
+			if code != "" && bytes.HasPrefix(b, []byte(code)) {
+				cancel()
+			}
+		}}, err
+	}
+	tr := dial(t, startServer(t, srvCfg{}), "none").(*client)
+
+	var ctx context.Context
+	ctx, cancel = context.WithCancel(bg)
+	code = "230" // fim do PASS
+	if sc, err := tr.pool.dial(ctx); sc != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("dial = %v, %v; quero nenhuma conexão e context.Canceled", sc, err)
+	}
+	cancel()
+
+	code = ""
+	a, err := tr.pool.get(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tr.pool.get(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.pool.put(a, nil) // fresca: não pode ser entregue depois do cancelamento
+	tr.pool.put(b, nil)
+	b.last = time.Time{}
+	ctx, cancel = context.WithCancel(bg)
+	code = "200" // resposta do NOOP
+	if cn, err := tr.pool.get(ctx); cn != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("get = %v, %v; quero nenhuma conexão e context.Canceled", cn, err)
+	}
+	cancel()
 }
 
 func TestFetchAttempts(t *testing.T) {

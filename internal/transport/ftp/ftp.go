@@ -424,7 +424,7 @@ func (c *client) Fetch(ctx context.Context, p string, want transport.Info, dst t
 				switch {
 				case ctx.Err() != nil:
 					return false, ctx.Err()
-				case broken(serr):
+				case broken(serr) && !errors.Is(serr, fs.ErrNotExist): // sem MLST o sumido vem sem resposta do servidor
 					return false, transport.Lost(err)
 				}
 				return false, err
