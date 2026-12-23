@@ -120,6 +120,14 @@ func (s *Source) read(ctx context.Context, p Params) error {
 		if err != nil {
 			return err
 		}
+		// só o local tem: o que ele lista pode estar atrasado, e latest ordena pela data
+		if r, ok := p.T.(interface {
+			Refresh(ctx context.Context, root string, infos []transport.Info) ([]transport.Info, error)
+		}); ok {
+			if list, err = r.Refresh(ctx, full, list); err != nil {
+				return err
+			}
+		}
 	}
 	for _, i := range refused {
 		list = append(list, i)

@@ -575,3 +575,54 @@ func TestReadWritesNothing(t *testing.T) {
 		t.Fatal(e, err)
 	}
 }
+
+// O que está aberto noutro programa vale como está agora, também para o latest, e só se consulta o que o exclude deixou.
+func TestReadSeesOpenFile(t *testing.T) {
+	f := srv(t)
+	for i, n := range []string{"a", "b", "c.tmp"} {
+		f.put(t, n, i+1)
+	}
+	w, err := os.OpenFile(filepath.Join(f.root, "src", "a"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.WriteString("def"); err != nil {
+		t.Fatal(err)
+	}
+	s := read1(t, f.asks(), db(latest(1), exclude("*.tmp")))
+	if want(t, s, "a"); s.Items[0].Remote.Size != 6 || s.AvailBytes != 9 {
+		t.Fatalf("%+v, %d bytes", s.Items[0].Remote, s.AvailBytes)
+	}
+}
+
+// refresher é um transporte que consulta de novo o que listou.
+type refresher struct {
+	transport.Transport
+	do func([]transport.Info) ([]transport.Info, error)
+}
+
+func (r refresher) Refresh(_ context.Context, _ string, in []transport.Info) ([]transport.Info, error) {
+	return r.do(in)
+}
+
+func TestReadRefreshes(t *testing.T) {
+	f := srv(t)
+	for _, n := range []string{"a", "b", "c.tmp"} {
+		f.put(t, n, 1)
+	}
+	p, asked := f.asks(), []string{}
+	p.T = refresher{p.T, func(in []transport.Info) ([]transport.Info, error) {
+		for _, i := range in {
+			asked = append(asked, i.Path)
+		}
+		return in[1:], nil // "a" sumiu
+	}}
+	if s := read1(t, p, db(exclude("*.tmp"))); !slices.Equal(asked, []string{"a", "b"}) || !slices.Equal(relsOf(s), []string{"b"}) || s.AvailFiles != 1 {
+		t.Fatalf("consultou %q, itens %q", asked, relsOf(s))
+	}
+	p.T = refresher{f.asks().T, func([]transport.Info) ([]transport.Info, error) { return nil, os.ErrPermission }}
+	if s := Read(bg, p, db()); s.State != StateError || !errors.Is(s.Err, os.ErrPermission) {
+		t.Fatal(s.State, s.Err)
+	}
+}

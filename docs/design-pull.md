@@ -215,7 +215,7 @@ O erro de cópia interrompida é próprio do `pull`, nunca `io.EOF` nem `io.ErrU
 - **Em paralelo**, com o `concurrency` do alvo.
 - **Queda de rede.** A repetição mora dentro do transporte, num método novo que copia para um destino zerado a cada tentativa, até 3 vezes, sem outro laço por fora. No SFTP é o `do` de hoje. No FTP, a queda descarta também as conexões ociosas do pool, e há uma pausa crescente entre as tentativas. Esgotadas, volta um erro exportado de queda de rede, que para o comando (§6).
 - **Ctrl-C solta a leitura presa na hora:** no SFTP o cancelamento fecha a conexão SSH; no FTP a leitura interrompida encerra a conexão de controle antes de fechar a de dados. Assim o registro é gravado e o temporário apagado sem um segundo Ctrl-C.
-- **Alvo `local`:** a listagem consulta cada arquivo com `os.Lstat`, em vez dos dados da pasta, que no Windows ficam atrasados.
+- **Alvo `local`:** no Windows, os dados que vêm com a leitura da pasta ficam atrasados enquanto outro programa mantém o arquivo aberto. O `pull` consulta de novo, com `os.Lstat` e em paralelo (`concurrency`), o que passou pelo `exclude`, antes de `latest`; o que sumiu no meio sai da lista. A listagem do `plan` e do `push` não faz isso: num destino em rede seria uma ida ao servidor por arquivo (20 mil arquivos por `//localhost`: 7,1 s contra 0,4 s).
 
 ## 11. Saída
 
@@ -278,7 +278,7 @@ A `description` passa a incluir "ou trazer de lá backups, logs e uploads", sen�
 
 ## 13. Compatibilidade e outros documentos
 
-- Configs sem `pull` não mudam em nada.
+- Configs sem `pull` seguem válidas sem mudança, e a listagem do destino em `plan` e `push` custa o mesmo de antes. O que muda no `push` está no CHANGELOG: os temporários do deployer ignorados na origem e, no Windows, a junction no destino e o nome terminado em ponto ou espaço.
 - A v0.2.0 e anteriores recusam o arquivo inteiro com a chave nova, também no `push` (saída 2). O dono quer assim: a recusa empurra a atualização. Da próxima versão em diante, o erro manda atualizar, com o link.
 - A forma de `plan` e `result` depende de `command`. O `json-output.md` ganha uma seção `pull` e corrige as frases que hoje valem só para `plan` e `push`.
 - Emendar `design-trust.md` (§4.1, §4.3, §4.4: alvo com `pull` é sensível e o comando exige confiança), `design-hooks.md` (§4.1, §4.3: hooks também por origem) e `design.md`.

@@ -2,13 +2,18 @@ package local
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 // A origem pode ser um link de pasta: Follow diz que é pasta, e o List a percorre.
@@ -47,8 +52,22 @@ func TestFollowAndListLinkedDir(t *testing.T) {
 	}
 }
 
+// refreshed lista dir e consulta cada entrada, como faz o pull.
+func refreshed(t *testing.T, dir string, prune func(string, bool) bool) []transport.Info {
+	t.Helper()
+	tr := New(4).(*local)
+	is, err := tr.List(context.Background(), dir, prune)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is, err = tr.Refresh(context.Background(), dir, is); err != nil {
+		t.Fatal(err)
+	}
+	return is
+}
+
 // No Windows os dados da pasta atrasam enquanto outro programa mantém o arquivo aberto.
-func TestListSeesOpenFileSize(t *testing.T) {
+func TestRefreshSeesOpenFileSize(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "f")
 	os.WriteFile(p, nil, 0o644)
@@ -58,9 +77,40 @@ func TestListSeesOpenFileSize(t *testing.T) {
 	}
 	defer f.Close()
 	f.WriteString("123")
-	is, err := New(1).List(context.Background(), dir, nil)
-	if err != nil || len(is) != 1 || is[0].Size != 3 {
-		t.Fatalf("List = %+v, %v", is, err)
+	if is := refreshed(t, dir, nil); len(is) != 1 || is[0].Path != "f" || is[0].Size != 3 {
+		t.Fatalf("Refresh = %+v", is)
+	}
+}
+
+// A ordem fica, a pasta continua pasta, e a consulta interrompida é erro, e não uma lista menor.
+func TestRefreshKeepsList(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "o")
+	for i := range 50 {
+		os.MkdirAll(filepath.Join(dir, fmt.Sprintf("d%02d", i)), 0o755)
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("d%02d", i), "f"), []byte("12"), 0o644)
+	}
+	tr := New(4).(*local)
+	is, err := tr.List(context.Background(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := func(a, b transport.Info) bool { return a.Path == b.Path && a.Dir == b.Dir && a.Size == b.Size }
+	if got := refreshed(t, dir, nil); len(got) != 100 || !slices.EqualFunc(got, is, same) {
+		t.Fatalf("Refresh mudou a lista: %d entradas", len(got))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := tr.Refresh(ctx, dir, slices.Clone(is)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelado: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		return // ali o List já consultou cada um, e o Refresh não faz nada
+	}
+	if got, err := tr.Refresh(context.Background(), dir, is); err == nil {
+		t.Fatalf("a origem sumiu: %+v sem erro", got)
 	}
 }
 
@@ -120,7 +170,7 @@ func TestListTrailingDotAndSpace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	is, err := New(1).List(context.Background(), dir, nil)
+	is := refreshed(t, dir, nil)
 	got := map[string]int64{}
 	for _, i := range is {
 		got[i.Path] = i.Size
@@ -129,25 +179,25 @@ func TestListTrailingDotAndSpace(t *testing.T) {
 		}
 	}
 	want := map[string]int64{"dump.": 5, "dump": 3, "x ": 4, "d": -1, "d.": -1, "d/f": 1}
-	if err != nil || !maps.Equal(got, want) {
-		t.Fatalf("List = %v, %v; quero %v", got, err, want)
+	if !maps.Equal(got, want) {
+		t.Fatalf("List e Refresh = %v; quero %v", got, want)
 	}
 }
 
 // O que some entre a leitura da pasta e a consulta é pulado, e o resto da listagem fica.
-func TestListSkipsVanished(t *testing.T) {
+func TestRefreshSkipsVanished(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "pasta", "s"), 0o755)
 	os.WriteFile(filepath.Join(dir, "arquivo"), nil, 0o644)
 	os.WriteFile(filepath.Join(dir, "z"), nil, 0o644)
-	is, err := New(1).List(context.Background(), dir, func(rel string, _ bool) bool {
+	is := refreshed(t, dir, func(rel string, _ bool) bool {
 		if rel != "z" {
 			os.RemoveAll(filepath.Join(dir, rel))
 		}
 		return false
 	})
-	if err != nil || len(is) != 1 || is[0].Path != "z" {
-		t.Fatalf("List = %+v, %v", is, err)
+	if len(is) != 1 || is[0].Path != "z" {
+		t.Fatalf("Refresh = %+v", is)
 	}
 }
 

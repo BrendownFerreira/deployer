@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -93,12 +95,8 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 			}
 			return nil
 		}
-		fi, err := os.Lstat(p) // não d.Info(): no Windows os dados da pasta atrasam enquanto o arquivo está aberto
-		// o Windows tira o ponto e o espaço do fim do caminho: por ele viria o vizinho, ou nada
-		odd := runtime.GOOS == "windows" && strings.TrimRight(d.Name(), ". ") != d.Name()
-		if odd {
-			fi, err = d.Info()
-		}
+		// No Windows vem com a leitura da pasta: não custa uma ida ao disco, ou à rede, por arquivo. Ver Refresh.
+		fi, err := d.Info()
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil // sumiu entre a listagem e a consulta
 		}
@@ -106,7 +104,7 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 			return err
 		}
 		out = append(out, l.info(p, rel, fi))
-		if odd && d.IsDir() {
+		if d.IsDir() && refuse(d.Name()) != nil { // percorrer por este nome cairia na pasta vizinha
 			return filepath.SkipDir
 		}
 		return nil
@@ -115,6 +113,49 @@ func (l *local) List(ctx context.Context, root string, prune func(string, bool) 
 		_, err = os.Lstat(base) // a origem inteira pode ter sumido no meio: parcial não é sucesso
 	}
 	return out, err
+}
+
+// Refresh consulta de novo cada entrada de infos, listada em root, e tira as que sumiram: no Windows os dados
+// que vêm com a pasta atrasam enquanto outro programa mantém o arquivo aberto. Nos outros o List já consultou.
+func (l *local) Refresh(ctx context.Context, root string, infos []transport.Info) ([]transport.Info, error) {
+	if runtime.GOOS != "windows" {
+		return infos, ctx.Err()
+	}
+	base := filepath.FromSlash(root)
+	out, errs := slices.Clone(infos), make([]error, len(infos))
+	var wg sync.WaitGroup
+	for w := range l.caps.Parallel {
+		wg.Go(func() {
+			for n := w; n < len(out) && ctx.Err() == nil; n += l.caps.Parallel {
+				rel := out[n].Path
+				if refuse(rel) != nil { // por este caminho viria o vizinho, ou nada: fica o que veio com a pasta
+					continue
+				}
+				p := filepath.Join(base, filepath.FromSlash(rel))
+				fi, err := os.Lstat(p)
+				if errs[n] = err; err == nil {
+					out[n] = l.info(p, rel, fi)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(base); err != nil { // Stat: base pode ser um link. Sumiu a origem inteira, e não cada arquivo
+		return nil, err
+	}
+	kept := out[:0]
+	for n, i := range out {
+		switch err := errs[n]; {
+		case err == nil:
+			kept = append(kept, i)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		}
+	}
+	return kept, nil
 }
 
 func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
