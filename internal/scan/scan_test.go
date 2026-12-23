@@ -151,6 +151,7 @@ func TestScanSkipsTemps(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "a.txt", "hi")
 	write(t, root, "in/pull.0011aabbccddeeff.deployer-tmp", "x")
+	write(t, root, "x.0a.deployer-tmp/b.txt", "x") // só o arquivo é temporário, não a pasta
 	res, err := run(t, root, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +160,7 @@ func TestScanSkipsTemps(t *testing.T) {
 	for _, e := range res.Entries {
 		got = append(got, e.Path)
 	}
-	if !slices.Equal(got, []string{"a.txt", "in"}) || len(res.Warnings) != 0 {
+	if !slices.Equal(got, []string{"a.txt", "in", "x.0a.deployer-tmp", "x.0a.deployer-tmp/b.txt"}) || len(res.Warnings) != 0 {
 		t.Fatalf("got %v, avisos %v", got, res.Warnings)
 	}
 }

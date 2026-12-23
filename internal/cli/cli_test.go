@@ -743,6 +743,18 @@ func TestValidateTargetVars(t *testing.T) {
 	}
 }
 
+// A sobreposição não depende da variável que falta: o validate a acusa sem --target.
+func TestValidateOverlapWithVarMissing(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "deployer.json")
+	for path, want := range map[string]int{"app/dados": 2, "fora": 0} {
+		write(t, cfg, `{"source":"app","targets":{"l":{"type":"local","path":"`+path+`","exclude":["${DEP_VALIDATE_MISSING}"]}}}`)
+		code, _, errs := run(t, false, "validate", "-c", cfg)
+		if code != want || strings.Contains(errs, "se sobrepõem") != (want == 2) {
+			t.Errorf("%s: %d %s", path, code, errs)
+		}
+	}
+}
+
 // trustCfg confia no config gravado por um teste (quase todo config do setup é sensível: path local fora da pasta).
 func trustCfg(t *testing.T, path string) {
 	t.Helper()
@@ -797,5 +809,10 @@ func TestExplainTemp(t *testing.T) {
 	code, out, errs := run(t, false, "explain", "x.0a.deployer-tmp", "-c", f.cfg)
 	if code != 0 || !strings.Contains(out, "excluído (temporário do deployer)") {
 		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	// só o arquivo é temporário: a pasta com esse nome vai no push
+	code, out, errs = run(t, false, "explain", "x.0a.deployer-tmp/", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "  incluído") {
+		t.Fatalf("pasta: código %d\n%s\n%s", code, out, errs)
 	}
 }

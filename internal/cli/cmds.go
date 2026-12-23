@@ -93,6 +93,9 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 					break
 				}
 			}
+			if err == nil {
+				err = cfg.Targets[n].OverlapErr()
+			}
 			if err != nil || bad[n] != nil {
 				continue
 			}

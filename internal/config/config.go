@@ -72,7 +72,8 @@ type Target struct {
 	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
 	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
 	err         error    // variável não definida neste alvo
-	connErr     error    // idem, só nos campos de conexão
+	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
+	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
 	excErr      error    // idem, só no exclude
 }
 
@@ -93,8 +94,12 @@ type PullSource struct {
 // ExcludeErr diz se algum exclude do alvo usa variável não definida.
 func (t *Target) ExcludeErr() error { return t.excErr }
 
+// OverlapErr diz se path e source do alvo local se sobrepõem quando Target só mostraria a variável que falta.
+func (t *Target) OverlapErr() error { return t.overlapErr }
+
 // PullTarget devolve o alvo e as origens pedidas (todas, se sources for vazio), em ordem de nome.
-// Só falha por variável de conexão do alvo ou dos hooks dessas origens.
+// Só falha por variável de conexão do alvo ou dos hooks dessas origens, e, em alvo local, por path e source
+// que se sobrepõem.
 func (c *Config) PullTarget(name string, sources []string) (*Target, []*PullSource, error) {
 	t, ok := c.Targets[name]
 	if !ok {
@@ -332,7 +337,7 @@ func Load(path string) (*Config, error) {
 				if t.err == nil {
 					return nil, err
 				}
-				t.connErr = err // o push segue mostrando a variável ausente; o pull para aqui
+				t.connErr, t.overlapErr = err, err // o push segue mostrando a variável ausente; o pull e o validate param aqui
 			}
 		}
 	}

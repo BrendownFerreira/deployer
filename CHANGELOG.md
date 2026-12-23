@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
 - A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used.
+- `validate` without `--target` called a config valid when a `local` target overlapped `source` and one of its variables was not set.
 - On Windows, a `local` target whose destination has a file with a name ending in a dot or a space (`dump.`): `push --mirror` deleted the neighbour without it (`dump`) instead. Writing to or deleting such a name now fails, for that file only.
 
 ### Security

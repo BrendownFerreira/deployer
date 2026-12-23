@@ -285,6 +285,7 @@ func TestAssessPullFrom(t *testing.T) {
 		{`"type":"sftp","host":"h","user":"u","path":"/srv/x/../etc"`, "/srv/etc/a"},
 		{`"type":"local","path":"` + abs + `"`, filepath.Join(abs, "a")},
 		{`"type":"local","path":"${RAIZ}/../etc"`, filepath.FromSlash("${RAIZ}/../etc/a")},
+		{`"type":"local","path":"${RAIZ}/"`, filepath.FromSlash("${RAIZ}/a")},
 	} {
 		cfg, data := load(t, "", `{"source":"src","targets":{"r":{`+c.target+`,"pull":{"l":{"path":"a","to":"in"}}}}}`)
 		s, err := Assess(cfg, data)
