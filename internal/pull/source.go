@@ -168,6 +168,9 @@ func (s *Source) read(ctx context.Context, p Params) error {
 	slices.Sort(s.Skipped)
 	s.Skipped = slices.Compact(s.Skipped)
 	for _, a := range p.Ask.Paths {
+		if slices.Contains(s.Skipped, a) {
+			return fmt.Errorf("%s/%s é um link ou arquivo especial, que o pull não segue: peça o arquivo real", s.Cfg.Name, a)
+		}
 		if found[a] {
 			continue
 		}

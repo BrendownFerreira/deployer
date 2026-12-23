@@ -290,8 +290,17 @@ func TestReadSkipsLinks(t *testing.T) {
 	if s := read1(t, f.asks("db/a"), db()); len(s.Skipped) != 0 {
 		t.Fatal(s.Skipped)
 	}
-	if s := read1(t, f.asks("db/link"), db()); len(s.Items) != 0 || !slices.Equal(s.Skipped, []string{"link"}) {
-		t.Fatalf("pedido: %+v %q", s.Items, s.Skipped)
+	f.put(t, "d/b", 1)
+	link(t, t.TempDir(), filepath.Join(f.root, "src", "d", "link"))
+	s = read1(t, f.asks("db/d"), db()) // dentro da pasta pedida segue só o aviso
+	if want(t, s, "d/b"); !slices.Equal(s.Skipped, []string{"d/link"}) {
+		t.Fatal(s.Skipped)
+	}
+	for _, ask := range [][]string{{"db/link"}, {"db/d", "db/d/link"}, {"db", "db/link"}} {
+		s := Read(bg, f.asks(ask...), db())
+		if s.State != StateError || !strings.Contains(s.Err.Error(), ask[len(ask)-1]+" é um link ou arquivo especial, que o pull não segue: peça o arquivo real") {
+			t.Fatalf("%q: %s %v", ask, s.State, s.Err)
+		}
 	}
 }
 

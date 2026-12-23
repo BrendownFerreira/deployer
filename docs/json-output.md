@@ -175,7 +175,7 @@ Besides the ones shared with `push`, `warnings` may hold: an empty source (`vazi
 | Code | When |
 |---|---|
 | 0 | Everything asked is here (a file that grew is here up to the listed size, unless the source has `after` hooks); an empty source, with a warning; a `--dry-run` that could list everything, conflicts included |
-| 1 | Network, a missing path, a conflict or refused name, a failed file or hook, an `after` that could not run, `--yes` missing, cancelled |
+| 1 | Network, a missing path, a link or special file asked for by name, a conflict or refused name, a failed file or hook, an `after` that could not run, `--yes` missing, cancelled |
 | 2 | Configuration or usage: unknown source, `/path` on a source with `hooks`, `--force` with no source written, untrusted config, a destination `push` would send back |
 | 3 | A push is running and a requested source has remote hooks (not with `--dry-run`) |
 

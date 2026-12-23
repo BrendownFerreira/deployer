@@ -775,6 +775,10 @@ func TestPullSkippedLinks(t *testing.T) {
 	if code != 0 || !strings.Contains(errs, "aviso: link ou arquivo especial pulado: logs/atalho\n") {
 		t.Fatalf("código %d, stderr: %s", code, errs)
 	}
+	code, _, errs = pullYes(t, env, f, "logs/atalho") // pedido pelo nome, não veio: não é sucesso
+	if code != 1 || !strings.Contains(errs, "falha (source) logs: logs/atalho é um link ou arquivo especial") {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
 }
 
 // Até listLimit avisos por origem, contando a releitura depois do before; o resto é uma linha.

@@ -93,7 +93,7 @@ deployer pull <alvo> [origem[/caminho]...]
 
 - A linha de comando só estreita o que o config declara. O caminho pedido é **comparado com a listagem**, por segmento inteiro, nunca concatenado a um caminho do servidor. Barra no fim é ignorada; pedidos repetidos somam.
 - **Origem com `hooks` não aceita `/caminho`:** erro 2. Os comandos valem para a origem inteira, e um `after` que apaga a pasta levaria junto o que não foi pedido.
-- Caminho que não está na listagem é falha `source`; a mensagem diz se foi o `exclude` que o tirou.
+- Caminho que não está na listagem é falha `source`; a mensagem diz se foi o `exclude` que o tirou. Pedir pelo nome um link ou arquivo especial também é: nada viria, e a saída 0 diria o contrário.
 
 ## 6. O que acontece num `pull`
 
@@ -266,7 +266,7 @@ A linha de `verify` diz `existe aqui com o mesmo tamanho; será comparado`, e co
 | Saída | Quando |
 |---|---|
 | 0 | tudo o que foi pedido está aqui (um arquivo que cresceu na cópia vem até o tamanho listado, com `grew`, salvo origem com `after`, que sai com 1); pasta vazia, com aviso; `--dry-run` que conseguiu listar tudo |
-| 1 | rede, caminho ausente, conflito, falha em arquivo, hook que falhou, `after` que não pôde rodar, falta de `--yes`, cancelado |
+| 1 | rede, caminho ausente, link ou arquivo especial pedido pelo nome, conflito, falha em arquivo, hook que falhou, `after` que não pôde rodar, falta de `--yes`, cancelado |
 | 2 | config ou uso: origem inexistente (a mensagem lista os nomes), config não confiado, destino que o push enviaria |
 | 3 | push em andamento e origem com `hooks.remote` |
 
