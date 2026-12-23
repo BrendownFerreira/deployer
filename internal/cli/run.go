@@ -38,9 +38,11 @@ import (
 const (
 	staleLock = 30 * time.Minute // o mesmo limite de state.Acquire (design §7.6)
 	hashAlgo  = "xxh3-128"       // vai em manifest.Hash (design §6.2)
+
+	noMTimeMsg = "a detecção de divergência neste alvo é só por tamanho (sem data de modificação)"
 )
 
-// errFailed marca "houve falhas no push" (código 1): o detalhe já foi impresso e está em result.failed.
+// errFailed marca "houve falhas" (código 1): o detalhe já foi impresso e está em result.failed ou no plano.
 var errFailed = errors.New("falhas durante o envio")
 
 // errLockLost: o push para no meio porque o lock deixou de ser dele.
@@ -51,10 +53,12 @@ type opts struct {
 	global
 	cmd, target                                                                       string
 	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks, allowEmpty, forceDelete bool
-	force, check                                                                      bool   // init --force, version --check
-	tname                                                                             string // explain --target
-	dir                                                                               string // skill install --dir
-	project                                                                           bool   // skill install --project
+	force, check                                                                      bool     // init e pull --force, version --check
+	all                                                                               bool     // pull --all
+	sources                                                                           []string // origem[/caminho] do pull
+	tname                                                                             string   // explain --target
+	dir                                                                               string   // skill install --dir
+	project                                                                           bool     // skill install --project
 }
 
 func newReport(cmd, target string) *report {
@@ -65,6 +69,7 @@ func newReport(cmd, target string) *report {
 func (a *app) finish(rep *report, g global, err error) int {
 	code := 0
 	var locked state.ErrLocked
+	var busy busyError
 	msg := ""
 	switch {
 	case err == nil:
@@ -74,13 +79,22 @@ func (a *app) finish(rep *report, g global, err error) int {
 		code, msg = 2, err.Error()
 	case errors.As(err, &locked):
 		code, msg = 3, lockedMsg(locked.Info)
+	case errors.As(err, &busy):
+		code, msg = 3, busy.msg
 	default:
 		code, msg = 1, err.Error()
 	}
 	if msg != "" {
 		msg = a.scrub(msg)
 		rep.Error = msg
-		fmt.Fprintln(a.err, "erro: "+esc(msg))
+		lines := []string{msg}
+		if errors.As(err, new(leakError)) {
+			lines = strings.Split(msg, "\n")
+		}
+		for i := range lines {
+			lines[i] = esc(lines[i])
+		}
+		fmt.Fprintln(a.err, "erro: "+strings.Join(lines, "\n"))
 	}
 	if g.json {
 		a.writeJSON(rep)
@@ -99,12 +113,16 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	o := opts{cmd: cmd}
 	f := a.newFlagSet(cmd)
 	bindFlags(cmd, f, &o)
-	pos, code, ok := a.parseCmd(f, args, 1)
+	want, run := 1, a.exec
+	if cmd == "pull" {
+		want, run = -1, a.pull
+	}
+	pos, code, ok := a.parseCmd(f, args, want)
 	if !ok {
 		return code
 	}
-	o.target = pos[0]
-	if o.dryRun {
+	o.target, o.sources = pos[0], pos[1:]
+	if o.dryRun && cmd == "push" {
 		o.cmd = "plan"
 	}
 	rep := newReport(o.cmd, o.target)
@@ -116,7 +134,7 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	if a.env.Update != nil {
 		upd = a.env.Update.Start(uctx, buildinfo.Version)
 	}
-	err := a.exec(ctx, o, rep)
+	err := run(ctx, o, rep)
 	var info *update.Info
 	if err == nil || errors.Is(err, config.ErrUnknownKey) { // outra falha não espera pela consulta
 		info = waitUpdate(upd)
@@ -380,7 +398,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		warn(msg)
 	}
 	if !t.Caps().MTime {
-		warn("a detecção de divergência neste alvo é só por tamanho (sem data de modificação)")
+		warn(noMTimeMsg)
 	}
 
 	if o.cmd == "plan" {

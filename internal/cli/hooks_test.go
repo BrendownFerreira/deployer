@@ -21,7 +21,8 @@ type fakeRunner struct {
 	transport.Transport
 	dst      string
 	cmds     []string
-	codes    map[string]int // por trecho do comando
+	codes    map[string]int    // por trecho do comando
+	on       map[string]func() // idem: roda antes de devolver o código
 	echo     bool
 	exists   map[string]bool // a.txt existia no destino quando o comando rodou
 	dstDir   map[string]bool // a pasta do destino existia quando o comando rodou
@@ -46,6 +47,11 @@ func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (in
 	f.dstDir[cmd] = err == nil && fi.IsDir()
 	if f.echo {
 		io.WriteString(stdout, "recebi: "+cmd+"\n")
+	}
+	for k, do := range f.on {
+		if strings.Contains(cmd, k) {
+			do()
+		}
 	}
 	for k, c := range f.codes {
 		if strings.Contains(cmd, k) {

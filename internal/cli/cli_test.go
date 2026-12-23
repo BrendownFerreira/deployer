@@ -531,6 +531,9 @@ func TestParseCmdAtLeast(t *testing.T) {
 	if pos, _, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a", "b", "c"}, -2); !ok || len(pos) != 3 {
 		t.Fatalf("posicionais: %v", pos)
 	}
+	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0") {
+		t.Fatalf("pull sem alvo: código %d, stderr: %s", code, errs)
+	}
 }
 
 func TestUsageErrorsStillPrintJSON(t *testing.T) {

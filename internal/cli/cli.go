@@ -1,4 +1,4 @@
-// Package cli liga os pacotes do deployer aos comandos init, validate, plan, push, explain e version (design §7.1).
+// Package cli liga os pacotes do deployer aos comandos init, validate, plan, push, pull, explain e version (design §7.1).
 package cli
 
 import (
@@ -76,6 +76,7 @@ comandos:
   validate             valida o deployer.json
   plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
   push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks --allow-empty --force-delete)
+  pull <alvo> [origem[/caminho]...]  traz do servidor o que o alvo declara em pull (--dry-run --yes --all --force --accept-new-host)
   trust                confia no deployer.json (hooks, files, pull, ${VAR}); plan, push e pull pedem isso
   explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
   version              mostra a versão (--check consulta a última release)
@@ -113,6 +114,8 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return a.cmdRun(ctx, "plan", rest)
 	case "push":
 		return a.cmdRun(ctx, "push", rest)
+	case "pull":
+		return a.cmdRun(ctx, "pull", rest)
 	case "trust":
 		return a.cmdTrust(rest)
 	case "explain":
@@ -167,6 +170,14 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.noHooks, "no-hooks", false, "não executa os hooks")
 		fs.BoolVar(&o.allowEmpty, "allow-empty", false, "aceita uma origem sem arquivos, que apaga tudo no destino")
 		fs.BoolVar(&o.forceDelete, "force-delete", false, "apaga os antigos mesmo se algum envio falhar")
+	},
+	"pull": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de baixar")
+		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
+		fs.BoolVar(&o.all, "all", false, "ignora latest e traz todos os arquivos")
+		fs.BoolVar(&o.force, "force", false, "sobrescreve os conflitos do plano; exige a origem escrita")
+		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
 	},
 	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"explain": func(fs *flag.FlagSet, o *opts) {

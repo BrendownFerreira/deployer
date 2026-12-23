@@ -24,7 +24,7 @@ type report struct {
 	Format   int          `json:"format"`
 	Command  string       `json:"command"`
 	Target   string       `json:"target"`
-	Plan     any          `json:"plan"`   // *jsonPlan no plan e no push
+	Plan     any          `json:"plan"`   // *jsonPlan no plan e no push; *jsonPull no pull
 	Result   any          `json:"result"` // *jsonResult no push
 	Warnings []string     `json:"warnings"`
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
@@ -126,11 +126,16 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 	fmt.Fprintf(a.out, "%s (%d):\n", title, len(items))
 	for i, it := range items {
 		if i == listLimit && !verbose {
-			fmt.Fprintf(a.out, "  ... e mais %d (use -v para listar tudo)\n", len(items)-listLimit)
+			fmt.Fprintln(a.out, more(len(items)))
 			break
 		}
 		fmt.Fprintf(a.out, "  %s %s\n", mark, esc(it))
 	}
+}
+
+// more é a linha que fecha uma lista de n itens cortada em listLimit.
+func more(n int) string {
+	return fmt.Sprintf("  ... e mais %d (use -v para listar tudo)", n-listLimit)
 }
 
 // needsRun diz se o push tem algo a rodar mesmo com o plano vazio: hooks remotos e local.after.
@@ -170,17 +175,22 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 	}
 	if !hk.Empty() {
 		fmt.Fprintln(a.out, "Comandos:")
-		for _, g := range []struct {
-			label string
-			cmds  []string
-		}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
-			for _, c := range g.cmds {
-				fmt.Fprintf(a.out, "  > %s: %s\n", g.label, esc(c))
-			}
-		}
+		a.printCommands("", hk)
 	}
 	if p.Empty() && !needsRun(hk) {
 		fmt.Fprintln(a.out, "Nada a fazer.")
+	}
+}
+
+// printCommands lista os comandos crus na ordem em que rodam; prefix já vem por esc.
+func (a *app) printCommands(prefix string, hk config.Hooks) {
+	for _, g := range []struct {
+		label string
+		cmds  []string
+	}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
+		for _, c := range g.cmds {
+			fmt.Fprintf(a.out, "  > %s%s: %s\n", prefix, g.label, esc(c))
+		}
 	}
 }
 

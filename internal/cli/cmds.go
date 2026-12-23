@@ -100,9 +100,7 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 				continue
 			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config, false); err != nil {
-				if !strings.Contains(err.Error(), fmt.Sprintf("alvo %q", n)) { // patternErr já nomeia o alvo
-					err = fmt.Errorf("alvo %q: %w", n, err)
-				}
+				err = inTarget(n, err)
 				break
 			}
 		}
@@ -115,6 +113,14 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 		info = waitUpdate(a.env.Update.Start(ctx, buildinfo.Version))
 	}
 	return a.finishUpdate(rep, g, err, info)
+}
+
+// inTarget põe o nome do alvo em err, que patternErr às vezes já traz.
+func inTarget(name string, err error) error {
+	if strings.Contains(err.Error(), fmt.Sprintf("alvo %q", name)) {
+		return err
+	}
+	return fmt.Errorf("alvo %q: %w", name, err)
 }
 
 // pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, quando ele mora dentro da origem.

@@ -168,6 +168,7 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 	for cmd, want := range map[string][]string{
 		"plan":          {"-c", "--config", "--json", "-v", "--verbose"},
 		"push":          {"--yes", "--mirror", "--accept-new-host", "--dry-run", "--force-unlock", "--allow-empty", "--force-delete", "--json"},
+		"pull":          {"-c", "--json", "-v", "--yes", "--dry-run", "--all", "--force", "--accept-new-host"},
 		"init":          {"--force", "--config"},
 		"explain":       {"--target"},
 		"version":       {"--check"},
