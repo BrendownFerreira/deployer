@@ -323,6 +323,23 @@ func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
 		return strings.TrimSpace(string(o))
 	}
 	const script = "#!/bin/sh\necho rodou > marca\n"
+	// promisor tira o .gitignore do disco e o objeto dele, com um remote promisor de onde buscá-lo.
+	promisor := func(url, extra string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			blob := git(t, dir, "rev-parse", "HEAD:.gitignore")
+			git(t, dir, "update-index", "--skip-worktree", ".gitignore")
+			for _, p := range []string{".gitignore", ".git/objects/" + blob[:2] + "/" + blob[2:]} {
+				if err := os.Chmod(filepath.Join(dir, p), 0o600); err != nil { // o objeto nasce só leitura
+					t.Fatal(err)
+				}
+				if err := os.Remove(filepath.Join(dir, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(t, filepath.Join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tpartialClone = origin\n"+
+				"[remote \"origin\"]\n\t"+url+"\n\tpromisor = true\n"+extra)
+		}
+	}
 	for name, build := range map[string]func(t *testing.T, dir string){
 		// HEAD, config, index, objects e refs versionados como arquivos comuns: chegam por um git clone.
 		"repositório embutido": func(t *testing.T, dir string) {
@@ -340,20 +357,9 @@ func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
 			write(t, filepath.Join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = sh ./x.sh\n")
 		},
 		// O .gitignore só existe no índice, e o conteúdo dele "falta": o git iria buscá-lo no remote.
-		"busca de objeto ausente": func(t *testing.T, dir string) {
-			blob := git(t, dir, "rev-parse", "HEAD:.gitignore")
-			git(t, dir, "update-index", "--skip-worktree", ".gitignore")
-			for _, p := range []string{".gitignore", ".git/objects/" + blob[:2] + "/" + blob[2:]} {
-				if err := os.Chmod(filepath.Join(dir, p), 0o600); err != nil { // o objeto nasce só leitura
-					t.Fatal(err)
-				}
-				if err := os.Remove(filepath.Join(dir, p)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			write(t, filepath.Join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tpartialClone = origin\n"+
-				"[remote \"origin\"]\n\turl = ext::sh ./x.sh\n\tpromisor = true\n[protocol \"ext\"]\n\tallow = always\n")
-		},
+		"busca de objeto ausente": promisor("url = ext::sh ./x.sh", "[protocol \"ext\"]\n\tallow = always\n"),
+		// "none" é um nome de protocolo como outro qualquer: o alias faz as vezes do git-remote-none.
+		"busca por ajudante com nome none": promisor("url = none::a", "[protocol]\n\tallow = always\n[alias]\n\tremote-none = !sh ./x.sh\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

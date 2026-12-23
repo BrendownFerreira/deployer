@@ -2,6 +2,7 @@ package pull
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -74,9 +75,10 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error) {
 	// O config do git pode ter vindo com a pasta, e o resumo da confiança não mostra o que ele rodaria: aqui não roda.
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "check-ignore", "-z", "--stdin")
-	// git antigo ignora GIT_NO_LAZY_FETCH e busca mesmo assim: aí GIT_ALLOW_PROTOCOL recusa todo transporte.
+	// git antigo ignora GIT_NO_LAZY_FETCH e busca mesmo assim: aí GIT_ALLOW_PROTOCOL só libera um nome sorteado,
+	// porque um fixo ("none" também) o config hostil usa em url = none::x com um alias remote-none.
 	// No fim da lista, as duas vencem o que o usuário já tenha.
-	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="+rand.Text())
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()
