@@ -201,3 +201,58 @@ func TestPeekHugeLockIsUnreadable(t *testing.T) {
 		}
 	}
 }
+
+// endless é um servidor que não termina a trava; read conta o que saiu dele.
+type endless struct {
+	transport.Transport
+	read int
+}
+
+func (e *endless) Read(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(e.body()), nil
+}
+
+func (e *endless) body() io.Reader {
+	return readerFunc(func(p []byte) (int, error) {
+		if e.read += len(p); e.read > 16*maxLock {
+			return 0, errors.New("leu demais") // sem isto, a falha do teste seria falta de memória
+		}
+		return len(p), nil
+	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// endlessHead é o que lê a trava por ReadHead, como o SFTP.
+type endlessHead struct {
+	endless
+	max int64
+}
+
+func (e *endlessHead) Read(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("o Read traz o arquivo inteiro")
+}
+
+func (e *endlessHead) ReadHead(_ context.Context, _ string, max int64) (io.ReadCloser, error) {
+	e.max = max
+	return io.NopCloser(io.LimitReader(e.body(), max)), nil
+}
+
+func TestPeekStopsReadingEndlessLock(t *testing.T) {
+	l := newLoc(t)
+	plain, head := &endless{Transport: l.T}, &endlessHead{endless: endless{Transport: l.T}}
+	for name, c := range map[string]struct {
+		t transport.Transport
+		e *endless
+	}{"Read": {plain, plain}, "ReadHead": {head, &head.endless}} {
+		l.T = c.t
+		if li, err := Peek(ctx, l); err != nil || li == nil || li.Token != "" || c.e.read != maxLock+1 {
+			t.Errorf("%s: %+v, %v, %d bytes lidos", name, li, err, c.e.read)
+		}
+	}
+	if head.max != maxLock+1 {
+		t.Errorf("ReadHead pedido com %d", head.max)
+	}
+}

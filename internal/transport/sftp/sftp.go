@@ -220,6 +220,9 @@ func (l *link) walk(ctx context.Context, dir, rel string, prune func(string, boo
 		return mapErr(err)
 	}
 	for _, fi := range entries {
+		if transport.NoEntry(fi.Name()) {
+			continue
+		}
 		r := path.Join(rel, fi.Name())
 		if prune != nil && prune(r, fi.IsDir()) {
 			continue

@@ -494,9 +494,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 	}
 
+	var linked []string
 	for _, e := range sc.Entries { // o plano não grava através do link, e sozinho sairia com 0 deixando o destino velho
 		if e.Kind == manifest.Dir && remote[e.Path].Symlink {
 			warn(e.Path + ": é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)")
+			linked = append(linked, e.Path)
 		}
 	}
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
@@ -505,7 +507,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	jp.Hooks = newJSONHooks(hk)
 	rep.Plan = jp
 	if !o.json {
-		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
+		shown := p // o link barrado não será sobrescrito, que é o que o título das divergências diz
+		shown.Drift = slices.DeleteFunc(slices.Clone(p.Drift), func(d string) bool { return slices.Contains(linked, d) })
+		a.printPlan(o.target, shown, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
 	}
 	if noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
 		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))

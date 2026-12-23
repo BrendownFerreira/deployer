@@ -136,6 +136,12 @@ func FileMode(u uint32) fs.FileMode {
 
 const maxRel = 4096
 
+// NoEntry diz que name, vindo da listagem de uma pasta, não é o de nenhuma entrada dela. Vazio, "." e ".." não
+// fazem o caminho crescer, e uma pasta assim, contendo ela mesma, nunca chegaria ao teto de TooDeep.
+func NoEntry(name string) bool {
+	return name == "" || name == "." || name == ".." || strings.Contains(name, "/")
+}
+
 // TooDeep barra, na listagem recursiva, o servidor cujas pastas se repetem sem fim.
 func TooDeep(rel string) error {
 	if len(rel) <= maxRel {

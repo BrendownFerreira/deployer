@@ -2,6 +2,8 @@ package local
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,5 +61,17 @@ func TestWritesRefuseTrailingDotOrSpace(t *testing.T) {
 	}
 	if i, err := tr.Stat(ctx, transport.Join(dir, "a/c")); err != nil || !i.Dir {
 		t.Fatal(i, err)
+	}
+}
+
+// Só o que sumiu sai da lista: outro erro da consulta não pode virar uma listagem menor.
+func TestRefreshFailsOnOtherErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(1).(*local).Refresh(context.Background(), dir, []transport.Info{{Path: "a"}, {Path: "b\x00"}}) // nome que o sistema recusa
+	if err == nil || errors.Is(err, fs.ErrNotExist) || got != nil {
+		t.Fatalf("Refresh = %+v, %v", got, err)
 	}
 }

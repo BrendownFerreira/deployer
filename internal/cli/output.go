@@ -129,16 +129,16 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 	fmt.Fprintf(a.out, "%s (%d):\n", title, len(items))
 	for i, it := range items {
 		if i == listLimit && !verbose {
-			fmt.Fprintln(a.out, more(len(items)))
+			fmt.Fprintln(a.out, more(len(items), ""))
 			break
 		}
 		fmt.Fprintf(a.out, "  %s %s\n", mark, esc(it))
 	}
 }
 
-// more é a linha que fecha uma lista de n itens cortada em listLimit.
-func more(n int) string {
-	return fmt.Sprintf("  ... e mais %d (use -v para listar tudo)", n-listLimit)
+// more é a linha que fecha uma lista de n itens cortada em listLimit; note vem logo depois da conta.
+func more(n int, note string) string {
+	return fmt.Sprintf("  ... e mais %d%s (use -v para listar tudo)", n-listLimit, note)
 }
 
 // needsRun diz se o push tem algo a rodar mesmo com o plano vazio: hooks remotos e local.after.

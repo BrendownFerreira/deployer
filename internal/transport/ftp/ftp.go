@@ -258,7 +258,7 @@ func (c *client) List(ctx context.Context, root string, prune func(string, bool)
 			return mapListErr(err)
 		}
 		for _, e := range entries {
-			if e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
+			if transport.NoEntry(e.Name) {
 				continue
 			}
 			r := path.Join(rel, e.Name)

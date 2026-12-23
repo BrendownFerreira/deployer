@@ -592,3 +592,29 @@ func TestListDepthLimit(t *testing.T) {
 		t.Errorf("listagem funda: %v", err)
 	}
 }
+
+// Pasta cujo nome não faz o caminho crescer contém ela mesma, e o teto de profundidade nunca chegaria.
+func TestListSkipsNamesThatGoNowhere(t *testing.T) {
+	const file, dir = "-rw-r--r-- 1 u u 3 Jan 01 2026 ", "drwxr-xr-x 1 u u 0 Jan 01 2026 "
+	for _, bad := range []string{"", ".", "..", "/", "x/.."} {
+		body := dir + bad + "\r\n" + file + "ok\r\n" + file + "a\\b\r\n"
+		s := &testSrv{port: scripted(t, map[string]string{"/w": body, "/": body})}
+		tr, err := Dial(bg, target(s, "none"), opts(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tr.Close()
+		ctx, cancel := context.WithCancel(bg)
+		defer cancel()
+		n := 0
+		is, err := tr.List(ctx, "/w", func(string, bool) bool {
+			if n++; n > 100 {
+				cancel()
+			}
+			return false
+		})
+		if err != nil || len(is) != 2 || is[0].Path != "ok" || is[1].Path != `a\b` {
+			t.Errorf("%q: %d entradas em %d consultas, %v", bad, len(is), n, err)
+		}
+	}
+}

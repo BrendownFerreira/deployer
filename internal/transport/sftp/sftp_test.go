@@ -702,3 +702,45 @@ func TestHostileServerLimits(t *testing.T) {
 		t.Errorf("listagem funda: %v", err)
 	}
 }
+
+type entry struct {
+	bigInfo
+	name string
+	mode os.FileMode
+}
+
+func (e entry) Name() string      { return e.name }
+func (e entry) Mode() os.FileMode { return e.mode }
+func (e entry) IsDir() bool       { return e.mode.IsDir() }
+
+// sameDir responde com as mesmas entradas a qualquer pasta.
+type sameDir []os.FileInfo
+
+func (d sameDir) Filelist(*psftp.Request) (psftp.ListerAt, error) { return d, nil }
+
+func (d sameDir) ListAt(o []os.FileInfo, off int64) (int, error) {
+	if off >= int64(len(d)) {
+		return 0, io.EOF
+	}
+	return copy(o, d[off:]), nil
+}
+
+// Pasta cujo nome não faz o caminho crescer contém ela mesma, e o teto de profundidade nunca chegaria.
+func TestListSkipsNamesThatGoNowhere(t *testing.T) {
+	for _, bad := range []string{"", "x/.", "x/..", "//"} { // a biblioteca já tira "." e "..", e fica só com o fim do resto
+		tr, _ := passwordTransport(t, srvOpts{list: sameDir{entry{name: bad, mode: os.ModeDir | 0o755}, entry{name: "ok", mode: 0o644}, entry{name: `a\b`, mode: 0o644}}})
+		defer tr.Close()
+		ctx, cancel := context.WithCancel(bg)
+		defer cancel()
+		n := 0
+		is, err := tr.List(ctx, "/w", func(string, bool) bool {
+			if n++; n > 100 {
+				cancel()
+			}
+			return false
+		})
+		if err != nil || len(is) != 2 || is[0].Path != "ok" || is[1].Path != `a\b` {
+			t.Errorf("%q: %d entradas em %d consultas, %v", bad, len(is), n, err)
+		}
+	}
+}

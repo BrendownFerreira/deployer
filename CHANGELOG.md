@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - `push` and `plan` ignore `deployer`'s own temporary files (`<name>.<hex>.deployer-tmp`) found in `source`.
-- `plan` and `push` warn when a folder of `source` is a link on the destination: nothing below it is sent.
+- `plan` and `push` warn when a folder of `source` is a link on the destination: nothing below it is sent. The text plan no longer lists that folder under "Divergências (... serão sobrescritos)"; the `--json` fields are the same.
 - A `deployer.json` with `pull` is refused by v0.2.0 and earlier, also on `push` (exit 2): update `deployer` wherever the file is used.
 
 ### Fixed
@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - Names with bytes that are not valid UTF-8 are escaped before reaching the terminal.
-- A hostile server can no longer exhaust memory with an endless lock file (read up to 64 KiB) or with folders that repeat forever (a relative path over 4096 bytes in a listing is an error).
+- A hostile server can no longer exhaust memory with an endless lock file (read up to 64 KiB) or with folders that repeat forever (a relative path over 4096 bytes in a listing is an error, and names no file can have, such as an empty one, are skipped).
 - `files` no longer writes through a linked folder on the destination, which could put a secret outside the target's `path`: `plan` and `push` stop with exit 1 and name the folder. If you link such a folder on purpose, point `files` at a real one.
 - The trust summary shows where each `sftp` and `ftp` target goes (user, host, port and path), as written in the config.
 - On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning. A file that is sent again without its mode is no longer recorded with the old one, so the next push tries again.

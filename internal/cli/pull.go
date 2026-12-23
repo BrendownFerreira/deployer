@@ -625,7 +625,7 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 		out = append(out, fmt.Sprintf("o próximo push para %q enviaria o que veio do servidor; acrescente ao exclude do deployer.json:", n))
 		for i, l := range missing[n] {
 			if i == listLimit && !verbose {
-				out = append(out, more(len(missing[n])))
+				out = append(out, more(len(missing[n]), ""))
 				break
 			}
 			out = append(out, "  "+l)
@@ -769,7 +769,7 @@ func (a *app) printPull(srcs []*pull.Source, verbose bool) {
 			fmt.Fprintf(a.out, "%s (ainda não existe; o before a cria)\n", head)
 			continue
 		}
-		asked, same, plain := 0, 0, 0
+		asked, same, plain, hidden := 0, 0, 0, 0 // hidden: os que substituem arquivo daqui e ficam fora da lista
 		var rows []string
 		for _, it := range s.Items {
 			if !it.Remote.Dir { // pasta recusada não está em AvailFiles
@@ -785,6 +785,9 @@ func (a *app) printPull(srcs []*pull.Source, verbose bool) {
 				rest = sz + rest + "; será sobrescrito"
 			case it.Action == pull.Download:
 				if plain++; plain > listLimit && !verbose {
+					if it.Local != nil {
+						hidden++
+					}
 					continue
 				}
 				mark, rest = "+", sz+when
@@ -811,7 +814,13 @@ func (a *app) printPull(srcs []*pull.Source, verbose bool) {
 			rows = append(rows, fmt.Sprintf("  %s %s%s", mark, esc(it.Remote.Path), esc(rest)))
 		}
 		if plain > listLimit && !verbose {
-			rows = append(rows, more(plain))
+			note := ""
+			if hidden == 1 {
+				note = ", 1 substitui arquivo daqui"
+			} else if hidden > 1 {
+				note = fmt.Sprintf(", %d substituem arquivos daqui", hidden)
+			}
+			rows = append(rows, more(plain, note))
 		}
 		fmt.Fprintf(a.out, "%s (%d de %d", head, asked, s.AvailFiles)
 		if same > 0 {

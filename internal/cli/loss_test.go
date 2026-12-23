@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -212,10 +213,32 @@ func TestLinkedDestFolderIsWarned(t *testing.T) {
 				if w := fmt.Sprint(jsonOf(t, out)["warnings"]); code != 0 || strings.Count(w, "sub: "+msg) != 1 {
 					t.Errorf("%q --json: código %d, warnings: %s", args, code, w)
 				}
+				if d := planList(t, jsonOf(t, out), "drift"); !slices.Equal(d, []string{"sub"}) {
+					t.Errorf("%q --json: drift %q", args, d)
+				}
 			}
 			if _, err := os.Stat(filepath.Join(real, "x")); !os.IsNotExist(err) {
 				t.Errorf("gravou através do link: %v", err)
 			}
 		})
 	}
+}
+
+// A lista de divergências diz "serão sobrescritos": a pasta barrada por um link não entra nela, e o arquivo
+// trocado por um link entra, sem o aviso de que nada abaixo dele será enviado.
+func TestLinkedDestInTextPlan(t *testing.T) {
+	f := setup(t, nil)
+	write(t, filepath.Join(f.src, "sub", "x.txt"), "v1")
+	if err := os.MkdirAll(f.dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"sub", "a.txt"} {
+		linkDir(t, t.TempDir(), filepath.Join(filepath.FromSlash(f.dst), n))
+	}
+	code, out, errs := run(t, false, "plan", "local", "-c", f.cfg)
+	if code != 0 || strings.Count(errs, "nada abaixo") != 1 || !strings.Contains(errs, "aviso: sub: ") {
+		t.Errorf("código %d, stderr: %s", code, errs)
+	}
+	wantAll(t, out, "divergências 1, estrangeiros 1,", "Divergências (alterados no destino, serão sobrescritos) (1):\n  ! a.txt\n",
+		"use --mirror para apagar) (1):\n  ? sub\n")
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -870,7 +871,11 @@ func TestJSONLineStaysJSON(t *testing.T) {
 }
 
 func TestValidateRefusesPullDestination(t *testing.T) {
-	for _, to := range []string{".git/x", "HEAD", "GIT~1/a", "deployer.json"} {
+	tos := []string{".git/x", "HEAD", "GIT~1/a", "deployer.json"}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // ali é o mesmo arquivo
+		tos = append(tos, "DEPLOYER.JSON")
+	}
+	for _, to := range tos {
 		f := setup(t, func(_, tg map[string]any) { tg["pull"] = obj{"d": obj{"path": "d", "to": to}} })
 		code, _, errs := run(t, false, "validate", "-c", f.cfg)
 		pcode, _, perrs := run(t, false, "pull", "local", "--dry-run", "-c", f.cfg)

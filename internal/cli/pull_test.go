@@ -313,6 +313,15 @@ func TestPullListLimit(t *testing.T) {
 	if _, out, _ = runHk(t, env, append(args, "-v")...); strings.Count(out, "\n  + ") != listLimit+5 || strings.Contains(out, "e mais") {
 		t.Fatalf("-v:\n%s", out)
 	}
+	for _, c := range []struct{ rel, cut string }{ // o d00 fica acima do corte e não conta
+		{"d00/x.log", "e mais 5 (use"}, {"d23/x.log", "e mais 5, 1 substitui arquivo daqui (use"}, {"d24/x.log", "e mais 5, 2 substituem arquivos daqui (use"},
+	} {
+		inSync(t, f, "logs", c.rel)
+		put(t, f, "logs/"+c.rel, "mudou", 1)
+		if _, out, _ = runHk(t, env, args...); !strings.Contains(out, "  ... "+c.cut) {
+			t.Errorf("%s: falta %q em:\n%s", c.rel, c.cut, out)
+		}
+	}
 	rawRewrite(t, f, func(cfg obj) { cfg["exclude"] = []string{} }) // agora cada pasta nova é uma linha a menos no exclude
 	trustCfg(t, f.cfg)
 	code, _, errs := runHk(t, env, args...)
@@ -1941,6 +1950,45 @@ func TestPullRereadsOnlyForAfter(t *testing.T) {
 			t.Errorf("after %q: código %d, listagens %d\n%s", after, code, n, errs)
 		}
 	}
+}
+
+// O after só local também apaga a origem, e o renome no servidor não muda contagem, tamanho nem data.
+func TestPullLocalAfterNeedsUnchangedSource(t *testing.T) {
+	f, fk, _ := pullFxWith(t, obj{"logs": obj{"path": "logs", "to": "in/logs", "hooks": obj{"local": obj{"after": []string{"echo la>la.txt"}}}}}, oneAtATime)
+	put(t, f, "logs/a.log", "a", 0)
+	put(t, f, "logs/b.log", "b", 1)
+	srv := &oddServer{fakeRunner: fk, fetch: func(_ context.Context, p string) error {
+		if p != "logs/b.log" {
+			return nil
+		}
+		return os.Rename(filepath.Join(f.dst, "logs", "a.log"), filepath.Join(f.dst, "logs", "a2.log"))
+	}}
+	code, _, errs := pullYes(t, srv.env(), f)
+	if code != 1 || here(f, "in/logs/b.log") != "b" || here(f, "la.txt") != "<ausente>" {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+	wantAll(t, errs, "a origem mudou no servidor durante a cópia", pendingAfter("logs", "local", "echo la>la.txt"))
+}
+
+// A pasta vazia que some só difere no estado: não há arquivo a comparar.
+func TestPullAfterNeedsEmptySourceStillThere(t *testing.T) {
+	f, fk, _ := pullFx(t, obj{"d": obj{"path": "d", "to": "in/d", "hooks": remoteHooks("rb", "ra")}})
+	dir := filepath.Join(filepath.FromSlash(f.dst), "d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lists := 0
+	srv := &oddServer{fakeRunner: fk, list: func(_ string, in []transport.Info) ([]transport.Info, error) {
+		if lists++; lists == 2 { // a releitura depois do before; a de antes do after já não a acha
+			return in, os.Remove(dir)
+		}
+		return in, nil
+	}}
+	code, _, errs := pullYes(t, srv.env(), f)
+	if code != 1 || lists != 2 || len(fk.cmds) != 1 {
+		t.Fatalf("código %d, listagens %d, comandos %q, stderr: %s", code, lists, fk.cmds, errs)
+	}
+	wantAll(t, errs, "a origem mudou no servidor durante a cópia", pendingAfter("d", "remoto", "ra"))
 }
 
 // Queda de rede ou Ctrl-C na releitura param o comando, como em qualquer listagem.
