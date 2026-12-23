@@ -12,9 +12,10 @@ import (
 func TestRefuse(t *testing.T) {
 	bad := []string{".git", ".GIT/config", "a/.git/hooks/pre-commit", "git~1", "GIT~2/x", "GI2837~1", "HEAD", "bare/head",
 		"../x", "/x", "a/../b", "a//b", "", "a\x00b"}
-	good := []string{"a.log", ".gitignore", ".github/x", "gitea.log", "backup~1.sql", "HEAD.txt", "deployer.json", "ação.sql", "$(touch x).log"}
+	good := []string{"a.log", ".gitignore", ".github/x", "gitea.log", "backup~1.sql", "HEAD.txt", "deployer.json", "ação.sql", "$(touch x).log", "agit~1", "gi~x"}
 	if runtime.GOOS == "windows" {
-		bad = append(bad, "x.", "x ", ".git ", ".git.", "a./b", "a:b", `a\b`, "NUL", ".git::$INDEX_ALLOCATION")
+		bad = append(bad, "x.", "x ", ".git ", ".git.", "a./b", "a:b", `a\b`, "NUL", ".git::$INDEX_ALLOCATION",
+			"a<b", "a>b", `a"b`, "a|b", "a?b", "a*b", "a\nb", "a\x1fb/c")
 	}
 	for _, n := range bad {
 		if Refuse(n) == "" {

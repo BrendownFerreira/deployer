@@ -24,6 +24,9 @@ func Refuse(rel string) string {
 			return "com um arquivo HEAD, o git trataria a pasta como repositório"
 		case runtime.GOOS == "windows" && strings.TrimRight(seg, ". ") != seg:
 			return "nome terminado em ponto ou espaço"
+		// filepath.Localize deixa passar estes, e o Windows não os grava.
+		case runtime.GOOS == "windows" && strings.ContainsFunc(seg, func(r rune) bool { return r < ' ' || strings.ContainsRune(`<>"|?*`, r) }):
+			return "nome inválido neste sistema"
 		}
 	}
 	if _, err := filepath.Localize(rel); err != nil {

@@ -49,7 +49,7 @@ func OpenRegistry(dir string, k Key) *Registry {
 	return &Registry{file: file, files: load(file), set: map[string]Rec{}}
 }
 
-// load: ilegível ou corrompido vale como vazio, porque o pior caso é um verify.
+// load: ilegível ou corrompido vale como vazio, porque o pior caso é um verify ou conflict.
 func load(file string) map[string]Rec {
 	var f registryFile
 	b, err := os.ReadFile(file)
@@ -75,12 +75,13 @@ func (g *Registry) Get(rel string) *Rec {
 func (g *Registry) Set(rel string, r Rec) { g.set[rel] = r }
 
 // Save relê o arquivo, põe por cima o que Set recebeu e o troca de forma atômica.
-// shortcut: sem trava; dois Save ao mesmo tempo podem perder entradas, que viram verify no próximo pull.
+// shortcut: sem trava; dois Save ao mesmo tempo podem perder entradas, que viram verify ou conflict no próximo pull.
 func (g *Registry) Save(ctx context.Context) error {
 	if len(g.set) == 0 {
 		return nil
 	}
-	files := load(g.file)
+	files := maps.Clone(g.files) // a releitura que falha não apaga o que já foi lido
+	maps.Copy(files, load(g.file))
 	maps.Copy(files, g.set)
 	b, err := json.Marshal(registryFile{files})
 	if err != nil {

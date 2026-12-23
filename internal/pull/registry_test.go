@@ -38,7 +38,14 @@ func TestRegistryRoundTrip(t *testing.T) {
 	t1 := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.FixedZone("a", -3*3600))
 	t2 := time.Date(2025, 6, 7, 8, 9, 10, 987654321, time.FixedZone("b", 5*3600+1800))
 	g := OpenRegistry(dir, k)
+	save(t, g) // nada a gravar: não escreve
+	if _, err := os.Stat(g.file); !os.IsNotExist(err) {
+		t.Fatalf("gravou sem nada: %v", err)
+	}
 	g.Set("a/b.log", Rec{5, t1, 6, t2})
+	if r := g.Get("a/b.log"); r == nil || r.Size != 5 {
+		t.Fatalf("antes do Save: %+v", r)
+	}
 	save(t, g)
 
 	g = OpenRegistry(dir, k)
@@ -56,6 +63,9 @@ func TestRegistryRoundTrip(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("modo %v, %v", fi.Mode(), err)
 	}
+	if fi, err := os.Stat(filepath.Dir(p)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
+		t.Fatalf("modo da pasta %v, %v", fi.Mode(), err)
+	}
 }
 
 func TestRegistryKey(t *testing.T) {
@@ -65,6 +75,16 @@ func TestRegistryKey(t *testing.T) {
 	k := KeyOf(cfg, tg, dest, &config.PullSource{Path: "dumps/dia"})
 	if want := (Key{paths.Real(cfg), "alvo", "sftp", "servidor.exemplo", 2222, "fulano", "/srv/app", "dumps/dia", paths.Real(dest)}); k != want {
 		t.Fatalf("KeyOf = %+v", k)
+	}
+
+	// o mesmo projeto aberto por um link dá a mesma chave
+	real, l := t.TempDir(), filepath.Join(t.TempDir(), "l")
+	link(t, real, l)
+	at := func(root string) Key {
+		return KeyOf(filepath.Join(root, "deployer.json"), tg, filepath.Join(root, "in"), &config.PullSource{})
+	}
+	if a, b := at(real), at(l); a != b {
+		t.Fatalf("pelo link: %+v != %+v", b, a)
 	}
 
 	base := OpenRegistry("d", k).file
@@ -103,6 +123,21 @@ func TestRegistryMerges(t *testing.T) {
 	save(t, b)
 	g := OpenRegistry(dir, Key{})
 	if g.Get("a") == nil || g.Get("b") == nil {
+		t.Fatalf("a=%v b=%v", g.Get("a"), g.Get("b"))
+	}
+}
+
+// A releitura que falha no Save não pode apagar o que já tinha sido lido.
+func TestRegistryUnreadableKeepsMemory(t *testing.T) {
+	dir := t.TempDir()
+	a := OpenRegistry(dir, Key{})
+	a.Set("a", Rec{Size: 1})
+	save(t, a)
+	g := OpenRegistry(dir, Key{})
+	write(t, g.file, "")
+	g.Set("b", Rec{Size: 2})
+	save(t, g)
+	if g = OpenRegistry(dir, Key{}); g.Get("a") == nil || g.Get("b") == nil {
 		t.Fatalf("a=%v b=%v", g.Get("a"), g.Get("b"))
 	}
 }

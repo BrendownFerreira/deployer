@@ -15,12 +15,16 @@ func TestClassify(t *testing.T) {
 	write(t, filepath.Join(dir, "f"), "12345")
 	f, _ := os.Lstat(filepath.Join(dir, "f"))
 	d, _ := os.Lstat(dir)
+	link(t, t.TempDir(), filepath.Join(dir, "l"))
+	l, _ := os.Lstat(filepath.Join(dir, "l"))
 	t0 := time.Unix(1700000000, 0)
 	remote := func(size int64, at time.Time) transport.Info {
 		return transport.Info{Path: "f", Size: size, MTime: at, HasMTime: !at.IsZero()}
 	}
 	mine := &Rec{Size: 5, MTime: t0, LocalSize: 5, LocalMTime: f.ModTime()} // o local segue como veio
 	other := &Rec{Size: 5, MTime: t0, LocalSize: 9, LocalMTime: f.ModTime()}
+	older := &Rec{Size: 5, MTime: t0, LocalSize: 5, LocalMTime: f.ModTime().Add(-time.Hour)} // editado aqui sem mudar de tamanho
+	utc := &Rec{Size: 5, MTime: t0.UTC(), LocalSize: 5, LocalMTime: f.ModTime().UTC()}
 	for _, c := range []struct {
 		name  string
 		r     transport.Info
@@ -31,6 +35,9 @@ func TestClassify(t *testing.T) {
 		{"não existe", remote(5, t0), nil, nil, Download},
 		{"não existe, com registro", remote(5, t0), nil, mine, Download},
 		{"pasta no lugar, mesmo tamanho", remote(d.Size(), t0), d, nil, Conflict},
+		{"link no lugar do arquivo", remote(l.Size(), t0), l, nil, Conflict},
+		{"editado aqui, cresceu lá", remote(7, t0), f, older, Conflict},
+		{"registro em outro fuso", remote(5, t0), f, utc, Same},
 		{"em dia", remote(5, t0), f, mine, Same},
 		{"cresceu lá", remote(7, t0), f, mine, Download},
 		{"só a data mudou lá", remote(5, t0.Add(time.Second)), f, mine, Download},
