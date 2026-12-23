@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
@@ -110,7 +109,12 @@ func Leaks(source, dest string, rels []string, targets []PushExclude) []Leak {
 		rel string // em source; "." é a própria
 		in  bool
 		new string // a pasta mais alta que o pull criaria, em source; "" = nenhuma
+		// absent: não existe, e então nada abaixo dela existe: o resto sai por texto, sem ir ao disco.
+		absent bool
+		source string // com absent e fora de source: onde source, que também não existe, fica abaixo dela; "" = não fica
 	}
+	_, err := os.Stat(source)
+	noSource := err != nil
 	seen := map[string]dir{}
 	var look func(abs string) dir
 	look = func(abs string) dir {
@@ -118,25 +122,45 @@ func Leaks(source, dest string, rels []string, targets []PushExclude) []Leak {
 			return d
 		}
 		var d dir
-		if rel, ok := paths.Under(source, abs); ok {
-			d.rel, d.in = filepath.ToSlash(rel), true
-			if d.rel == "" {
-				d.rel = "."
+		parent, name := filepath.Dir(abs), filepath.Base(abs)
+		up := seen[parent]
+		if d.absent = up.absent; !d.absent {
+			_, err := os.Lstat(abs)
+			if d.absent = errors.Is(err, fs.ErrNotExist); d.absent && parent != abs {
+				up = look(parent)
 			}
-			if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
-				if d.new = d.rel; filepath.Dir(abs) != abs {
-					if up := look(filepath.Dir(abs)); up.new != "" && up.new != "." {
-						d.new = up.new
-					}
-				}
+		}
+		switch {
+		case up.absent && up.in:
+			d.rel, d.in = path.Join(up.rel, name), true
+		case up.absent && up.source != "":
+			r, err := filepath.Rel(name, up.source)
+			if d.in = err == nil && r == "."; d.in {
+				d.rel = "."
+			} else if err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+				d.source = r
+			}
+		case up.absent:
+		default:
+			if rel, ok := paths.Under(source, abs); ok {
+				d.rel, d.in = path.Clean(filepath.ToSlash(rel)), true // Clean: "" vira "."
+			} else if d.absent && noSource {
+				d.source, _ = paths.Under(abs, source)
+			}
+		}
+		if d.in && d.absent {
+			if d.new = d.rel; up.new != "" && up.new != "." {
+				d.new = up.new
 			}
 		}
 		seen[abs] = d
 		return d
 	}
 	var out []Leak
+	have := map[Leak]bool{}
 	add := func(l Leak) {
-		if !slices.Contains(out, l) {
+		if !have[l] {
+			have[l] = true
 			out = append(out, l)
 		}
 	}

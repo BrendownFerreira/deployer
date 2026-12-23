@@ -58,6 +58,29 @@ func TestLeaks(t *testing.T) {
 	}
 }
 
+// O source que ainda não existe (um build): o que o pull criaria nele conta igual.
+func TestLeaksSourceMissing(t *testing.T) {
+	proj := t.TempDir()
+	for _, c := range []struct {
+		name               string
+		source, dest       string
+		rels, pats, wanted []string
+	}{
+		{"sem exclude", "public", "", []string{"public/x/a", "public/b"}, nil, []string{"/x/", "/b"}},
+		{"excluído", "public", "", []string{"public/x/a", "public/b"}, []string{"/x/", "/b"}, nil},
+		{"só o conteúdo", "public", "", []string{"public/x/a"}, []string{"x/**"}, []string{"/x/"}},
+		{"source abaixo de pastas novas", "a/b/c", "a", []string{"x/1", "b/1", "b/c/1", "b/c/d/e/1", "b/cc/1"}, nil, []string{"/1", "/d/"}},
+	} {
+		var lines []string
+		for _, l := range Leaks(filepath.Join(proj, c.source), filepath.Join(proj, c.dest), c.rels, []PushExclude{excl(t, "p", c.pats...)}) {
+			lines = append(lines, l.Line)
+		}
+		if !slices.Equal(lines, c.wanted) {
+			t.Errorf("%s: %q, quero %q", c.name, lines, c.wanted)
+		}
+	}
+}
+
 // "to/", com a barra: o próprio to, que o before ainda vai criar, arquivo ou pasta.
 func TestLeaksSourceToBeCreated(t *testing.T) {
 	proj := t.TempDir()
@@ -93,6 +116,9 @@ func TestLeaksEveryTarget(t *testing.T) {
 	got := Leaks(proj, dest, []string{"a"}, []PushExclude{excl(t, "a", "/in/"), excl(t, "b"), {Target: "c", Err: undef}})
 	if len(got) != 1 || got[0].Target != "b" || got[0].Line != "/in/" {
 		t.Fatalf("got %+v", got)
+	}
+	if got = Leaks(proj, dest, []string{"a"}, []PushExclude{{Target: "c", Err: undef}, excl(t, "b")}); len(got) != 2 || got[1].Line != "/in/" {
+		t.Fatalf("a variável de um alvo não cala os seguintes: %+v", got)
 	}
 	got = Leaks(proj, dest, []string{"a"}, []PushExclude{excl(t, "a", "/in/"), {Target: "c", Err: undef}})
 	if len(got) != 1 || got[0].Err != undef {

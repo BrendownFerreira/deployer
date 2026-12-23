@@ -3,6 +3,7 @@ package pull
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -50,7 +51,11 @@ func Transfer(ctx context.Context, t transport.Transport, root string, s *Source
 					continue
 				}
 				if fatal(err) {
-					stop(err) // aqui, e não em quem recebe: este worker não pode pegar o próximo
+					cause := fmt.Errorf("%w", err) // um valor só deste worker: a mesma sentinela pode vir de vários
+					stop(cause)                    // aqui, e não em quem recebe: este worker não pode pegar o próximo
+					if context.Cause(ctx) != cause {
+						continue // outro parou antes: é a mesma queda, e não outra falha
+					}
 				}
 				results <- Outcome{it, got, err}
 			}

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/match"
@@ -49,6 +51,9 @@ type Params struct {
 	All, Force    bool
 	Reg           *Registry
 }
+
+// AddBytes soma um tamanho que veio do servidor: negativo não conta, e o total para no máximo em vez de estourar.
+func AddBytes(total, size int64) int64 { return total + min(max(size, 0), math.MaxInt64-total) }
 
 // within: p é dir, ou está dentro dele, por segmento inteiro.
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
@@ -120,6 +125,11 @@ func (s *Source) read(ctx context.Context, p Params) error {
 		list = append(list, i)
 	}
 
+	times := map[string]int{} // nome repetido só vem de um servidor fora do comum: não se sabe qual dos dois vale
+	for _, i := range list {
+		times[i.Path]++
+	}
+	repeated := map[string]bool{} // os arquivos repetidos já vistos
 	whole := !s.ByPath
 	found := map[string]bool{} // caminhos pedidos que casaram com algo
 	asked := func(rel string) (ok bool) {
@@ -139,11 +149,13 @@ func (s *Source) read(ctx context.Context, p Params) error {
 			if asked(i.Path) || whole {
 				s.Skipped = append(s.Skipped, i.Path)
 			}
+		case repeated[i.Path]:
 		default:
+			repeated[i.Path] = times[i.Path] > 1
 			byPath := asked(i.Path)
 			if !i.Dir {
 				s.AvailFiles++
-				s.AvailBytes += max(i.Size, 0)
+				s.AvailBytes = AddBytes(s.AvailBytes, i.Size)
 			}
 			if byPath || whole && (i.Dir || s.File || p.All || s.Cfg.Latest <= 0) {
 				chosen = append(chosen, i)
@@ -154,9 +166,15 @@ func (s *Source) read(ctx context.Context, p Params) error {
 		}
 	}
 	slices.Sort(s.Skipped)
+	s.Skipped = slices.Compact(s.Skipped)
 	for _, a := range p.Ask.Paths {
 		if found[a] {
 			continue
+		}
+		for r := range refused {
+			if within(a, r) {
+				return fmt.Errorf("%s/%s: a pasta %s foi recusada: %s", s.Cfg.Name, a, r, Refuse(r))
+			}
 		}
 		msg := fmt.Sprintf("%s/%s não está na origem", s.Cfg.Name, a)
 		for e := range excluded {
@@ -187,31 +205,39 @@ func (s *Source) read(ctx context.Context, p Params) error {
 		}
 	}
 	slices.SortFunc(chosen, func(a, b transport.Info) int { return strings.Compare(a.Path, b.Path) })
-	return s.classify(p, chosen)
+	return s.classify(p, chosen, repeated)
 }
 
 // classify vem depois de latest, para o segundo mais novo não entrar calado no lugar de um recusado.
-func (s *Source) classify(p Params, chosen []transport.Info) error {
+func (s *Source) classify(p Params, chosen []transport.Info, repeated map[string]bool) error {
 	project, err := os.OpenRoot(p.Project)
 	if err != nil {
 		return err
 	}
 	defer project.Close()
-	if !s.File {
+	// A pasta mais funda que já existe no caminho do destino. Um arquivo ali só apareceria no OpenDest, depois do before.
+	for d := s.Dir(); ; d = path.Dir(d) {
 		// Stat, e não Lstat: um link para pasta dentro do projeto vale; o que sai dele é erro.
-		fi, err := project.Stat(filepath.FromSlash(s.Cfg.To))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return err
-		case !fi.IsDir():
-			return fmt.Errorf("o destino %s existe e não é uma pasta", s.Cfg.To)
+		fi, err := project.Stat(filepath.FromSlash(d))
+		if d != "." && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
+			continue
 		}
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("não dá para gravar no destino %s: %s existe e não é uma pasta", s.Cfg.To, d)
+		}
+		break
 	}
 	clash := CaseClashes(chosen)
 	for _, i := range chosen {
 		reason := Refuse(i.Path)
-		if reason == "" && clash[i.Path] {
+		switch {
+		case reason != "":
+		case repeated[i.Path]:
+			reason = "nome repetido na listagem"
+		case clash[i.Path]:
 			reason = "outro nome só difere em maiúsculas"
 		}
 		if reason != "" {
@@ -237,7 +263,8 @@ func (s *Source) classify(p Params, chosen []transport.Info) error {
 }
 
 // Recheck confere now, lida depois de um before, contra o plano mostrado: o que o plano não mostrou,
-// ou cujo arquivo local mudou desde então, não está coberto pelo --force. Muda now no lugar.
+// ou cujo arquivo local mudou desde então, não está coberto pelo --force. Um verify assim segue comparando,
+// e só vira conflito se for diferente. Muda now no lugar.
 func Recheck(plan, now []Item) {
 	shown := make(map[string]fs.FileInfo, len(plan))
 	for _, it := range plan {
@@ -252,7 +279,11 @@ func Recheck(plan, now []Item) {
 		if ok && sameLocal(was, it.Local) {
 			continue
 		}
-		it.Action, it.Force = Conflict, false
+		it.Force = false
+		if it.Action == Verify {
+			continue
+		}
+		it.Action = Conflict
 		it.Reason = "conflito novo depois do before; mova ou apague o arquivo local e rode de novo"
 	}
 }

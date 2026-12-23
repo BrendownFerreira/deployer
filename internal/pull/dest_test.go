@@ -130,6 +130,23 @@ func TestGetKeepsSameSizeEdit(t *testing.T) {
 	}
 }
 
+// Nem a que restaura a data: aí só o tamanho a denuncia.
+func TestGetKeepsEditWithSameDate(t *testing.T) {
+	x := destFixture(t)
+	p := filepath.Join(x.proj, "in", "f")
+	write(t, p, "velho")
+	it := x.item(t, "f", Download)
+	tr := during{Transport: x.tr, act: func() {
+		write(t, p, "editado aqui")
+		if err := os.Chtimes(p, it.Local.ModTime(), it.Local.ModTime()); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := x.d.Get(bg, tr, x.from, "f", it); !errors.Is(err, ErrLocalChanged) || read(t, p) != "editado aqui" {
+		t.Fatalf("err = %v, %q", err, read(t, p))
+	}
+}
+
 func TestGetVerify(t *testing.T) {
 	x := destFixture(t)
 	p := filepath.Join(x.proj, "in", "f")
@@ -150,6 +167,12 @@ func TestGetVerify(t *testing.T) {
 	it.Force = true
 	if g, err := x.d.Get(bg, x.tr, x.from, "f", it); err != nil || g.Same || read(t, p) != "novo" {
 		t.Fatalf("com force: %+v, %v, %q", g, err, read(t, p))
+	}
+
+	write(t, p, "meu!")
+	tr := during{Transport: x.tr, act: func() { os.Remove(p) }}
+	if g, err := x.d.Get(bg, tr, x.from, "f", x.item(t, "f", Verify)); err != nil || g.Same || g.Local == nil || read(t, p) != "novo" {
+		t.Fatalf("sumiu no meio: %+v, %v", g, err)
 	}
 	x.noTemp(t)
 }

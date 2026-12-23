@@ -245,3 +245,46 @@ func TestTransferDropsInterrupted(t *testing.T) {
 		t.Fatalf("%+v, %v", out, err)
 	}
 }
+
+// drop é uma queda cujo primeiro errors.Is espera os outros: todos passam juntos por onde a parada é decidida.
+type drop struct{ meet func() }
+
+func (d *drop) Error() string { return "caiu" }
+func (d *drop) Is(target error) bool {
+	d.meet()
+	return target == transport.ErrLost
+}
+
+func TestTransferSameDropIsOneFailure(t *testing.T) {
+	x := xfer(t, "a", "b")
+	var both sync.WaitGroup
+	both.Add(2)
+	for _, rel := range []string{"a", "b"} {
+		err := &drop{sync.OnceFunc(func() { both.Done(); both.Wait() })}
+		x.tr.hook[rel] = func(context.Context) (bool, error) { return false, err }
+	}
+	out, err := x.run(bg, 2)
+	if !errors.Is(err, transport.ErrLost) || len(out) != 1 || !errors.Is(out[0].Err, transport.ErrLost) {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+// O que chega inteiro depois da queda dos outros vale, e o próximo pull não o baixa de novo.
+func TestTransferRecordsArrivalAfterStop(t *testing.T) {
+	x := xfer(t, "a", "b")
+	started := make(chan struct{})
+	x.tr.hook["a"] = func(ctx context.Context) (bool, error) {
+		close(started)
+		<-ctx.Done()
+		return false, nil
+	}
+	x.tr.hook["b"] = func(context.Context) (bool, error) {
+		<-started
+		return false, transport.ErrLost
+	}
+	out, err := x.run(bg, 2)
+	if !errors.Is(err, transport.ErrLost) || len(out) != 2 {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	x.arrived(t, out, "a")
+}

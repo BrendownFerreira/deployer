@@ -93,14 +93,15 @@ func (d *Dest) Get(ctx context.Context, t transport.Transport, from, name string
 		return g, err
 	}
 	if it.Action == Verify {
-		if g.Same, err = d.equal(tmp, l); err != nil {
+		g.Same, err = d.equal(tmp, l)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // o local sumiu durante a cópia: não há o que perder
+		case err != nil:
 			return g, err
-		}
-		if g.Same {
+		case g.Same:
 			g.Local = it.Local
 			return g, d.untouched(l, it.Local)
-		}
-		if !it.Force {
+		case !it.Force:
 			return g, ErrDiffers
 		}
 	}

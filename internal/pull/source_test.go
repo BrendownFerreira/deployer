@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -289,6 +290,9 @@ func TestReadSkipsLinks(t *testing.T) {
 	if s := read1(t, f.asks("db/a"), db()); len(s.Skipped) != 0 {
 		t.Fatal(s.Skipped)
 	}
+	if s := read1(t, f.asks("db/link"), db()); len(s.Items) != 0 || !slices.Equal(s.Skipped, []string{"link"}) {
+		t.Fatalf("pedido: %+v %q", s.Items, s.Skipped)
+	}
 }
 
 func TestReadMissingSource(t *testing.T) {
@@ -297,8 +301,10 @@ func TestReadMissingSource(t *testing.T) {
 	if s.State != StateError || !strings.Contains(s.Err.Error(), "não existe no servidor") {
 		t.Fatal(s.State, s.Err)
 	}
-	if s := Read(bg, f.asks(), db(before)); s.State != StateHook || s.Err != nil {
-		t.Fatal(s.State, s.Err)
+	for _, b := range []func(*config.PullSource){before, func(s *config.PullSource) { s.Hooks.Remote.Before = []string{"x"} }} {
+		if s := Read(bg, f.asks(), db(b)); s.State != StateHook || s.Err != nil {
+			t.Fatal(s.State, s.Err)
+		}
 	}
 	gone := t.TempDir()
 	link(t, gone, filepath.Join(f.root, "src"))
@@ -401,7 +407,98 @@ func TestReadDestNotDir(t *testing.T) {
 	f := srv(t)
 	f.put(t, "a", 1)
 	write(t, filepath.Join(f.project, "in"), "")
+	for _, c := range [][2]string{{"src", "in"}, {"src", "in/x"}, {"src", "in/x/y"}, {"src/a", "in/x"}} {
+		s := Read(bg, f.asks(), db(func(s *config.PullSource) { s.Path, s.To = c[0], c[1] }))
+		if s.State != StateError || !strings.Contains(s.Err.Error(), "destino "+c[1]) || !strings.Contains(s.Err.Error(), "in existe e não é uma pasta") {
+			t.Errorf("%v: %s %v", c, s.State, s.Err)
+		}
+	}
+}
+
+func TestReadPathInsideRefusedDir(t *testing.T) {
+	f := srv(t)
+	f.put(t, "s/.git/config", 1)
+	s := Read(bg, f.asks("db/s/.git/config"), db())
+	if s.State != StateError || !strings.Contains(s.Err.Error(), "a pasta s/.git foi recusada") ||
+		!strings.Contains(s.Err.Error(), "nome reservado do git") || strings.Contains(s.Err.Error(), "não está na origem") {
+		t.Fatal(s.State, s.Err)
+	}
+}
+
+func TestReadRepeatedName(t *testing.T) {
+	f := srv(t)
+	f.put(t, "x", 1)
+	p := f.asks()
+	p.T = listed{Transport: p.T, infos: []transport.Info{
+		{Path: "a", Size: 3}, {Path: "b", Size: 1}, {Path: "a", Size: 5}, {Path: "d", Dir: true}, {Path: "d", Size: 1},
+		{Path: "l", Symlink: true}, {Path: "l", Symlink: true}}}
+	s := read1(t, p, db())
+	want(t, s, "a", "b", "d")
+	for i, a := range []Action{Refused, Download, Refused} {
+		if it := s.Items[i]; it.Action != a || (it.Reason == "nome repetido na listagem") != (a == Refused) {
+			t.Fatalf("%+v", it)
+		}
+	}
+	if s.AvailFiles != 3 || s.AvailBytes != 5 || !slices.Equal(s.Skipped, []string{"l"}) {
+		t.Fatalf("%d %d %q", s.AvailFiles, s.AvailBytes, s.Skipped)
+	}
+	want(t, read1(t, p, db(latest(2))), "b", "d")
+}
+
+func TestAddBytesStopsAtMax(t *testing.T) {
+	for _, c := range [][3]int64{{1, 2, 3}, {4, -1, 4}, {math.MaxInt64 - 1, 1, math.MaxInt64}, {math.MaxInt64, math.MaxInt64, math.MaxInt64}} {
+		if got := AddBytes(c[0], c[1]); got != c[2] {
+			t.Errorf("%d + %d = %d", c[0], c[1], got)
+		}
+	}
+	f := srv(t)
+	f.put(t, "x", 1)
+	p := f.asks()
+	p.T = listed{Transport: p.T, infos: []transport.Info{{Path: "a", Size: math.MaxInt64}, {Path: "b", Size: math.MaxInt64}}}
+	if s := read1(t, p, db()); s.AvailBytes != math.MaxInt64 {
+		t.Fatal(s.AvailBytes)
+	}
+}
+
+func TestReadFileDestOccupied(t *testing.T) {
+	f := srv(t)
+	f.put(t, "a", 1)
+	write(t, filepath.Join(f.project, "in"), "outro tamanho")
+	all(t, read1(t, f.asks(), db(func(s *config.PullSource) { s.Path = "src/a" })), Conflict)
+}
+
+func TestReadLookError(t *testing.T) {
+	f := srv(t)
+	f.put(t, "sub/y", 1)
+	if err := os.MkdirAll(filepath.Join(f.project, "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link(t, t.TempDir(), filepath.Join(f.project, "in", "sub"))
 	if s := Read(bg, f.asks(), db()); s.State != StateError {
+		t.Fatal(s.State, s.Err)
+	}
+}
+
+// followed troca a resposta do Follow da raiz.
+type followed struct {
+	transport.Transport
+	info transport.Info
+}
+
+func (f followed) Follow(context.Context, string) (transport.Info, error) { return f.info, nil }
+
+func TestReadSpecial(t *testing.T) {
+	f := srv(t)
+	f.put(t, "x", 1)
+	p := f.asks()
+	p.T = listed{Transport: p.T, infos: []transport.Info{{Path: "a"}, {Path: "fifo", Special: true}}}
+	s := read1(t, p, db())
+	want(t, s, "a")
+	if !slices.Equal(s.Skipped, []string{"fifo"}) || s.AvailFiles != 1 {
+		t.Fatalf("%q %d", s.Skipped, s.AvailFiles)
+	}
+	p.T = followed{p.T, transport.Info{Special: true}}
+	if s := Read(bg, p, db()); s.State != StateError || !strings.Contains(s.Err.Error(), "não é arquivo nem pasta") {
 		t.Fatal(s.State, s.Err)
 	}
 }
@@ -420,13 +517,29 @@ func TestRecheck(t *testing.T) {
 	it := func(p string, local fs.FileInfo, act Action, force bool) Item {
 		return Item{Remote: transport.Info{Path: p}, Local: local, Action: act, Force: force}
 	}
-	plan := []Item{it("a", a, Download, true)}
-	now := []Item{it("a", a, Download, true), it("b", a, Download, true), it("a", bigger, Download, true), it("c", a, Conflict, false)}
-	Recheck(plan, now)
-	if now[0].Action != Download || !now[0].Force {
-		t.Fatalf("%+v", now[0])
+	at := time.Unix(1, 0)
+	if err := os.Chtimes(filepath.Join(f, "a"), at, at); err != nil {
+		t.Fatal(err)
 	}
-	for _, i := range now[1:] {
+	touched, err := os.Lstat(filepath.Join(f, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := []Item{it("a", a, Download, true), it("v", a, Verify, true), it("w", a, Verify, true), it("sumido", nil, Download, false)}
+	now := []Item{it("a", a, Download, true), it("novo", nil, Download, false), // cobertos, ou nada a cobrir
+		it("v", a, Verify, true), it("w", touched, Verify, true), it("x", a, Verify, true), it("y", a, Verify, false),
+		it("b", a, Download, true), it("a", bigger, Download, true), it("c", a, Conflict, false),
+		it("a", touched, Download, true), it("sumido", a, Download, true)}
+	Recheck(plan, now)
+	if now[0].Action != Download || !now[0].Force || now[1].Action != Download {
+		t.Fatalf("%+v", now[:2])
+	}
+	for n, i := range now[2:6] { // o verify que o plano não mostrou, ou de outro arquivo local, compara como sem --force
+		if i.Action != Verify || i.Force != (n == 0) || i.Reason != "" {
+			t.Fatalf("%+v", i)
+		}
+	}
+	for _, i := range now[6:] {
 		if i.Action != Conflict || i.Force || !strings.Contains(i.Reason, "mova ou apague o arquivo local") || strings.Contains(i.Reason, "--force") {
 			t.Fatalf("%+v", i)
 		}
