@@ -306,3 +306,72 @@ func TestNotIgnoredBrokenRepository(t *testing.T) {
 		t.Errorf("sem git: %q, %v", got, err)
 	}
 }
+
+// O config do git que veio com a pasta não roda programa nenhum: o resumo da confiança não o mostra.
+func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sem git")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(t *testing.T, dir string, args ...string) string {
+		t.Helper()
+		o, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=x", "-c", "user.email=x@x"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %s", args, o)
+		}
+		return strings.TrimSpace(string(o))
+	}
+	const script = "#!/bin/sh\necho rodou > marca\n"
+	for name, build := range map[string]func(t *testing.T, dir string){
+		// HEAD, config, index, objects e refs versionados como arquivos comuns: chegam por um git clone.
+		"repositório embutido": func(t *testing.T, dir string) {
+			for _, f := range []string{"HEAD", "config", "index", "objects", "refs"} {
+				if err := os.Rename(filepath.Join(dir, ".git", f), filepath.Join(dir, f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = sh ./x.sh\n")
+		},
+		// O .gitignore só existe no índice, e o conteúdo dele "falta": o git iria buscá-lo no remote.
+		"busca de objeto ausente": func(t *testing.T, dir string) {
+			blob := git(t, dir, "rev-parse", "HEAD:.gitignore")
+			git(t, dir, "update-index", "--skip-worktree", ".gitignore")
+			for _, p := range []string{".gitignore", ".git/objects/" + blob[:2] + "/" + blob[2:]} {
+				if err := os.Chmod(filepath.Join(dir, p), 0o600); err != nil { // o objeto nasce só leitura
+					t.Fatal(err)
+				}
+				if err := os.Remove(filepath.Join(dir, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(t, filepath.Join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tpartialClone = origin\n"+
+				"[remote \"origin\"]\n\turl = ext::sh ./x.sh\n\tpromisor = true\n[protocol \"ext\"]\n\tallow = always\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			mark := filepath.Join(dir, "marca")
+			git(t, dir, "init", "-q")
+			write(t, filepath.Join(dir, ".gitignore"), "/in/\n")
+			write(t, filepath.Join(dir, "x.sh"), script)
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "-qm", "x")
+			build(t, dir)
+
+			plain := exec.Command("git", "check-ignore", "-z", "--stdin") // controle: sem proteção, o comando roda
+			plain.Dir, plain.Stdin = dir, strings.NewReader("in/a")
+			o, err := plain.CombinedOutput()
+			if os.Remove(mark) != nil {
+				t.Skipf("este git não dispara a via nem sem a proteção: %v, %s", err, o)
+			}
+			got, err := NotIgnored(bg, dir, []string{"in/a"})
+			if _, serr := os.Stat(mark); !os.IsNotExist(serr) {
+				t.Fatalf("o comando do config rodou: %q, %v", got, err)
+			}
+		})
+	}
+}

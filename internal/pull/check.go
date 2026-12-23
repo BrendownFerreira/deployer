@@ -54,7 +54,9 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 // NotIgnored devolve os caminhos de rels (relativos a dir) que o git não ignora.
 // Sem git instalado, ou sem .git de dir para cima, é nil, nil; fora isso, falha do git é erro.
 func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
+	// O config do git pode ter vindo com a pasta, e o resumo da confiança não mostra o que ele rodaria: aqui não roda.
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "check-ignore", "-z", "--stdin")
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()

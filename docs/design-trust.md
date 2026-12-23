@@ -69,6 +69,8 @@ No começo de `plan`, `push` e `pull` (inclusive `--dry-run`), depois de ler o c
 
 O `--yes` não muda nenhuma linha da tabela.
 
+Depois da confiança, o `pull` consulta o git da pasta sem deixar o config dele rodar programa algum (design-pull §9). Resíduo aceito: numa pasta que já veio com um `.git` pronto, o git ainda abre o `core.excludesFile` desse config, e com um caminho de rede isso conecta ao host, o que o resumo não mostra.
+
 ### 4.4 O resumo
 
 Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no arquivo (sem expandir `${VAR}`):
