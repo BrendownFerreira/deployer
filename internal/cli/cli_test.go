@@ -774,6 +774,11 @@ func TestValidatePull(t *testing.T) {
 	if code, errs := validate(`{"logs":{"path":"storage/logs","exclude":["["]}}`); code != 2 || !strings.Contains(errs, `origem "logs"`) {
 		t.Fatalf("%d %s", code, errs)
 	}
+	// alvo com variável ausente no próprio exclude: a origem continua sendo conferida
+	write(t, cfg, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","exclude":["${FALTA_NO_ALVO}"],"pull":{"logs":{"path":"l","exclude":["["]}}}}}`)
+	if code, _, errs := run(t, false, "validate", "-c", cfg); code != 2 || !strings.Contains(errs, `origem "logs"`) {
+		t.Fatalf("%d %s", code, errs)
+	}
 	// o bloco da §4 do desenho
 	if code, errs := validate(`{
 	  "database": { "path": "storage/app/private/backups/database", "latest": 1 },

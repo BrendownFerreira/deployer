@@ -272,3 +272,25 @@ func TestTrustPrintsPull(t *testing.T) {
 		t.Errorf("valor vazou:\n%s%s", out, errs)
 	}
 }
+
+// O que vem do config não pode reescrever o terminal nem forjar linhas no resumo.
+func TestTrustPrintsPullEscaped(t *testing.T) {
+	f := setup(t, func(_ map[string]any, tg map[string]any) {
+		tg["type"], tg["host"], tg["user"], tg["path"] = "sftp", "h.example", "u", "/srv/\x1b[2K"
+		tg["pull"] = map[string]any{"lo\u202egs": map[string]any{"path": "a", "to": "x\ny",
+			"hooks": map[string]any{"remote": map[string]any{"before": []string{"dump \x1b[2J"}}}}}
+	})
+	untrust(t)
+	code, out, errs := run(t, false, "trust", "-c", f.cfg)
+	if code != 0 {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	for _, want := range []string{
+		`  pull lo\u202egs: /srv/\x1b[2K/a → ` + filepath.Join(filepath.Dir(f.cfg), `x\x0ay`) + "\n",
+		`  pull lo\u202egs hooks.remote.before: dump \x1b[2J` + "\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sem %q em:\n%s", want, out)
+		}
+	}
+}

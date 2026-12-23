@@ -149,6 +149,13 @@ func (c *Config) checkPull(t *Target) error {
 				return bad("%s: use um caminho relativo, com /", f.name)
 			}
 		}
+		if runtime.GOOS == "windows" { // "in." grava em "in", e a sobreposição textual abaixo não veria
+			for _, seg := range strings.Split(s.To, "/") {
+				if strings.TrimRight(seg, ". ") != seg {
+					return bad("to: o Windows ignora ponto ou espaço no fim de %q e gravaria em outra pasta", seg)
+				}
+			}
+		}
 		for _, o := range names[:i] {
 			if overlaps(filepath.Join(c.Dir, t.Pull[o].To), filepath.Join(c.Dir, s.To)) {
 				return fmt.Errorf("%w: alvo %q: os destinos das origens %q e %q se sobrepõem (um contém o outro)", ErrConfig, t.Name, o, n)
@@ -317,11 +324,15 @@ func Load(path string) (*Config, error) {
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
-			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+			if t.connErr == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+				err := fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
 				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
-					return nil, fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
+					err = fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
-				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
+				if t.err == nil {
+					return nil, err
+				}
+				t.connErr = err // o push segue mostrando a variável ausente; o pull para aqui
 			}
 		}
 	}

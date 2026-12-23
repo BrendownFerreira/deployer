@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,11 +29,15 @@ func TestPullParsed(t *testing.T) {
 	if _, got, err = c.PullTarget("p", []string{"logs", "logs"}); err != nil || len(got) != 1 || got[0].Name != "logs" {
 		t.Fatalf("pedido repetido: %v, %v", got, err)
 	}
+	if _, got, err = c.PullTarget("p", []string{"logs", "db"}); err != nil || len(got) != 2 || got[0].Name != "db" || got[1].Name != "logs" {
+		t.Fatalf("pedido fora de ordem: %v, %v", got, err)
+	}
 }
 
 func TestPullRules(t *testing.T) {
 	for _, c := range []struct{ typ, pull, want string }{
 		{"sftp", `{}`, "pull"},
+		{"sftp", `{"":{"path":"x"}}`, "propertyName"},
 		{"sftp", `{"a":{}}`, "path"},
 		{"sftp", `{"a":{"path":"x","latest":0}}`, "latest"},
 		{"sftp", `{"a":{"path":"x","outra":1}}`, "outra"},
@@ -80,6 +85,38 @@ func TestPullUnknownSource(t *testing.T) {
 	}
 }
 
+// No Windows "in." e "in " são a pasta "in", e a checagem de sobreposição, textual, não veria.
+func TestPullDestTrailingDot(t *testing.T) {
+	for _, pull := range []string{`{"a":{"path":"x","to":"in."}}`, `{"a":{"path":"x","to":"in "}}`,
+		`{"a":{"path":"x","to":"d./in"}}`, `{"a":{"path":"x "}}`, `{"a":{"path":"x","to":"..."}}`} {
+		_, err := loadErr(t, fmt.Sprintf(pullBase, "sftp", pull))
+		if runtime.GOOS != "windows" {
+			if err != nil {
+				t.Errorf("%s: %v", pull, err)
+			}
+		} else if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "ponto ou espaço") {
+			t.Errorf("%s: err = %v", pull, err)
+		}
+	}
+	loadJSON(t, fmt.Sprintf(pullBase, "sftp", `{"a":{"path":"x.","to":".env/a.b"}}`))
+}
+
+// A sobreposição do alvo local não depende das variáveis que só o push usa: o pull gravaria na origem.
+func TestPullLocalOverlapWithPushVarMissing(t *testing.T) {
+	for _, push := range []string{`"exclude":["${SO_NO_PUSH}"]`, `"hooks":{"local":{"before":["${SO_NO_PUSH}"]}}`, `"files":{"a":"${SO_NO_PUSH}"}`} {
+		c, err := loadErr(t, `{"source":"app","targets":{"l":{"type":"local","path":"app/dados",`+push+`,"pull":{"a":{"path":"x"}}}}}`)
+		if err != nil {
+			t.Fatalf("%s: o erro do push é o da variável, não o do Load: %v", push, err)
+		}
+		if _, _, err := c.PullTarget("l", nil); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "sobrepõem") {
+			t.Errorf("%s: pull: %v", push, err)
+		}
+		if _, err := c.Target("l"); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "SO_NO_PUSH") {
+			t.Errorf("%s: push: %v", push, err)
+		}
+	}
+}
+
 // Cada comando exige só as variáveis que usa.
 func TestPullVars(t *testing.T) {
 	t.Setenv("PULL_OK", "valor-secreto")
@@ -109,6 +146,15 @@ func TestPullVars(t *testing.T) {
 	c = loadJSON(t, fmt.Sprintf(pullBase, "sftp", `{"b":{"path":"y","hooks":{"local":{"after":["${PULL_FALTA}"]}}}}`))
 	if _, err := c.Target("p"); err != nil {
 		t.Fatalf("variável só do pull não pode impedir o push: %v", err)
+	}
+	c = loadJSON(t, `{"targets":{
+	  "f":{"type":"sftp","host":"h","user":"u","path":"/srv","files":{"a":"${PULL_FALTA}"},"pull":{"a":{"path":"x"}}},
+	  "n":{"type":"sftp","host":"h","user":"u","path":"/srv","port":"${FALTA_PORTA}","pull":{"a":{"path":"x"}}}}}`)
+	if _, _, err := c.PullTarget("f", nil); err != nil {
+		t.Fatalf("variável só de files não pode impedir o pull: %v", err)
+	}
+	if _, _, err := c.PullTarget("n", nil); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "FALTA_PORTA") {
+		t.Fatalf("port: %v", err)
 	}
 }
 

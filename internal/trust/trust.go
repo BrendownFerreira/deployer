@@ -91,6 +91,21 @@ func walk(path string, v any, out *[]Var) error {
 	return nil
 }
 
+// pullFrom é a origem do pull, só para exibir. Com ${VAR} no path cru não limpa "..": apagaria a variável.
+func pullFrom(local bool, root, p string) string {
+	raw := strings.Contains(root, "${")
+	switch {
+	case !local && !raw:
+		return transport.Join(root, p)
+	case !local:
+		return strings.TrimSuffix(root, "/") + "/" + p
+	case !raw:
+		return filepath.Join(root, p)
+	}
+	sep := string(filepath.Separator)
+	return strings.TrimSuffix(filepath.FromSlash(root), sep) + sep + filepath.FromSlash(p)
+}
+
 // Assess resume o que o config tem de sensível. Hooks vêm crus de cfg; Files e Vars, dos bytes.
 func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	var raw map[string]any
@@ -161,7 +176,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 			for _, name := range slices.Sorted(maps.Keys(t.Pull)) {
 				src := t.Pull[name]
 				// To sem seguir links: ainda não há confiança
-				g.Pull = append(g.Pull, PullSummary{name, transport.Join(root, src.Path), filepath.Join(cfg.Dir, src.To), src.Hooks})
+				g.Pull = append(g.Pull, PullSummary{name, pullFrom(t.Type == "local", root, src.Path), filepath.Join(cfg.Dir, src.To), src.Hooks})
 			}
 		}
 		keys := make([]string, 0, len(fields))

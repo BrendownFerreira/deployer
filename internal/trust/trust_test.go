@@ -267,6 +267,33 @@ func TestAssessPullAloneIsSensitive(t *testing.T) {
 	}
 }
 
+func TestAssessPullOrder(t *testing.T) {
+	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/srv","key":"k","pull":{"z":{"path":"z"},"a":{"path":"a"}}}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 2 || s.Targets[0].Pull[0].Name != "a" || s.Targets[0].Pull[1].Name != "z" {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+// From de um alvo local usa um separador só; com ${VAR} no path, ".." não apaga a variável.
+func TestAssessPullFrom(t *testing.T) {
+	t.Setenv("RAIZ", "/segredo")
+	abs := filepath.ToSlash(t.TempDir())
+	for _, c := range []struct{ target, want string }{
+		{`"type":"sftp","host":"h","user":"u","path":"${RAIZ}/../etc"`, "${RAIZ}/../etc/a"},
+		{`"type":"sftp","host":"h","user":"u","path":"${RAIZ}/"`, "${RAIZ}/a"},
+		{`"type":"sftp","host":"h","user":"u","path":"/srv/x/../etc"`, "/srv/etc/a"},
+		{`"type":"local","path":"` + abs + `"`, filepath.Join(abs, "a")},
+		{`"type":"local","path":"${RAIZ}/../etc"`, filepath.FromSlash("${RAIZ}/../etc/a")},
+	} {
+		cfg, data := load(t, "", `{"source":"src","targets":{"r":{`+c.target+`,"pull":{"l":{"path":"a","to":"in"}}}}}`)
+		s, err := Assess(cfg, data)
+		if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 || s.Targets[0].Pull[0].From != c.want {
+			t.Errorf("%s: %+v, %v, quero %q", c.target, s, err, c.want)
+		}
+	}
+}
+
 func TestAssessPullRawPath(t *testing.T) {
 	t.Setenv("RAIZ", "/segredo")
 	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"${RAIZ}/app","key":"k","pull":{"logs":{"path":"storage/logs"}}}}}`)
