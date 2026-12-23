@@ -7,6 +7,7 @@ Mirror a project folder to an SFTP server, an FTP/FTPS server or a local/network
 - **Plan first.** `deployer plan` shows what would be uploaded, deleted and changed, and touches nothing. `deployer push` shows the same plan, asks, and applies it.
 - **Safe deletes.** It deletes only files it uploaded earlier. Anything else on the server (`.env`, logs, user uploads) is left alone unless you pass `--mirror`.
 - **Nothing extra in your project.** Deploy state is kept outside the project folder and outside the server's public folder (see [State](#state)).
+- **Brings files back.** `deployer pull` fetches the backups, logs and uploads that a target declares, only what changed, and never overwrites a file you edited here (see [Bring files back](#bring-files-back-pull)).
 - **No secrets in the config.** Passwords and key passphrases come from environment variables.
 - **Machine-readable.** `--json` prints one JSON object per command ([format](docs/json-output.md)) and the exit codes are stable.
 
@@ -176,6 +177,8 @@ Concluído: 2 enviados, 0 apagados, 0 chmod, 0 falhas
 | `--json` and no `--yes` | `push` fails (`push --json precisa de --yes`), because with `--json` the plan is not printed for a human to confirm. This applies when there is something to apply; an empty plan ends before the question, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given |
 | `--yes` | Applies without asking; use it in scripts and CI |
 
+`pull` follows the same rules when there is something to download or a command to run (`pull precisa de --yes quando não há terminal`, `pull --json precisa de --yes`); `pull --dry-run` never asks to download.
+
 ### Hooks, per-environment files and variables
 
 On an SFTP target a deploy rarely ends at the upload: the service must restart, dependencies install, the production `.env` has to arrive. Three optional pieces cover that (full reference in [docs/schema.md](docs/schema.md)):
@@ -200,9 +203,9 @@ Hooks run arbitrary commands with the SSH user's rights. Read the commands in `p
 
 ### Trust
 
-A `deployer.json` can run commands (`hooks`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `key` on a network path (`//host/share`, Windows), a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).
+A `deployer.json` can run commands (`hooks`), let a server write files on this machine (`pull`), read files outside the project (`files`, `source`) and expand environment variables (`${VAR}`), so one you did not write (a cloned repository, a PR) must be reviewed first. A config is **sensitive** when it has any `hooks` command, any `files` entry, any `pull` source, `${VAR}` in `source` or a target field (not in `tls`), a non-empty `password_env`, a `key` on a network path (`//host/share`, Windows), a `source` outside the config's folder (symlinks resolved), or any `local` target (a path inside the project, such as `.git/hooks`, can also run code later).
 
-- `plan` and `push` (also with `--dry-run`) ask `Confiar neste deployer.json? [s/N]` before connecting or running anything. The summary shows the raw text of the config (variables are not expanded), including the server and path of each target it lists, and, for `files`, the local origin, which is shown nowhere else. `--yes` does not count as trust.
+- `plan`, `push` and `pull` (also with `--dry-run`) ask `Confiar neste deployer.json? [s/N]` before connecting or running anything. The summary shows the raw text of the config (variables are not expanded), including the server and path of each target it lists, each `pull` source as `server path → local destination` with its commands, and, for `files`, the local origin, which is shown nowhere else. `--yes` does not count as trust.
 - Without a terminal, or with `--json`, they fail with exit 2, with an error that contains `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `).
 - `deployer trust [-c file] [--json]` records trust without asking: running it is the decision. On a config that is not sensitive it prints `nada a confiar` and records nothing. With `--json` it prints `{format, command, config, sha256, sensitive}`.
 - Trust is kept in `trust.json` in the state folder, per absolute path, with the sha256 of the whole file (CRLF normalized). Any edit asks again.
@@ -214,6 +217,72 @@ What trust does not cover:
 - A plain `host` (no `${}`) still receives the project files: check where you push.
 - Scripts that a trusted hook calls can change without a new prompt.
 - `files` origins are checked by path, not by content.
+
+### Bring files back (pull)
+
+`push` goes from your machine to the server; `pull` is the way back, for database dumps, archives, logs and uploads. A target declares named **sources** under `pull`, and `pull` fetches only what those declare (full field reference in [docs/schema.md](docs/schema.md#pull)):
+
+```json
+"pull": {
+  "database": { "path": "storage/app/private/backups/database", "latest": 1 },
+  "files":    { "path": "storage/app/private/backups/system", "latest": 1 },
+  "logs":     { "path": "storage/logs", "to": "storage/logs/prod", "exclude": [".gitignore"] },
+  "dump": {
+    "path": "storage/app/dump",
+    "hooks": {
+      "remote": {
+        "before": ["umask 077; rm -rf storage/app/dump && mkdir -p storage/app/dump && ./scripts/dump.sh > storage/app/dump/parcial && mv storage/app/dump/parcial storage/app/dump/banco-$(date +%F-%H%M).sql.gz"],
+        "after": ["rm -rf storage/app/dump"]
+      }
+    }
+  }
+}
+```
+
+`path` is relative to the target's `path` on the server; `to` is relative to the folder of `deployer.json` and defaults to `path`; `latest` keeps only the N newest files; `exclude` works as in `push`, relative to the source.
+
+| Command | What it does |
+|---|---|
+| `deployer pull prod` | Every source |
+| `deployer pull prod database logs` | Only those |
+| `deployer pull prod logs/laravel.log` | One file or subfolder of a source, ignoring `latest`. Not for a source with `hooks`: ask for the whole source |
+| `--dry-run` | Lists and classifies; downloads nothing, runs nothing and records nothing about the files |
+| `--yes` | No question. Required without a terminal or with `--json` when there is something to download or run |
+| `--all` | Ignores `latest` |
+| `--force` | Overwrites the conflicts the plan showed; you must write at least one source on the command line |
+| `--accept-new-host`, `-c`, `--json`, `-v` | As in `push` |
+
+The command line only narrows what the config declares: a path is matched against the server's listing, never appended to a server path. `pull prod` asks `Baixar? [s/N]` ("Download?") after a plan like this:
+
+```
+database: db -> db (1 de 2; --all mostra todos)
+  + 2.sql  2 B  23/12/2026 09:30
+logs: logs -> prod/logs (2 de 2)
+  + laravel.log  3 B  23/12/2026 09:30
+  ! queue.log  7 B  existe aqui, sem registro e com outro tamanho; --force sobrescreve
+A baixar: 2 arquivos, 5 B. Conflitos: 1
+```
+
+(`de` = "of", `--all mostra todos` = "--all shows all", `existe aqui, sem registro e com outro tamanho` = "exists here, not recorded, different size", `A baixar` = "To download".) It ends with `Concluído: 2 baixados (5 B), 0 em dia, 1 falha` ("Done: 2 downloaded, 0 up to date, 1 failure"), or `Interrompido:` instead of `Concluído:` when the command stopped midway (network, local disk, Ctrl-C).
+
+**What it downloads.** `pull` records, outside the project, what it brought from each source, so running it again fetches only what changed on the server, including a log that grows every day. A file you changed here is a **conflict** and is left alone. A file that exists here without a matching record but has the same size as on the server is downloaded and compared: identical, it is only recorded; different, it is a conflict. `--force` overwrites the conflicts that the plan showed, and the files it was going to compare (not a folder or link in the way of a file). `pull` never deletes anything here, not even what the server's retention already removed there; use `hooks.local.after` if you want that cleanup. On a server that gives no modification times (some FTP servers), changes are detected by size only and `latest` is an error: name the file or use `--all`. To see older backups: `deployer pull prod database --all --dry-run`, then `deployer pull prod database/<name>`.
+
+**Hooks.** Each source can have its own `hooks` (same shape as the target's; `remote` is SFTP only). The target's `hooks`, `files` and `permissions` are not used. The order is: `local.before`, `remote.before` (both after you confirm; if there was a `before`, the source is listed again), download, record, `remote.after`, `local.after`. The `after` hooks run only when everything asked from that source arrived whole: any failure, conflict, refused name, skipped link or file that grew during the copy leaves them unrun, with a warning naming the command (`não rodou [remoto] depois: ...; pode ter sobrado arquivo no servidor`) and exit code 1. A source with a `before` whose plan already shows a conflict or a refused file is skipped entirely, with no command run. A conflict that appears only after `before` is not covered by `--force`. Write the dump under another name and rename it at the end, as above: a dump still being written looks just like a growing log. While a `push` holds the lock, asking for a source with remote commands makes `pull` exit 3 (not with `--dry-run`); otherwise it only warns, as it does for an abandoned lock.
+
+**What comes back must not go out again.** Every file and folder that `pull` would create inside `source` must be excluded from the `push` of **all** targets; otherwise nothing is downloaded or run (exit 2), with the lines to add:
+
+```
+erro: o próximo push para "prod" enviaria o que veio do servidor; acrescente ao exclude do deployer.json:
+  "/db/"
+  "/prod/logs/"
+excluir do push não apaga nada no servidor
+```
+
+(The next push to "prod" would send what came from the server; add these to `exclude`. Excluding deletes nothing on the server.) If the problem only shows up after a `before` hook, that source fails instead (exit 1). For a destination outside `source` there is nothing to add.
+
+**Git.** When git does not ignore something that would be downloaded, `pull` warns with the `.gitignore` line (`o git não ignora o que vem do servidor`). It is a warning, not a block. For a source that only a `before` hook creates, the plan and `--dry-run` cannot check it: the warning comes during the run, when the file is about to be written, so add its `to` to `.gitignore` beforehand. `não deu para conferir o .gitignore` means git did not answer, typically because it refuses the repository (folder owned by someone else without `safe.directory`, invalid `.git/config`); `git status` in the folder shows why.
+
+**The server is untrusted input.** Names that could escape the destination or reach git are refused and listed, never renamed: `.git` (and the short names Windows gives it), a file called `HEAD`, names too long for this system, names that differ only in letter case or invisible characters, repeated names, and on Windows also a trailing dot or space and `<>"|?*` or control characters. A destination outside the project folder, the project folder itself, `.git` or `deployer.json` is refused, as is one that goes through a junction or a link leaving the project. Links and special files in the source are skipped with a warning (20 per source and a line with the rest; `-v` lists them all). Names from the server never reach a command. Files are written through a temporary file, mode `0600` (folders `0700`).
 
 ## How it works
 
@@ -264,7 +333,7 @@ When a file `deployer` uploaded has changed or vanished on the server since, the
 
 ### Safe uploads
 
-Each file is written as `<name>.<random>.deployer-tmp` and renamed into place, so a web server never serves half a file. A temporary file left behind by an interrupted push is an orphan: `plan` warns `temporários órfãos no destino: <N>` ("orphan temporary files on the destination"), and every `push` deletes them before uploading, with or without `--mirror`. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. A `source` or a local `path` that is itself a symlink or junction is followed; symlinks inside the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
+Each file is written as `<name>.<random>.deployer-tmp` and renamed into place, so a web server never serves half a file. `push` also ignores such temporary files in `source` (an interrupted `pull` can leave one behind). A temporary file left behind by an interrupted push is an orphan: `plan` warns `temporários órfãos no destino: <N>` ("orphan temporary files on the destination"), and every `push` deletes them before uploading, with or without `--mirror`. If an FTP server refuses to rename over an existing file, `deployer` deletes the old file and renames right after; that short window is not atomic and is reported as the warning `rename não atômico: <path>`. A `source` or a local `path` that is itself a symlink or junction is followed; symlinks inside the source are skipped with a warning. Two paths that differ only in letter case (`A.txt`, `a.txt`) are an error, because the server may not tell them apart.
 
 ## Targets and authentication
 
@@ -309,6 +378,8 @@ The FTP root is usually the web root itself, so state is never written to an FTP
 `"type": "local"` copies to a folder on this machine or a mounted/network path (for example `//nas/sites/app` or `D:\sites\app`). No credentials are involved. On Windows there are no Unix permission bits, so permission rules are not applied there.
 
 The `path` of a local target must not be the `source` folder, sit inside it, or contain it (a target inside the source would grow by one level on every push; one that contains it would be wiped by `--mirror`). `deployer` refuses such a config with exit code 2. On Windows and macOS the comparison ignores letter case.
+
+On Windows, a local target refuses to write, create or delete through a path with a segment ending in a dot or a space, including its `path` and `state_dir`: a `push` with those fields written that way fails entirely.
 
 ## Permissions
 
@@ -366,10 +437,17 @@ css
 - **FTP does not resume.** A dropped FTP connection fails the file being sent; the others go on over a new connection, and the next push sends what is missing.
 - **Lock on FTP with `state_dir`.** FTP has no exclusive file creation, so the lock is written and checked again 2 seconds later, and renewing it uses one connection besides the `concurrency` ones. By default the state of an FTP target is on your machine, where this does not apply.
 - **`push --json` needs `--yes`.** Without it, `push --json` exits 1 whenever there is something to apply, because the plan is not shown for a person to confirm.
+- **`pull` cannot tell a dump still being written from a growing log.** The generator should write under another name and rename at the end.
+- **Two `pull` runs on the same target at once are not coordinated.** One may delete the dump the other is downloading, and that one exits 1.
+- **FTP folders without read permission may look empty** to `pull`; the warning says `vazia ou sem permissão` ("empty or without permission").
+- **On FTP without modification times**, `pull` does not notice a file replaced by another of the same size: delete the local copy and run it again.
+- **An SFTP server that returns fewer bytes per block than asked** is not served by the fast read: the file fails, it is never left incomplete.
+- **A killed `pull` may leave a `*.deployer-tmp` file** in the destination.
+- **A destination that goes through a junction, or a link leaving the folder of `deployer.json`, is refused** by `pull`.
 
 ## Using with agents
 
-`deployer` ships a short usage guide for coding agents: how to validate, plan, show the user the deletions and drift before pushing, read the exit codes, and never write a secret into the config. It is embedded in the binary, so the installed guide always matches the binary that installed it.
+`deployer` ships a short usage guide for coding agents: how to validate, plan, show the user the deletions and drift before pushing, read the exit codes, bring files back with `pull` without forcing over local changes, and never write a secret into the config. It is embedded in the binary, so the installed guide always matches the binary that installed it.
 
 ```sh
 deployer skill install                 # into ~/.claude/skills/deployer/SKILL.md
@@ -387,13 +465,13 @@ For agents and scripts, the useful parts are `--json` and the exit codes. See [d
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Error (network, login, a push that had failures, cancelled) |
-| 2 | Configuration or usage error |
-| 3 | Target in use: another push holds the lock |
+| 1 | Error (network, login, a push that had failures, cancelled). In `pull` also: a path missing on the server, a conflict or a refused name, a failed file or hook, an `after` hook that could not run |
+| 2 | Configuration or usage error. In `pull` also: unknown source, config not trusted, a destination that `push` would send back |
+| 3 | Target in use: another push holds the lock. In `pull`, only when a requested source has remote hooks |
 
 ## Update notice and privacy
 
-When you run `plan` or `push` (and `validate`, only when the config has a key this version does not know), `deployer` checks in the background whether a newer release exists, and prints one line to stderr after the command finishes:
+When you run `plan`, `push` or `pull` (and `validate`, only when the config has a key this version does not know), `deployer` checks in the background whether a newer release exists, and prints one line to stderr after the command finishes:
 
 ```
 deployer v1.4.0 disponível (você usa v1.2.0): https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0
@@ -405,7 +483,7 @@ What the check does, exactly:
 
 - **What is sent:** one `GET` to `https://api.github.com/repos/BrendownFerreira/deployer/releases/latest` with the header `User-Agent: deployer/<version>`. Nothing about your project, your targets or your files is sent. Like any HTTPS request, GitHub also sees your IP address.
 - **How often:** a successful answer is cached for 24 hours, so the request is made at most once a day. The cache file is `<user cache folder>/deployer/update.json` (Windows `%LocalAppData%\deployer\`, macOS `~/Library/Caches/deployer/`, Linux `$XDG_CACHE_HOME/deployer/` or `~/.cache/deployer/`).
-- **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded, or when `plan`, `push` or `validate` refused a config with a key this version does not know.
+- **It never gets in the way:** it runs alongside the command, is capped at 2 seconds, and any failure is ignored silently. It never changes the exit code, and the notice is only shown when the command succeeded, or when `plan`, `push`, `pull` or `validate` refused a config with a key this version does not know.
 - **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary has no version (`deployer version` prints `dev`).
 - **Turn it off:** `export DEPLOYER_NO_UPDATE_CHECK=1` (PowerShell: `$env:DEPLOYER_NO_UPDATE_CHECK = "1"`; put it in your profile to make it permanent).
 
@@ -416,7 +494,7 @@ What the check does, exactly:
 - [docs/schema.md](docs/schema.md): every `deployer.json` field, defaults and the exclude rules
 - [docs/json-output.md](docs/json-output.md): the `--json` report, field by field, and exit codes
 - [docs/examples](docs/examples): Laravel, Node, static-site and Node-with-hooks configs
-- [docs/design.md](docs/design.md), [docs/design-hooks.md](docs/design-hooks.md): design notes (in Portuguese)
+- [docs/design.md](docs/design.md), [docs/design-hooks.md](docs/design-hooks.md), [docs/design-pull.md](docs/design-pull.md): design notes (in Portuguese)
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## License

@@ -69,6 +69,7 @@ Chave nova e opcional `pull` no alvo. Sem ela nada muda.
 | `exclude` | sintaxe do `exclude` do push, relativa à origem, **sem as exclusões fixas do push**: um `deployer.json` da origem é arquivo comum e `.git` aparece como recusado (§9). Só um `exclude` escrito no config os tira da lista |
 | `hooks` | mesma forma do alvo; `remote` só em `sftp` (barrado no schema) |
 
+- No Windows, segmento de `to` terminado em ponto ou espaço é erro 2 ao ler o config, em todos os comandos, também quando `to` vem de `path`: essa origem precisa de um `to` escrito. Linux e macOS aceitam.
 - No bloco `pull`, `${VAR}` só vale em `hooks`; em `path`, `to` ou `exclude` é erro. A confiança é pelo hash do arquivo: trocar a variável mudaria onde o servidor escreve sem nova pergunta.
 - `latest` e `exclude` não têm efeito quando a origem é um arquivo.
 - Dois destinos do mesmo alvo não podem ser iguais nem um conter o outro: erro 2 ao ler o config, com os dois nomes.
@@ -98,7 +99,7 @@ deployer pull <alvo> [origem[/caminho]...]
 
 1. Ler o config, exigir confiança (§9), validar as origens pedidas.
 2. Conectar. Consultar a trava do alvo sem tomá-la (§8).
-3. Para cada origem, na ordem do nome: `Stat` (ausente é falha `source`; arquivo vira lista de um item cujo `path` é o nome dele), listar, tirar os `*.deployer-tmp`, aplicar `exclude` e o caminho pedido, depois `latest`, e classificar (§7).
+3. Para cada origem, na ordem do nome: `Stat` (ausente é falha `source`; arquivo vira lista de um item cujo `path` é o nome dele), listar, tirar os temporários do deployer (`<nome>.<hex>.deployer-tmp`), aplicar `exclude` e o caminho pedido, depois `latest`, e classificar (§7).
 4. Mostrar o plano. Com `--dry-run`, parar aqui.
 5. Perguntar `Baixar? [s/N]`; o plano mostra os comandos. Se não há arquivo a baixar nem hook a rodar, não pergunta.
 6. Por origem: `local.before`, `remote.before`; se houve algum `before`, repetir o passo 3 para ela; baixar; gravar o registro; `remote.after`; `local.after`. O registro vem antes dos `after`: um `after` interrompido não pode perder o que já chegou.
@@ -171,7 +172,9 @@ O servidor vira **entrada não confiável** para esta máquina.
 - segmento `HEAD`: com ele, o git trata a pasta baixada como repositório e executa o `config` que veio dela, num simples `git status`;
 - segmento terminado em ponto ou espaço (no Windows);
 - segmento comprido demais para o sistema: mais de 255 unidades UTF-16 no Windows, mais de 255 bytes nos outros. No macOS o limite real depende do disco e não foi medido no APFS; o de bytes é o mais restrito e serve a todos: um nome recusado a mais custa menos que a origem inteira cair;
-- dois nomes que só diferem em maiúsculas ou nos pontos que o HFS+ ignora.
+- dois nomes que só diferem em maiúsculas ou nos pontos que o HFS+ ignora;
+- nome repetido na listagem;
+- no Windows, `<>"|?*` e caractere de controle.
 
 Tamanho impossível na listagem (negativo, ou acima do que cabe em 63 bits) também é recusado, e fica fora dos totais.
 
@@ -186,7 +189,7 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - Vale o `exclude` escrito no config (raiz e alvo) e os fixos do push. A exclusão implícita de `files` não conta: passaria aqui e quebraria o push seguinte.
 - Alvo com variável não definida em algum `exclude` não pode ser conferido: erro 2 que diz o alvo e a variável, só se algo cairia em `source`.
 - Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`. A linha sugerida sai sem `/` no fim, porque ainda não se sabe se ele será arquivo ou pasta. Se `to` é o próprio `source`, é erro: não há linha que o exclua.
-- O push também passa a ignorar `*.deployer-tmp` na origem.
+- O push também passa a ignorar, na origem, os temporários do deployer (`<nome>.<hex>.deployer-tmp`).
 
 **Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado, ou sem um `.git` (pasta ou arquivo) da pasta do `deployer.json` para cima, silêncio. Nos outros casos em que o git não responde, aviso de que não deu para conferir. Quem procura o `.git` é o deployer, e não o `git rev-parse`, que com a pasta de outro dono (sem `safe.directory`) ou com o `.git/config` inválido falha como se não houvesse repositório. O pull segue: é aviso, não bloqueio.
 - Origem com `before`: a pergunta se repete depois da releitura e antes de baixar, porque só ali existe o que ele criou. O aviso sai uma vez por origem.
@@ -219,17 +222,17 @@ O erro de cópia interrompida é próprio do `pull`, nunca `io.EOF` nem `io.ErrU
 ```
 $ deployer pull prod database logs
 database: storage/app/private/backups/database -> storage/app/private/backups/database (1 de 77; --all mostra todos)
-  + 2026-12-22.sql.gz    127,0 MB  22/12/2026 03:00
+  + 2026-12-22.sql.gz  127,0 MB  22/12/2026 03:00
 logs: storage/logs -> storage/logs/prod (3 de 3; 1 em dia)
-  + laravel.log            4,3 MB  22/12/2026 13:58
-  ! queue-worker.log      88,0 KB  alterado aqui; --force sobrescreve
+  + laravel.log  4,3 MB  22/12/2026 13:58
+  ! queue-worker.log  88,0 KB  alterado aqui desde o último pull; --force sobrescreve
 A baixar: 2 arquivos, 131,3 MB. Conflitos: 1
 Baixar? [s/N] s
 falha (conflict) logs/queue-worker.log: alterado aqui desde o último pull
 Concluído: 2 baixados (131,3 MB), 1 em dia, 1 falha
 ```
 
-A linha de `verify` diz `existe aqui, sem registro; será comparado`. Os `verify` entram no total e na pergunta, porque trafegam o arquivo inteiro.
+A linha de `verify` diz `existe aqui, sem registro; será comparado`. Os `verify` entram no total e na pergunta, porque trafegam o arquivo inteiro. Quando o comando para no meio (rede, disco daqui ou Ctrl-C), a última linha diz `Interrompido:` em vez de `Concluído:`, e o que não começou não aparece em `failed`.
 
 `--json` usa o envelope de sempre, com `format: 1` e `command: "pull"` (também no `--dry-run`, com `result: null`):
 
@@ -247,19 +250,21 @@ A linha de `verify` diz `existe aqui, sem registro; será comparado`. Os `verify
 }
 ```
 
-- `sources[].state`: `ok`, `created_by_hook` (ainda não existe; o `before` a cria) ou `error`, com `error` ao lado. Vazia é `ok` com `available_files: 0`. `--dry-run` com alguma origem em `error` sai com 1 e lista as demais.
-- `action`: `download`, `verify`, `conflict`, `refused` (com `reason`) ou `same`. Os em dia só aparecem em `files` quando a origem tem `latest` ou foi pedida por caminho, para o agente saber qual é o backup atual; nos outros casos viram só a contagem, para não encher o contexto.
+- `sources[].state`: `ok`, `created_by_hook` (ainda não existe; o `before` a cria) ou `error`, com `error` ao lado. Vazia é `ok` com `available_files: 0`. Uma origem em `error` sai com os números zerados, e a linha `falha (source)` vai para stderr também com `--json`. `--dry-run` com alguma origem em `error` sai com 1 e lista as demais.
+- `action`: `download`, `verify`, `conflict`, `refused` ou `same`; `reason` só em `refused` e `conflict`. Os em dia só aparecem em `files` quando a origem tem `latest` ou foi pedida por caminho, para o agente saber qual é o backup atual; nos outros casos viram só a contagem, para não encher o contexto.
 - Com `--force`, o conflito coberto sai como `download` com `"overwrites": true`, também no `--dry-run --force`.
 - `verified` tem a forma de `downloaded` e lista os que eram iguais e só foram registrados.
 - O argumento que traz um item é `source` + `/` + `path`; numa origem que é arquivo, ou que tem `hooks`, é só `source`.
 - `failed` usa a forma do push, `{ path, op, error }`, com `op` em `conflict`, `refused`, `download` ou `source`; `path` já vem com o nome da origem na frente.
-- Cada item de `result.hooks` traz também `source`. Um `after` do plano que não aparece ali não rodou; o aviso diz qual.
+- Cada item de `result.hooks` traz também `source`. Um `after` do plano que não aparece ali não rodou; o aviso diz qual. Um interrompido no meio aparece ali com `exit_code: null` e também no aviso.
 - `mtime` é `null` quando o alvo não informa data.
+- Um arquivo que cresceu, com `after` declarado, sai em `downloaded` (com `grew`) e em `failed` (`download`).
+- Com destino que o push enviaria, `plan` sai preenchido e `error` tem várias linhas, cada linha de `exclude` já como string JSON.
 - O JSON de `plan` e `push` não muda.
 
 | Saída | Quando |
 |---|---|
-| 0 | tudo o que foi pedido está aqui (um arquivo que cresceu na cópia vem até o tamanho listado, com `grew`); pasta vazia, com aviso; `--dry-run` que conseguiu listar tudo |
+| 0 | tudo o que foi pedido está aqui (um arquivo que cresceu na cópia vem até o tamanho listado, com `grew`, salvo origem com `after`, que sai com 1); pasta vazia, com aviso; `--dry-run` que conseguiu listar tudo |
 | 1 | rede, caminho ausente, conflito, falha em arquivo, hook que falhou, `after` que não pôde rodar, falta de `--yes`, cancelado |
 | 2 | config ou uso: origem inexistente (a mensagem lista os nomes), config não confiado, destino que o push enviaria |
 | 3 | push em andamento e origem com `hooks.remote` |

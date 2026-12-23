@@ -18,6 +18,7 @@ O porquê: deploys do dia a dia em projetos diferentes (Laravel, Node, sites est
 - Binários publicados automaticamente em GitHub Releases.
 - README e docs claros, centrados no uso.
 - Utilizável por agentes automatizados sem que eles reinventem o deploy: uma skill embutida no binário e instalada por comando (§7.9).
+- Trazer do servidor o que o alvo declara (backups, logs, uploads): [design-pull.md](design-pull.md).
 
 **Não-objetivos (v1)**
 - Executar comandos no remoto (migrations, restart de serviço, `storage:link`). Fica para uma versão futura, via `hooks` em SSH. *(Feito depois: ver [design-hooks.md](design-hooks.md).)*
@@ -206,6 +207,7 @@ Para não recalcular hashes de projetos grandes a cada `plan`, a origem guarda e
 | `deployer trust` | Grava a confiança no `deployer.json` atual, sem perguntar ([design-trust.md](design-trust.md)) |
 | `deployer plan <alvo>` | Calcula e mostra o que seria enviado, apagado e o que divergiu. Não altera nada |
 | `deployer push <alvo>` | Calcula, mostra o plano, pede confirmação e aplica |
+| `deployer pull <alvo> [origem[/caminho]...]` | Traz do servidor o que o alvo declara em `pull` ([design-pull.md](design-pull.md)) |
 | `deployer explain <caminho>` | Mostra exclusão e permissão final de um caminho, com as regras que decidiram (§5.4) |
 | `deployer version` | Versão, commit e data do build. `--check` consulta a última release na hora (§7.8) |
 | `deployer skill install` | Instala a skill de uso para agentes (§7.9) |
@@ -315,6 +317,8 @@ O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no biná
 4. Os códigos de saída e o que fazer em cada um (ex.: `3` = lock ocupado, não forçar sem perguntar).
 5. Usar `deployer explain` para entender uma exclusão ou permissão antes de mudar o schema.
 6. Se o `--json` trouxer `update`, avisar o usuário com o link.
+
+A skill também ensina o `pull` ([design-pull.md](design-pull.md) §12).
 
 **Teste:** um teste confere que cada comando e flag citados na skill existem no binário. Assim a skill não fica desatualizada em silêncio.
 

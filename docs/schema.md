@@ -44,6 +44,7 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `permissions` | all | no | none | Extra permission settings, applied **after** the root ones |
 | `files` | all | no | none | Per-environment files, `destination: local file`. See [Files](#files) |
 | `hooks` | all (`hooks.remote`: sftp only) | no | none | Commands before and after the push. See [Hooks](#hooks) |
+| `pull` | all | no | none | Named sources that `deployer pull` brings from the server. See [Pull](#pull) |
 
 The schema checks field names, types and ranges. Fields that do not apply to a type (for example `tls` on an `sftp` target) are accepted by the schema and have no effect.
 
@@ -57,6 +58,8 @@ The schema checks field names, types and ranges. Fields that do not apply to a t
 `source` is always relative to the folder that holds `deployer.json`.
 
 The `path` of a `local` target must not be the `source` folder, be inside it, or contain it: a target inside the source would grow by one level on every push, and one that contains the source would be wiped by `--mirror`. Loading such a config is a configuration error (exit 2). The paths are compared after resolving them, ignoring letter case on Windows and macOS. Sibling folders with a common prefix (`app` and `app2`) are fine.
+
+On Windows, a `local` target refuses to write, create or delete through a path with a segment ending in a dot or a space, including `path` and `state_dir`: a `push` with those fields written that way fails entirely.
 
 `push --mirror` must be sure the state folder is not inside the target folder, otherwise it could delete its own manifests and lock. If one of `path` and `state_dir` is relative, the other is absolute and the server does not report a home folder, it cannot tell and refuses with a configuration error (exit 2). **Write absolute paths for `path` and `state_dir`** on `sftp` and `ftp` targets. Without `--mirror` the same situation is only a warning.
 
@@ -183,13 +186,39 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - **Ctrl-C** stops before the next hook command (a running remote command is cut by closing its session, but the server may keep the process for a while), and `after` hooks never run after a cancel. A failure or Ctrl-C in `remote.before` still writes the `deploys.log` line, with `hooks_ok` and `ok` false.
 - **Trust.** Hooks run arbitrary commands, often as `root`, from a file you can version. `plan` and the `push` question list every command before any remote execution. Do not add hooks to a config you do not trust.
 
+## Pull
+
+```json
+"pull": {
+  "database": { "path": "storage/app/private/backups/database", "latest": 1 },
+  "logs":     { "path": "storage/logs", "to": "storage/logs/prod", "exclude": [".gitignore"] }
+}
+```
+
+`pull` lives inside a target; each key is a **source**. A source name is not empty, has no `/`, `\` or control character and does not start with `-`. At least one source when the key is present. See [Bring files back](../README.md#bring-files-back-pull) for how the command behaves.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `path` | **yes** | File or folder on the server, relative to the target's `path`, with `/`, without `..` |
+| `to` | no | Destination, relative to the folder of `deployer.json`, same rules; default: equal to `path`. A file source becomes a file, a folder a folder. If `source` is not the root and the files should land in it, write it: `"to": "public/uploads"` |
+| `latest` | no | Integer of at least 1: only the N files with the newest date (tie: the greatest name) |
+| `exclude` | no | Same syntax as `exclude`, relative to the source, **without the fixed exclusions of `push`**: a `deployer.json` in the source is an ordinary file, and `.git` shows up as refused |
+| `hooks` | no | Same shape as the target's [`hooks`](#hooks); `remote` only on `sftp` |
+
+- `${VAR}` works only in `hooks`; in `path`, `to` or `exclude` it is an error.
+- `latest` and `exclude` have no effect when the source is a file.
+- Two destinations of one target cannot be equal or contain one another (exit 2, naming both).
+- On Windows, a segment of `to` ending in a dot or a space is an error (exit 2) for every command, also when `to` comes from `path`: a source whose `path` ends like that needs a written `to`. Linux and macOS accept it.
+- **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target, by the `exclude` written in the config (root and target) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines.
+
 ## Variables
 
 Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replaced by the environment variable. `$$` is a literal `$`. A bare `$NAME` is **not** expanded, so shell variables in hook commands (`echo $HOME`) reach the shell unchanged.
 
-- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks`. `port` too, when it is a text with `${VAR}`: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A plain text port such as `"22"` is refused: write the number. The other numeric fields (`keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
+- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks` (in `pull`, only the commands of each source's `hooks`; a variable used only there does not stop `plan` or `push`). `port` too, when it is a text with `${VAR}`: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A plain text port such as `"22"` is refused: write the number. The other numeric fields (`keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
+- `pull` needs the target's connection variables and those of the hooks of the requested sources.
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires its variables.
 - **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
 - **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. So `mysqldump -p${DB_PASS}` never prints the password.

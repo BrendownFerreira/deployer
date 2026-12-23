@@ -8,8 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `deployer pull <target>`: brings backups, logs and uploads back from the server, as declared in the new `pull` block of the target, only what changed, without overwriting a file edited here.
+- Each `pull` source can have its own `hooks` (before and after), such as making a database dump and removing it; the `after` ones run only when everything arrived whole.
+- `pull` refuses to bring into `source` what a `push` would send back, and prints the `exclude` line to add.
 - A config with a key this version does not know now says to check the spelling or update `deployer`, with the releases link, and shows the update notice. `validate` does it too.
 - `plan --json` and `validate --json` recommend the agent skill when it is not installed (not in CI).
+
+### Changed
+
+- `push` and `plan` ignore `deployer`'s own temporary files (`<name>.<hex>.deployer-tmp`) found in `source`.
+- A `deployer.json` with `pull` is refused by v0.2.0 and earlier, also on `push` (exit 2): update `deployer` wherever the file is used.
 
 ### Fixed
 

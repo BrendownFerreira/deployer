@@ -12,6 +12,7 @@ Every command except `skill` accepts `--json`, but not all of them write the obj
 |---|---|
 | `plan <target>` | Always: on success and on failure |
 | `push <target>` | Always: on success and on failure |
+| `pull <target>` | Always: on success and on failure |
 | `validate` | Always: on success and on failure. The object has no `plan` and no `result` (both `null`) |
 | `init` | Only when it fails (for example the file already exists). On success it prints `deployer.json criado` as text |
 | `explain <path>` | Only when it fails. On success it prints text |
@@ -40,13 +41,13 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | integer | Always `1` |
-| `command` | string | `plan`, `push`, `validate`, `init`, `explain`, `version`. A `push --dry-run` reports `plan`. For a usage error with an unknown command it is the word that was typed |
+| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `version`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed |
 | `target` | string | The target name; `""` for commands that take none |
-| `plan` | object or `null` | The computed plan. `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
-| `result` | object or `null` | What `push` did. Only `push` sets it. See [When `result` is set](#when-result-is-set) |
+| `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
+| `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |
 | `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets |
-| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan` and `push` when the command succeeded, by `plan`, `push` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
-| `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a push finished with failed items (see [Exit codes](#exit-codes)). Secrets are replaced by `***` |
+| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan`, `push` and `pull` when the command succeeded, by `plan`, `push`, `pull` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
+| `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a `push` or `pull` finished with failed items (see [Exit codes](#exit-codes)). Secrets are replaced by `***` |
 | `version` | string, optional | Only for `version --check`: the running version |
 
 Treat unknown fields as additions; do not fail on them.
@@ -94,16 +95,99 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 | `push --dry-run` | `null` (the command is reported as `plan`) |
 | `push` failed before applying: bad config, connection error, lock held, `--json` without `--yes`, cancelled | `null` (the `plan` may still be present) |
 
+## `pull`
+
+`pull <target>` writes the same envelope, with `"command": "pull"` (also with `--dry-run`, where `result` is `null`). `plan` and `result` have their own shape:
+
+```json
+{
+  "plan": {
+    "sources": [{ "name": "logs", "state": "ok", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 3, "available_bytes": 4913561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
+    "files": [{ "source": "logs", "path": "laravel.log", "size": 4508876, "mtime": "2026-12-22T16:58:00Z", "action": "download" }],
+    "download_files": 1, "download_bytes": 4508876
+  },
+  "result": {
+    "downloaded": [{ "source": "logs", "path": "laravel.log", "local": "storage/logs/prod/laravel.log", "bytes": 4508876 }],
+    "verified": [], "failed": [], "hooks": []
+  }
+}
+```
+
+`plan.download_files` and `plan.download_bytes` count the `download` and `verify` items (a `verify` transfers the whole file). The plan is the one made before any hook ran; `result` also reflects the listing made after a `before` hook. With `--json` the plan is not shown to a person, so `pull` needs `--yes` when there is something to download or a command to run.
+
+### `plan.sources`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Source name |
+| `state` | string | `ok`; `created_by_hook` (not there yet, its `before` creates it); or `error` |
+| `error` | string, optional | Only with `state: "error"`. Its numbers are then all zero |
+| `path` | string | Path on the server, relative to the target's `path` |
+| `to` | string | Destination, relative to the folder of `deployer.json` |
+| `available_files`, `available_bytes` | integer | Everything in the source after `exclude`. An empty source is `ok` with 0 (and a warning) |
+| `same` | integer | Asked files already up to date |
+| `hooks` | object | The source's commands as written, same shape as `plan.hooks` above |
+
+With `--dry-run`, a source in `error` makes the exit code 1; the others are still listed, and `falha (source) <name>: ...` goes to stderr, also with `--json`. Without `--dry-run`, it is also in `result.failed` with `op: "source"`.
+
+### `plan.files`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `source` | string | Source name |
+| `path` | string | Relative to the source; for a source that is a file, its name |
+| `size` | integer | Size on the server |
+| `mtime` | string or `null` | `null` when the target gives no date |
+| `action` | string | `download`, `verify` (same size, no matching record: it will be compared), `conflict`, `refused` or `same` |
+| `reason` | string, optional | Only in `refused` and `conflict` |
+| `overwrites` | boolean, optional | `true` for a conflict covered by `--force`: it shows as `download`, also with `--dry-run --force` |
+
+`same` items are listed only when the source has `latest` or was asked for by path (so you can tell which backup is current); otherwise they are only counted in `sources[].same`. To ask for one item, pass `source/path`; for a source that is a file, or that has `hooks`, just `source`.
+
+### `result`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `downloaded` | object[] | `{ "source", "path", "local", "bytes" }`, `local` relative to the folder of `deployer.json`. `"grew": true` when the file grew during the copy: it holds the listed size, and the next `pull` fetches it again |
+| `verified` | object[] | Same shape: files that were already identical here and were only recorded |
+| `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict`, `refused`, `download` or `source` |
+| `hooks` | object[] | Like `result.hooks` of `push`, plus `source` |
+
+All lists are always present.
+
+- A source with `after` hooks in which a file grew lists that file twice, in `downloaded` (with `grew`) and in `failed` (`download`): adding both counts it twice.
+- An `after` hook of the plan that is not in `result.hooks` did not run, and a warning names it. One interrupted midway is in `result.hooks` with `exit_code: null` and is also in that warning.
+- When the command stops midway (network, local disk or Ctrl-C), `result` holds what was done, what never started is **not** in `result.failed`, and `error` is set. Check `error` too.
+
+### When a destination would be pushed back
+
+The command exits 2 with `plan` filled, `result` `null` and an `error` of several lines; each `exclude` line in it is already a JSON string, ready to paste into `deployer.json`. If it shows up only after a `before` hook, that source fails instead (exit 1).
+
+### Warnings
+
+Besides the ones shared with `push`, `warnings` may hold: an empty source (`vazia`, or `vazia ou sem permissão` on FTP); links and special files skipped (up to 20 per source, then one line `links ou arquivos especiais pulados em <source>: mais N (use -v para listar tudo)`; all of them with `-v`); files left out by `latest` while there is a `hooks.remote.after`; a `.gitignore` line for what git does not ignore (for a source that a `before` creates, only after that hook ran, never in `--dry-run`), or `não deu para conferir o .gitignore` when git does not answer (for example, it refuses the repository); a skipped source; an `after` that did not run; a file that grew during the copy.
+
+`result` is `null` with `--dry-run` and when the command stops before downloading (bad config, connection error, lock held, `--yes` missing, cancelled at the question, a destination `push` would send back). After that it is set, also when the command is interrupted.
+
+### Exit codes of `pull`
+
+| Code | When |
+|---|---|
+| 0 | Everything asked is here (a file that grew is here up to the listed size, unless the source has `after` hooks); an empty source, with a warning; a `--dry-run` that could list everything, conflicts included |
+| 1 | Network, a missing path, a conflict or refused name, a failed file or hook, an `after` that could not run, `--yes` missing, cancelled |
+| 2 | Configuration or usage: unknown source, `/path` on a source with `hooks`, `--force` with no source written, untrusted config, a destination `push` would send back |
+| 3 | A push is running and a requested source has remote hooks (not with `--dry-run`) |
+
 ## Exit codes
 
 | Code | Meaning | `error` |
 |---|---|---|
 | 0 | Success | absent |
-| 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a push in which some items failed | present, except when the only problem is failed items |
-| 2 | Configuration or usage error: invalid `deployer.json`, unknown target, bad flag, `--mirror` refused because the state folder's position is unknown | present |
-| 3 | The target is in use: another push holds its lock. The message says who and since when | present |
+| 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a `push` or `pull` in which some items failed (see [`pull`](#pull)) | present, except when the only problem is failed items |
+| 2 | Configuration or usage error: invalid `deployer.json`, unknown target or `pull` source, bad flag, untrusted config, `--mirror` refused because the state folder's position is unknown, or a `pull` destination that `push` would send back | present |
+| 3 | The target is in use: another push holds its lock. The message says who and since when. In `pull`, only when a requested source has remote hooks, and never with `--dry-run` | present |
 
-A `plan` or `push` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see the README) first. `--yes` does not count.
+A `plan`, `push` or `pull` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see the README) first. `--yes` does not count.
 
 When a push finishes with failed items, the exit code is 1, `error` is absent, and `result.failed` lists each failure; each failure is also printed to stderr as `falha (<op>) <path>: <message>`. The saved state reflects only what succeeded, so running `push` again continues from there.
 

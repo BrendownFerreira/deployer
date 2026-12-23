@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,7 +14,10 @@ import (
 
 	"github.com/BrendownFerreira/deployer/internal/apply"
 	"github.com/BrendownFerreira/deployer/internal/buildinfo"
+	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/pull"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/update"
 	"github.com/BrendownFerreira/deployer/schema"
 	"github.com/BrendownFerreira/deployer/skill"
@@ -281,12 +285,26 @@ func TestSkillJSONContract(t *testing.T) {
 	rep.Update = &update.Info{}
 	rep.Error = "e"
 	paths := keyPaths(t, rep)
+	// o pull tem plan e result próprios, sob o mesmo envelope
+	pl := newReport("pull", "x")
+	pl.Plan = toJSONPull([]*pull.Source{{Cfg: &config.PullSource{Name: "logs"}, State: pull.StateOK,
+		Items: []pull.Item{{Remote: transport.Info{Path: "a.log", Size: 1}, Action: pull.Download}}}})
+	pl.Result = &jsonPullResult{}
+	pullPaths := keyPaths(t, pl)
+	for _, n := range []string{"plan.sources", "plan.download_files", "plan.download_bytes", "result.downloaded", "result.verified"} {
+		if !pullPaths[n] {
+			t.Errorf("%q não é chave do JSON do pull", n)
+		}
+	}
+	maps.Copy(paths, pullPaths)
 	cfgKeys := schemaKeys(t)
 
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
-		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url"}
+		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url",
+		"plan.sources", "download_files", "download_bytes", "downloaded", "verified"}
 	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key"}
-	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true} // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
+	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
+		"pull": true, "action": true, "conflict": true, "refused": true, "to": true, "created_by_hook": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
 	for _, n := range required {
 		known[n] = true
 		if !resolves(paths, n) {

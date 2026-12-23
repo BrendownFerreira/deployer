@@ -38,6 +38,7 @@ Pedido do dono em 2026-12-18: fechar o risco com **confiança por config**, como
 O config é **sensível** quando tem ao menos uma destas peças, em qualquer alvo:
 - um comando em `hooks`;
 - uma entrada em `files`;
+- uma origem em `pull` (o servidor passa a gravar nesta máquina);
 - `${` em `source` ou num campo de alvo;
 - `source` que, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json`;
 - `key` num caminho de rede (`//host/share`, no Windows: só abrir o arquivo já conecta ao host);
@@ -57,7 +58,7 @@ Config sem nenhuma delas não passa pela confiança (compatível com a v0.1.0).
 
 ### 4.3 Onde a confiança é exigida
 
-No começo de `plan` e `push` (inclusive `--dry-run`), depois de ler o config e antes de `hooks.local.before` e da conexão. `validate`, `explain`, `init`, `version` e `skill` não conectam nem rodam nada e não pedem confiança.
+No começo de `plan`, `push` e `pull` (inclusive `--dry-run`), depois de ler o config e antes de `hooks.local.before` e da conexão. `validate`, `explain`, `init`, `version` e `skill` não conectam nem rodam nada e não pedem confiança.
 
 | Situação | Comportamento |
 |---|---|
@@ -74,6 +75,7 @@ Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no ar
 - o servidor de cada alvo `sftp` ou `ftp` listado (tipo, usuário, host, porta e `path`); sozinho ele não torna o config sensível;
 - os comandos de cada fase de `hooks`;
 - cada `files` como `destino ← origem`;
+- cada origem de `pull` como `servidor → destino` e os comandos dela, crus;
 - os nomes das variáveis `${...}` usadas e em que campo;
 - o `source` quando fica fora da pasta do config: o texto cru se tiver `${`, senão o caminho resolvido;
 - o `path` de todo alvo `local`, com a mesma regra do texto cru.

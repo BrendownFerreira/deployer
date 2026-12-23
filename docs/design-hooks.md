@@ -78,6 +78,7 @@ Isso desfaz dois não-objetivos da v1 (design.md §2): "executar comandos no rem
 
 - `hooks.local.before`, `hooks.local.after`, `hooks.remote.before`, `hooks.remote.after`: listas de strings, cada uma um comando. Todas opcionais. String vazia é erro de schema.
 - `hooks` existe só dentro de um alvo, não na raiz: comandos dependem do ambiente.
+- `hooks` também existe em cada origem de `pull` ([design-pull.md](design-pull.md) §6); ali `local.before` roda depois da pergunta.
 - `hooks.remote` num alvo que não é `sftp` é erro de configuração (exit 2), detectado pelo schema.
 
 ### 4.2 `files` (no alvo)
@@ -94,6 +95,7 @@ Isso desfaz dois não-objetivos da v1 (design.md §2): "executar comandos no rem
 - Momento: depois da validação pelo schema e antes de qualquer outra checagem do config. As checagens (sobreposição `local`/`source`, caminhos de `files`) valem sobre o valor expandido.
 - Variável não definida é erro de configuração (exit 2) com o nome da variável. Definida e vazia é aceita, exceto em `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` e valores de `files`, que o schema exige não vazios: ficarem vazios depois da expansão é erro de configuração que nomeia o campo.
 - `plan` e `push` expandem só o alvo escolhido e `source`: uma variável que só outro alvo usa não precisa existir. `source` é expandido ao carregar o arquivo, então todo comando (inclusive `validate`) exige as variáveis dele. `validate` confere a sintaxe de todos os `${...}` dos alvos, mas não exige que as variáveis deles existam (o `validate` roda em CI, onde elas costumam faltar). Com `-t <alvo>`, o `validate` expande esse alvo e exige as variáveis dele.
+- Os `hooks` das origens de `pull` também expandem `${VAR}`; os outros campos de `pull` não.
 - Um `${VAR}` dentro de um comando de hook é trocado pelo valor **local** da variável antes de o comando ir ao servidor. Para usar uma variável do servidor, escreva `$NOME` ou `$${NOME}`.
 - **Comandos aparecem crus.** O `plan`, a pergunta do `push`, o `--json` e as linhas `> [remoto] ...` mostram o comando como está escrito no arquivo, com `${VAR}` sem expandir. Os valores expandidos dentro de hooks entram na lista do filtro de segredos, então também não aparecem na saída dos comandos. Assim `mysqldump -p${DB_PASS}` nunca mostra a senha. *(Decisão do construtor.)*
 
