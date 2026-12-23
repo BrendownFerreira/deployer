@@ -63,6 +63,9 @@ func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error
 	cmd := git("check-ignore", "-z", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()
+	if ctx.Err() != nil { // no Windows o git morto pelo cancelamento sai com 1, como "nenhum ignorado"
+		return nil, ctx.Err()
+	}
 	if ee := (*exec.ExitError)(nil); err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nenhum ignorado
 		inside, e := git("rev-parse", "--is-inside-work-tree").Output()
 		if ctx.Err() == nil && e == nil && strings.TrimSpace(string(inside)) == "true" {

@@ -13,7 +13,7 @@ import (
 func TestRefuse(t *testing.T) {
 	bad := []string{".git", ".GIT/config", "a/.git/hooks/pre-commit", "git~1", "GIT~2/x", "GI2837~1", "HEAD", "bare/head",
 		"../x", "/x", "a/../b", "a//b", "", "a\x00b",
-		".g\u200cit/config", "\ufeff.git", "HE\u200cAD", "a/.gi\u202et/x", "gi\u200ct~1", ".gi\u206at"}
+		".g\u200cit/config", "\ufeff.git", "HE\u200cAD", "a/.gi\u202et/x", "gi\u200ct~1", ".gi\u206at", "g\u200cit~1", ".g\u200fit"}
 	good := []string{"a.log", ".gitignore", ".github/x", "gitea.log", "backup~1.sql", "HEAD.txt", "deployer.json", "ação.sql", "$(touch x).log", "agit~1", "gi~x",
 		"\U0001F468\u200d\U0001F469.png"}
 	if runtime.GOOS == "windows" {

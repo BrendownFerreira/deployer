@@ -7,8 +7,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/match"
@@ -208,6 +210,20 @@ func TestNotIgnored(t *testing.T) {
 	cancel()
 	if _, err := NotIgnored(ctx, dir, rels); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelado: %v", err)
+	}
+
+	// Cancelado com o git já rodando: no Windows o processo morto sai com 1, o código de "nenhum ignorado".
+	// Tudo ignorado, então qualquer lista na resposta é errada, caia o prazo onde cair.
+	many := make([]string, 20000)
+	for i := range many {
+		many[i] = "in/" + strconv.Itoa(i)
+	}
+	start := time.Now()
+	check("muitos ignorados", many, nil)
+	ctx, cancel = context.WithTimeout(bg, time.Since(start)/2)
+	defer cancel()
+	if got, err := NotIgnored(ctx, dir, many); got != nil || err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancelado no meio: %d caminhos, %v", len(got), err)
 	}
 
 	// Um submódulo (basta o gitlink no índice) faz o git recusar a lista inteira.
