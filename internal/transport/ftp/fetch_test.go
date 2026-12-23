@@ -237,6 +237,108 @@ func TestFetchCancelFreesFrozenRead(t *testing.T) {
 	}
 }
 
+// frozen é um FTP com MLST que para de responder em at, mantendo tudo aberto; reached avisa.
+func frozen(t *testing.T, at string, reached chan<- struct{}) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	serve := func(c net.Conn) {
+		defer c.Close()
+		data, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return
+		}
+		defer data.Close()
+		reply := func(on, msg string) {
+			if on != at {
+				io.WriteString(c, msg+"\r\n")
+				return
+			}
+			select {
+			case reached <- struct{}{}:
+			default:
+			}
+		}
+		reply("", "220 ola")
+		for sc := bufio.NewScanner(c); sc.Scan(); {
+			switch cmd, _, _ := strings.Cut(sc.Text(), " "); cmd {
+			case "USER":
+				reply("", "331 senha")
+			case "PASS":
+				reply("", "230 ok")
+			case "FEAT":
+				reply("", "211-x\r\n MLST type*;size*;modify*;\r\n211 fim")
+			case "EPSV":
+				reply(cmd, fmt.Sprintf("229 ok (|||%d|)", data.Addr().(*net.TCPAddr).Port))
+			case "RETR":
+				if at == cmd {
+					reply(cmd, "")
+					continue
+				}
+				reply("", "150 ok")
+				d, err := data.Accept()
+				if err != nil {
+					return
+				}
+				io.WriteString(d, "0123456789")
+				d.Close()
+				reply("226", "226 ok")
+			case "MLST":
+				reply(cmd, "250-x\r\n type=file;size=10;modify=20260101000000; /a\r\n250 fim")
+			case "TYPE", "NOOP":
+				reply("", "200 ok")
+			default:
+				reply("", "502 nao tem")
+			}
+		}
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serve(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// Preso na conexão de controle, o Ctrl-C também solta na hora, e a conexão fechada não volta ao pool.
+func TestFetchCancelFreesFrozenControl(t *testing.T) {
+	for _, at := range []string{"EPSV", "RETR", "226", "MLST"} {
+		reached := make(chan struct{}, 1)
+		s := &testSrv{port: frozen(t, at, reached)}
+		o := opts(s)
+		o.Stall = 5 * time.Second
+		tr, err := Dial(bg, target(s, "none"), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := tr.(*client)
+		ctx, cancel := context.WithCancel(bg)
+		var t0 time.Time
+		go func() {
+			<-reached
+			time.Sleep(100 * time.Millisecond)
+			t0 = time.Now()
+			cancel()
+		}()
+		want := transport.Info{Size: 10, HasMTime: true, MTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+		_, err = c.Fetch(ctx, "/a", want, sink(t))
+		if el := time.Since(t0); !errors.Is(err, context.Canceled) || el > 2*time.Second {
+			t.Errorf("%s: err = %v, voltou %v depois do cancelamento", at, err, el)
+		}
+		if c.pool.live != 0 {
+			t.Errorf("%s: %d conexões no pool, quero 0", at, c.pool.live)
+		}
+		tr.Close()
+	}
+}
+
 // scripted é um FTP sem MLST que só sabe listar: dirs[caminho] são as linhas do LIST.
 func scripted(t *testing.T, dirs map[string]string) int {
 	t.Helper()
@@ -291,7 +393,7 @@ func scripted(t *testing.T, dirs map[string]string) int {
 func TestFollowLinks(t *testing.T) {
 	const file, link = "-rw-r--r-- 1 u u 3 Jan 01 2026 ", "lrwxrwxrwx 1 u u 3 Jan 01 2026 "
 	port := scripted(t, map[string]string{
-		"/":       file + "a.log\r\n" + link + "ultimo -> a.log\r\n" + link + "pasta -> real\r\n",
+		"/":       file + "a.log\r\n" + link + "ultimo -> a.log\r\n" + link + "pasta -> real\r\n" + link + "quebrado -> nada\r\n",
 		"/ultimo": link + "ultimo -> a.log\r\n",
 		"/pasta":  file + "x\r\n" + file + "y\r\n",
 	})
@@ -308,7 +410,9 @@ func TestFollowLinks(t *testing.T) {
 	if i, err := c.Follow(bg, "/pasta"); err != nil || !i.Dir {
 		t.Fatalf("pasta = %+v, %v", i, err)
 	}
-	if i, err := c.Follow(bg, "/ultimo"); err == nil || !strings.Contains(err.Error(), "não dá para seguir") {
-		t.Fatalf("ultimo = %+v, %v", i, err)
+	for _, p := range []string{"/ultimo", "/quebrado"} { // o LIST de um link quebrado vem vazio
+		if i, err := c.Follow(bg, p); err == nil || !strings.Contains(err.Error(), "não dá para seguir") {
+			t.Fatalf("%s = %+v, %v", p, i, err)
+		}
 	}
 }

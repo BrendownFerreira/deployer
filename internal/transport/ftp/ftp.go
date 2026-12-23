@@ -294,7 +294,12 @@ func (c *client) Stat(ctx context.Context, p string) (transport.Info, error) {
 	if err != nil {
 		return transport.Info{}, err
 	}
+	// só fechar o controle solta a espera por uma resposta que não vem
+	free := context.AfterFunc(ctx, func() { cn.Quit() })
 	i, err := c.statConn(cn, p)
+	if !free() {
+		err = ctx.Err() // conexão fechada não volta ao pool
+	}
 	c.pool.put(cn, err)
 	return i, err
 }
@@ -326,15 +331,18 @@ func (r *reader) Close() error {
 		return nil
 	}
 	r.done = true
-	r.stop()
 	if !r.eof { // leitura interrompida: o servidor pode ainda estar enviando, não reaproveita
 		// O controle fecha antes dos dados: o Close dos dados espera a resposta final do servidor, que num
 		// servidor congelado não vem.
+		r.stop()
 		r.pool.put(r.cn, errors.New("leitura incompleta"))
 		r.resp.Close()
 		return nil
 	}
 	err := r.resp.Close()
+	if !r.stop() {
+		err = r.ctx.Err()
+	}
 	r.pool.put(r.cn, err)
 	return err
 }
@@ -347,13 +355,19 @@ func (c *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	// o controle fica sob o cancelamento até o Close: EPSV, RETR e o 226 final também travam
+	free := context.AfterFunc(ctx, func() { cn.Quit() })
 	resp, err := cn.Retr(p)
 	if err != nil {
+		if !free() {
+			err = ctx.Err()
+		}
 		c.pool.put(cn, err)
 		return nil, mapErr(err)
 	}
 	// cancelamento destrava uma leitura bloqueada na rede
-	stop := context.AfterFunc(ctx, func() { resp.SetDeadline(time.Now()) })
+	data := context.AfterFunc(ctx, func() { resp.SetDeadline(time.Now()) })
+	stop := func() bool { data(); return free() }
 	return &reader{ctx: ctx, resp: resp, cn: cn, pool: c.pool, stop: stop}, nil
 }
 
