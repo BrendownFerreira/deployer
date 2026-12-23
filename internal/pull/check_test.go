@@ -1,6 +1,7 @@
 package pull
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -185,21 +186,37 @@ func TestNotIgnored(t *testing.T) {
 	}
 	dir := t.TempDir()
 	rels := []string{"in/a b.log", "fora/ação.log"}
-	if got := NotIgnored(bg, dir, rels); got != nil {
-		t.Fatalf("fora de um repositório: %q", got)
+	check := func(name string, rels, want []string) {
+		t.Helper()
+		if got, err := NotIgnored(bg, dir, rels); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%s: %q, %v", name, got, err)
+		}
 	}
-	if o, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Fatal(string(o))
+	git := func(args ...string) {
+		t.Helper()
+		if o, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(o))
+		}
 	}
+	check("fora de um repositório", rels, nil)
+	git("init", "-q")
 	write(t, filepath.Join(dir, ".gitignore"), "/in/\n")
-	if got := NotIgnored(bg, dir, rels); !slices.Equal(got, rels[1:]) {
-		t.Fatalf("got %q", got)
+	check("um ignorado", rels, rels[1:])
+	check("todos ignorados", rels[:1], nil)
+
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := NotIgnored(ctx, dir, rels); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelado: %v", err)
 	}
-	if got := NotIgnored(bg, dir, rels[:1]); got != nil {
-		t.Fatalf("todos ignorados: %q", got)
+
+	// Um submódulo (basta o gitlink no índice) faz o git recusar a lista inteira.
+	git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub")
+	got, err := NotIgnored(bg, dir, []string{"sub/x.log", rels[1]})
+	if got != nil || err == nil || strings.Contains(err.Error(), "fatal") {
+		t.Fatalf("submódulo: %q, %v", got, err)
 	}
+
 	t.Setenv("PATH", "")
-	if got := NotIgnored(bg, dir, rels); got != nil {
-		t.Fatalf("sem git: %q", got)
-	}
+	check("sem git", rels, nil)
 }

@@ -52,14 +52,23 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 	return nil
 }
 
-// NotIgnored devolve os caminhos de rels (relativos a dir) que o git não ignora. Qualquer erro do git é nil.
-func NotIgnored(ctx context.Context, dir string, rels []string) []string {
-	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
-	cmd.Dir = dir
+// NotIgnored devolve os caminhos de rels (relativos a dir) que o git não ignora.
+// Sem git ou fora de um repositório é nil, nil; dentro de um, falha do git é erro.
+func NotIgnored(ctx context.Context, dir string, rels []string) ([]string, error) {
+	git := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		return cmd
+	}
+	cmd := git("check-ignore", "-z", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
 	out, err := cmd.Output()
 	if ee := (*exec.ExitError)(nil); err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nenhum ignorado
-		return nil
+		inside, e := git("rev-parse", "--is-inside-work-tree").Output()
+		if ctx.Err() == nil && e == nil && strings.TrimSpace(string(inside)) == "true" {
+			return nil, errors.New("o git não respondeu ao check-ignore")
+		}
+		return nil, ctx.Err()
 	}
 	ignored := map[string]bool{}
 	for _, r := range strings.Split(string(out), "\x00") {
@@ -71,7 +80,7 @@ func NotIgnored(ctx context.Context, dir string, rels []string) []string {
 			left = append(left, r)
 		}
 	}
-	return left
+	return left, nil
 }
 
 // PushExclude é o que o push de um alvo deixa de fora: só o exclude escrito no config e os fixos.

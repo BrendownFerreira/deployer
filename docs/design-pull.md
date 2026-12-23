@@ -187,7 +187,7 @@ Recusado é falha listada, nunca renomeado; pasta recusada conta uma vez e não 
 - Origem que o `before` ainda vai criar: antes dele, o próprio `to` precisa estar excluído, se cair em `source`. A linha sugerida sai sem `/` no fim, porque ainda não se sabe se ele será arquivo ou pasta. Se `to` é o próprio `source`, é erro: não há linha que o exclua.
 - O push também passa a ignorar `*.deployer-tmp` na origem.
 
-**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Qualquer erro do git, inclusive não estar instalado, é silêncio.
+**Git.** Se algum arquivo do plano não é ignorado pelo git, aviso com a linha para o `.gitignore`. A pergunta é feita por `git check-ignore -z --stdin`, com caminhos relativos e **sempre com a pasta do `deployer.json` como pasta corrente, nunca o destino**. Sem git instalado ou fora de um repositório, silêncio; dentro de um e sem resposta do git (`git rev-parse --is-inside-work-tree` diz onde se está), aviso de que não deu para conferir. O pull segue: é aviso, não bloqueio.
 
 **Links e arquivos especiais** dentro da origem são pulados com aviso. Origem que é link quebrado é erro, não "vazia".
 
