@@ -723,9 +723,10 @@ func (g stateGuard) filter(p *plan.Plan) {
 	if g.rel == "" {
 		return
 	}
-	notAncestor := func(s string) bool { return !strings.HasPrefix(g.rel, g.fold(s)+"/") }
-	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, func(s string) bool { return !notAncestor(s) })
-	p.Foreign = slices.DeleteFunc(p.Foreign, func(s string) bool { return !notAncestor(s) })
+	ancestor := func(s string) bool { return strings.HasPrefix(g.rel, g.fold(s)+"/") }
+	p.Delete = slices.DeleteFunc(p.Delete, ancestor) // um link do destino acima do estado
+	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, ancestor)
+	p.Foreign = slices.DeleteFunc(p.Foreign, ancestor)
 }
 
 // filesSource confere que a origem de files para dest existe e é um arquivo comum.

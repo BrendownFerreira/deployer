@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `skill <unknown> --json` wrote no JSON object.
 - `validate` without `--target` called a config valid when a `local` target overlapped `source` and one of its variables was not set.
 - On Windows, a `local` target whose destination has a file with a name ending in a dot or a space (`dump.`): `push --mirror` deleted the neighbour without it (`dump`) instead. Writing to or deleting such a name now fails, for that file only; a `path` or `state_dir` written that way makes the whole push fail.
+- `push --mirror` with `state_dir` below a folder that is a link on the destination deleted the link and lost the state. The link is now kept.
 
 ### Security
 

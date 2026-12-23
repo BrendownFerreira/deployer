@@ -242,3 +242,25 @@ func TestLinkedDestInTextPlan(t *testing.T) {
 	wantAll(t, out, "divergências 1, estrangeiros 1,", "Divergências (alterados no destino, serão sobrescritos) (1):\n  ! a.txt\n",
 		"use --mirror para apagar) (1):\n  ? sub\n")
 }
+
+// A pasta barrada pelo link existe também na origem: com --mirror ela ia para Delete, e o estado sumia do caminho.
+func TestMirrorKeepsSourceFolderLinkAboveState(t *testing.T) {
+	f := setup(t, func(_, tg map[string]any) { tg["state_dir"] = tg["path"].(string) + "/sub/st" })
+	write(t, filepath.Join(f.src, "sub", "k.txt"), "k")
+	if err := os.MkdirAll(f.dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.dst, "sub")
+	linkDir(t, t.TempDir(), link)
+	for _, args := range [][]string{{"push", "local", "--yes"}, {"push", "local", "--mirror", "--yes"}} {
+		if code, out, errs := run(t, false, append(args, "-c", f.cfg)...); code != 0 {
+			t.Fatalf("%v: código %d %s %s", args, code, out, errs)
+		}
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("o link acima do estado sumiu: %v", err)
+	}
+	if code, out, _ := run(t, false, "plan", "local", "-c", f.cfg); code != 0 || strings.Contains(out, "primeiro deploy") {
+		t.Fatalf("o estado se perdeu: código %d %s", code, out)
+	}
+}
