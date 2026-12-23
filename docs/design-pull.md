@@ -167,10 +167,10 @@ O servidor vira **entrada não confiável** para esta máquina.
 **Confiança.** Alvo com `pull` torna o config sensível, e o comando `pull` exige confiança. O resumo do `trust` mostra, por origem, `servidor → destino` já resolvido e os comandos crus. Os valores de `${VAR}` expandidos nos hooks da origem entram no filtro de segredos.
 
 **Nomes do servidor.** Todo nome passa por `filepath.Localize`. Também são recusados, em qualquer caixa:
-- segmento `.git`, e os nomes curtos que o Windows dá a ele: todo segmento que começa com `gi` e tem `~` seguido de dígito (`GIT~2`, `GI2837~1`);
+- segmento `.git`, e os nomes curtos que o Windows dá a ele: todo segmento que começa com `gi` e tem `~` seguido de dígito (`GIT~2`, `GI2837~1`). Para esta comparação e a do `HEAD`, saem antes do segmento os pontos que o HFS+ ignora (U+200C–U+200F, U+202A–U+202E, U+206A–U+206F, U+FEFF), em todos os sistemas: `.g<U+200C>it` é `.git`;
 - segmento `HEAD`: com ele, o git trata a pasta baixada como repositório e executa o `config` que veio dela, num simples `git status`;
 - segmento terminado em ponto ou espaço (no Windows);
-- dois nomes que só diferem em maiúsculas.
+- dois nomes que só diferem em maiúsculas ou nos pontos que o HFS+ ignora.
 
 Tamanho impossível na listagem (negativo, ou acima do que cabe em 63 bits) também é recusado, e fica fora dos totais.
 
