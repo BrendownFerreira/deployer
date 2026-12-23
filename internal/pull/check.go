@@ -1,0 +1,172 @@
+package pull
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/match"
+	"github.com/BrendownFerreira/deployer/internal/paths"
+)
+
+// CheckDest confere, no caminho real, o destino de uma origem. Segue links: só depois da confiança.
+func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *config.PullSource) error {
+	bad := func(why string) error {
+		return fmt.Errorf("%w: alvo %q: origem %q: destino %q: %s", config.ErrConfig, tg.Name, src.Name, src.To, why)
+	}
+	if why := Refuse(src.To); why != "" {
+		return bad(why)
+	}
+	real := paths.Real(filepath.Join(cfg.Dir, filepath.FromSlash(src.To)))
+	if _, ok := paths.Under(real, cfg.Dir); ok {
+		return bad("é a pasta do projeto, ou a contém")
+	}
+	rel, ok := paths.Under(cfg.Dir, real)
+	if !ok {
+		return bad("sai da pasta do projeto")
+	}
+	if why := Refuse(filepath.ToSlash(rel)); why != "" { // .git alcançado por link ou nome curto
+		return bad(why)
+	}
+	if fi, err := os.Stat(real); err == nil {
+		if ci, err := os.Stat(cfgPath); err == nil && os.SameFile(fi, ci) {
+			return bad("é o próprio arquivo de configuração")
+		}
+	}
+	if tg.Type == "local" {
+		from := filepath.Join(tg.Path, filepath.FromSlash(src.Path))
+		_, in := paths.Under(from, real)
+		_, over := paths.Under(real, from)
+		if in || over { // sem os caminhos: o do alvo pode vir de ${VAR}
+			return bad("a origem e o destino se sobrepõem (um contém o outro)")
+		}
+	}
+	return nil
+}
+
+// NotIgnored devolve os caminhos de rels (relativos a dir) que o git não ignora. Qualquer erro do git é nil.
+func NotIgnored(ctx context.Context, dir string, rels []string) []string {
+	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(strings.Join(rels, "\x00"))
+	out, err := cmd.Output()
+	if ee := (*exec.ExitError)(nil); err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nenhum ignorado
+		return nil
+	}
+	ignored := map[string]bool{}
+	for _, r := range strings.Split(string(out), "\x00") {
+		ignored[r] = true
+	}
+	var left []string
+	for _, r := range rels {
+		if !ignored[r] {
+			left = append(left, r)
+		}
+	}
+	return left
+}
+
+// PushExclude é o que o push de um alvo deixa de fora: só o exclude escrito no config e os fixos.
+type PushExclude struct {
+	Target string
+	M      *match.Matcher
+	Err    error // variável não definida no exclude: não dá para conferir
+}
+
+// Leak é uma linha de exclude que falta para o que veio do servidor não voltar no próximo push.
+type Leak struct {
+	Target string // o primeiro alvo que enviaria
+	Line   string
+	Err    error // do PushExclude, ou errDestIsSource (sem Target)
+}
+
+var errDestIsSource = errors.New("to é a própria pasta source e a origem ainda não existe: use uma subpasta excluída do push")
+
+// Leaks confere cada arquivo de rels (relativos a dest, absoluto) e cada pasta que o pull criaria para ele
+// dentro de source. Compara os nomes como estão no disco: o exclude diferencia maiúsculas, o disco às vezes não.
+// Um rel com "/" no fim é o próprio destino de uma origem que o before ainda vai criar.
+func Leaks(source, dest string, rels []string, targets []PushExclude) []Leak {
+	type dir struct {
+		rel string // em source; "." é a própria
+		in  bool
+		new string // a pasta mais alta que o pull criaria, em source; "" = nenhuma
+	}
+	seen := map[string]dir{}
+	var look func(abs string) dir
+	look = func(abs string) dir {
+		if d, ok := seen[abs]; ok {
+			return d
+		}
+		var d dir
+		if rel, ok := paths.Under(source, abs); ok {
+			d.rel, d.in = filepath.ToSlash(rel), true
+			if d.rel == "" {
+				d.rel = "."
+			}
+			if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
+				if d.new = d.rel; filepath.Dir(abs) != abs {
+					if up := look(filepath.Dir(abs)); up.new != "" && up.new != "." {
+						d.new = up.new
+					}
+				}
+			}
+		}
+		seen[abs] = d
+		return d
+	}
+	var out []Leak
+	add := func(l Leak) {
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	for _, r := range rels {
+		at, own := filepath.Join(dest, filepath.FromSlash(r)), strings.HasSuffix(r, "/")
+		if !own {
+			at = filepath.Dir(at)
+		}
+		d := look(at)
+		if !d.in {
+			continue
+		}
+		if own && d.rel == "." { // o próprio source não se exclui: parar aqui, antes que o before crie algo no servidor
+			add(Leak{Err: errDestIsSource})
+			continue
+		}
+		file := path.Join(d.rel, path.Base(r))
+		for _, t := range targets {
+			if t.Err != nil {
+				add(Leak{t.Target, "", t.Err})
+				continue
+			}
+			if own && (d.new == "" || d.new == d.rel) { // arquivo ou pasta, não se sabe: a linha sai sem "/" e cobre os dois
+				if !t.M.Excluded(d.rel, true) {
+					add(Leak{t.Target, match.Literal(d.rel), nil})
+					break
+				}
+				continue
+			}
+			if d.new != "" && d.new != "." && !t.M.Excluded(d.new, true) {
+				add(Leak{t.Target, match.Literal(d.new) + "/", nil})
+				break
+			}
+			if !t.M.Excluded(file, false) {
+				line := match.Literal(file)
+				if d.rel != "." {
+					line = match.Literal(d.rel) + "/"
+				}
+				add(Leak{t.Target, line, nil})
+				break
+			}
+		}
+	}
+	return out
+}

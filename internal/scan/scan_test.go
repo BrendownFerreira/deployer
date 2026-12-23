@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -143,5 +144,22 @@ func TestScanSymlinkWarning(t *testing.T) {
 	}
 	if len(res.Warnings) == 0 || res.Warnings[0] != "symlink ignorado: link" {
 		t.Fatalf("%v", res.Warnings)
+	}
+}
+
+func TestScanSkipsTemps(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.txt", "hi")
+	write(t, root, "in/pull.0011aabbccddeeff.deployer-tmp", "x")
+	res, err := run(t, root, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range res.Entries {
+		got = append(got, e.Path)
+	}
+	if !slices.Equal(got, []string{"a.txt", "in"}) || len(res.Warnings) != 0 {
+		t.Fatalf("got %v, avisos %v", got, res.Warnings)
 	}
 }

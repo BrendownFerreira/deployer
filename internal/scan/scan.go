@@ -18,6 +18,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/zeebo/xxh3"
 )
 
@@ -53,6 +54,9 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if !d.IsDir() && transport.IsTemp(rel) { // sobra de um pull interrompido
+			return nil
+		}
 		if m.Excluded(rel, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir

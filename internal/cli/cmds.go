@@ -20,6 +20,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/trust"
 	"github.com/BrendownFerreira/deployer/internal/update"
 )
@@ -282,9 +283,12 @@ func (a *app) explain(g global, tname, arg string) error {
 		return err
 	}
 	fmt.Fprintln(a.out, esc(rel))
-	if rule := m.Rule(rel, isDir); m.Excluded(rel, isDir) {
+	switch rule := m.Rule(rel, isDir); {
+	case m.Excluded(rel, isDir):
 		fmt.Fprintf(a.out, "  excluído por %q\n", rule)
-	} else {
+	case !isDir && transport.IsTemp(rel): // o scan o pula
+		fmt.Fprintln(a.out, "  excluído (temporário do deployer)")
+	default:
 		fmt.Fprintln(a.out, "  incluído")
 	}
 	steps := r.Explain(rel, isDir)

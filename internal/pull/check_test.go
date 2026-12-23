@@ -1,0 +1,205 @@
+package pull
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/match"
+)
+
+func excl(t *testing.T, target string, pats ...string) PushExclude {
+	t.Helper()
+	m, err := match.New(pats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return PushExclude{Target: target, M: m}
+}
+
+func TestLeaks(t *testing.T) {
+	proj := t.TempDir()
+	for _, d := range []string{"storage/logs", "public"} {
+		if err := os.MkdirAll(filepath.Join(proj, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, source, dest string
+		rels, pats         []string
+		want               []string // linhas sugeridas
+	}{
+		{"pasta nova", "", "storage/novo/prod", []string{"a.log", "x/b.log"}, nil, []string{"/storage/novo/"}},
+		{"pasta que já existe", "", "storage/logs", []string{"a.log", "b.log"}, nil, []string{"/storage/logs/"}},
+		{"excluída", "", "storage/novo/prod", []string{"a.log", "x/b.log"}, []string{"/storage/novo/"}, nil},
+		{"só o conteúdo excluído: o push criaria a pasta vazia", "", "storage/novo", []string{"a.log"}, []string{"storage/novo/**"}, []string{"/storage/novo/"}},
+		{"arquivo novo que o exclude não pega", "", "storage/logs", []string{"a.log", "b.sql"}, []string{"*.log"}, []string{"/storage/logs/"}},
+		{"fixo do push", "", ".git/x", []string{"a"}, nil, nil},
+		{"fora do source", "public", "storage/logs", []string{"a.log"}, nil, nil},
+		{"destino contém o source", "public", "public", []string{"a.log"}, nil, []string{"/a.log"}},
+		{"nome com caractere especial", "", "storage/n[1]", []string{"a"}, nil, []string{`/storage/n\[1\]/`}},
+	} {
+		got := Leaks(filepath.Join(proj, c.source), filepath.Join(proj, c.dest), c.rels, []PushExclude{excl(t, "prod", c.pats...)})
+		var lines []string
+		for _, l := range got {
+			lines = append(lines, l.Line)
+		}
+		if !slices.Equal(lines, c.want) {
+			t.Errorf("%s: %q, quero %q", c.name, lines, c.want)
+		}
+	}
+}
+
+// "to/", com a barra: o próprio to, que o before ainda vai criar, arquivo ou pasta.
+func TestLeaksSourceToBeCreated(t *testing.T) {
+	proj := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proj, "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, source, rel string
+		pats              []string
+		want              []string
+	}{
+		{"já existe, só o conteúdo excluído", "", "in/", []string{"/in/*", "!/in/sub/"}, []string{"/in"}},
+		{"já existe, excluído", "", "in/", []string{"/in/"}, nil},
+		{"não existe", "", "dump.sql/", nil, []string{"/dump.sql"}},
+		{"não existe, com a linha sugerida", "", "dump.sql/", []string{"/dump.sql"}, nil},
+		{"a pasta de cima também não existe", "", "a/b/dump.sql/", nil, []string{"/a/"}},
+		{"é o próprio source: não há linha, só o erro", "in", "in/", nil, []string{""}},
+	} {
+		var lines []string
+		for _, l := range Leaks(filepath.Join(proj, c.source), proj, []string{c.rel}, []PushExclude{excl(t, "prod", c.pats...)}) {
+			lines = append(lines, l.Line)
+		}
+		if !slices.Equal(lines, c.want) {
+			t.Errorf("%s: %q, quero %q", c.name, lines, c.want)
+		}
+	}
+}
+
+func TestLeaksEveryTarget(t *testing.T) {
+	proj, dest := t.TempDir(), ""
+	dest = filepath.Join(proj, "in")
+	undef := errors.New("variável X não definida")
+	got := Leaks(proj, dest, []string{"a"}, []PushExclude{excl(t, "a", "/in/"), excl(t, "b"), {Target: "c", Err: undef}})
+	if len(got) != 1 || got[0].Target != "b" || got[0].Line != "/in/" {
+		t.Fatalf("got %+v", got)
+	}
+	got = Leaks(proj, dest, []string{"a"}, []PushExclude{excl(t, "a", "/in/"), {Target: "c", Err: undef}})
+	if len(got) != 1 || got[0].Err != undef {
+		t.Fatalf("got %+v", got)
+	}
+	if got = Leaks(filepath.Join(proj, "src"), dest, []string{"a"}, []PushExclude{{Target: "c", Err: undef}}); got != nil {
+		t.Fatalf("nada cai em source: %+v", got) // a variável só importa se algo cairia lá
+	}
+}
+
+// O que está no disco vale, não o texto de to: exclude "Dados/" não cobre a pasta "dados".
+func TestLeaksUsesNamesOnDisk(t *testing.T) {
+	proj := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proj, "dados"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(proj, "DADOS")); err != nil {
+		t.Skip("o disco diferencia maiúsculas")
+	}
+	got := Leaks(proj, filepath.Join(proj, "Dados"), []string{"a"}, []PushExclude{excl(t, "prod", "/Dados/")})
+	if len(got) != 1 || got[0].Line != "/dados/" {
+		t.Fatalf("got %+v", got)
+	}
+	link(t, filepath.Join(proj, "dados"), filepath.Join(proj, "atalho"))
+	got = Leaks(proj, filepath.Join(proj, "atalho"), []string{"a"}, []PushExclude{excl(t, "prod", "/atalho/")})
+	if len(got) != 1 || !strings.HasPrefix(got[0].Line, "/dados") {
+		t.Fatalf("pelo link: %+v", got)
+	}
+}
+
+// destProj é um projeto com deployer.json e .git; check roda o CheckDest da origem "o" com esse destino.
+func destProj(t *testing.T) (string, func(tg *config.Target, path, to string) error) {
+	t.Helper()
+	proj := t.TempDir()
+	cfgPath := filepath.Join(proj, "deployer.json")
+	write(t, cfgPath, "{}")
+	write(t, filepath.Join(proj, ".git", "config"), "")
+	return proj, func(tg *config.Target, path, to string) error {
+		return CheckDest(&config.Config{Dir: proj}, cfgPath, tg, &config.PullSource{Name: "o", Path: path, To: to})
+	}
+}
+
+func TestCheckDest(t *testing.T) {
+	proj, check := destProj(t)
+	tg := &config.Target{Name: "prod", Type: "sftp"}
+	for range 2 { // antes de qualquer coisa existir, e depois
+		for _, to := range []string{"in", "in/logs", "banco.sql"} {
+			if err := check(tg, "x", to); err != nil {
+				t.Errorf("%s: %v", to, err)
+			}
+		}
+		write(t, filepath.Join(proj, "in", "logs", "a"), "")
+		write(t, filepath.Join(proj, "banco.sql"), "")
+	}
+}
+
+func TestCheckDestRefuses(t *testing.T) {
+	proj, check := destProj(t)
+	link(t, proj, filepath.Join(proj, "raiz"))
+	link(t, filepath.Join(proj, ".git"), filepath.Join(proj, "g"))
+	link(t, t.TempDir(), filepath.Join(proj, "fora"))
+	tos := []string{".git/x", ".GIT", "git~1", "HEAD", "deployer.json", "raiz", "g", "g/x", "fora", "fora/x"}
+	if _, err := os.Stat(filepath.Join(proj, "DEPLOYER.JSON")); err == nil {
+		tos = append(tos, "DEPLOYER.JSON")
+	}
+	for _, to := range tos {
+		err := check(&config.Target{Name: "prod", Type: "sftp"}, "x", to)
+		if !errors.Is(err, config.ErrConfig) || !strings.Contains(err.Error(), `origem "o"`) {
+			t.Errorf("%s: %v", to, err)
+		}
+	}
+}
+
+func TestCheckDestLocalOverlap(t *testing.T) {
+	proj, check := destProj(t)
+	write(t, filepath.Join(proj, "srv", "data", "a"), "")
+	link(t, filepath.Join(proj, "srv"), filepath.Join(proj, "atalho"))
+	tg := &config.Target{Name: "l", Type: "local", Path: filepath.Join(proj, "srv")}
+	for _, to := range []string{"srv/data", "srv", "srv/data/sub", "atalho/data", "atalho", "atalho/data/sub"} {
+		err := check(tg, "data", to)
+		if !errors.Is(err, config.ErrConfig) || !strings.Contains(err.Error(), "se sobrepõem") {
+			t.Errorf("%s: %v", to, err)
+		}
+	}
+	if err := check(tg, "data", "in"); err != nil {
+		t.Errorf("sem sobreposição: %v", err)
+	}
+}
+
+func TestNotIgnored(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sem git")
+	}
+	dir := t.TempDir()
+	rels := []string{"in/a b.log", "fora/ação.log"}
+	if got := NotIgnored(bg, dir, rels); got != nil {
+		t.Fatalf("fora de um repositório: %q", got)
+	}
+	if o, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatal(string(o))
+	}
+	write(t, filepath.Join(dir, ".gitignore"), "/in/\n")
+	if got := NotIgnored(bg, dir, rels); !slices.Equal(got, rels[1:]) {
+		t.Fatalf("got %q", got)
+	}
+	if got := NotIgnored(bg, dir, rels[:1]); got != nil {
+		t.Fatalf("todos ignorados: %q", got)
+	}
+	t.Setenv("PATH", "")
+	if got := NotIgnored(bg, dir, rels); got != nil {
+		t.Fatalf("sem git: %q", got)
+	}
+}

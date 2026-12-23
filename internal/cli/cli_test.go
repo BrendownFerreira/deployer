@@ -791,3 +791,11 @@ func TestValidatePull(t *testing.T) {
 		t.Fatalf("%d %s", code, errs)
 	}
 }
+
+func TestExplainTemp(t *testing.T) {
+	f := setup(t, nil)
+	code, out, errs := run(t, false, "explain", "x.0a.deployer-tmp", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "excluído (temporário do deployer)") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
