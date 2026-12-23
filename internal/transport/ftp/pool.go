@@ -67,10 +67,17 @@ func (p *pool) get(ctx context.Context) (*conn, error) {
 		p.mu.Unlock()
 		switch {
 		case c != nil:
-			if time.Since(c.last) < idleCheck || c.NoOp() == nil {
+			if time.Since(c.last) < idleCheck {
+				return c, nil
+			}
+			free := context.AfterFunc(ctx, func() { c.Quit() }) // só fechar o controle solta a espera pela resposta
+			if err := c.NoOp(); free() && err == nil {
 				return c, nil
 			}
 			p.discard(c)
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
 			continue
 		case waiting && live == 0: // senão cada arquivo restante esperaria o prazo de novo
 			return fail(mute)
@@ -154,4 +161,10 @@ func broken(err error) bool {
 	}
 	var te *textproto.Error
 	return !errors.As(err, &te)
+}
+
+// dropped soma a broken o 421, com que o servidor recusa ou encerra a conexão de controle.
+func dropped(err error) bool {
+	var te *textproto.Error
+	return broken(err) || errors.As(err, &te) && te.Code == 421
 }

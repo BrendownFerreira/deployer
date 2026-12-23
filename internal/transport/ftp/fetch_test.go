@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	ftplib "github.com/jlaffaye/ftp"
 	"github.com/spf13/afero"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
@@ -237,7 +240,8 @@ func TestFetchCancelFreesFrozenRead(t *testing.T) {
 	}
 }
 
-// frozen é um FTP com MLST que para de responder em at, mantendo tudo aberto; reached avisa.
+// frozen é um FTP com MLST que para de responder em at, mantendo tudo aberto; reached avisa. A saudação
+// ("220") e o PASS só param da segunda conexão em diante.
 func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -245,7 +249,7 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	serve := func(c net.Conn) {
+	serve := func(c net.Conn, first bool) {
 		defer c.Close()
 		data, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -253,7 +257,7 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 		}
 		defer data.Close()
 		reply := func(on, msg string) {
-			if on != at {
+			if on != at || first && (on == "220" || on == "PASS") {
 				io.WriteString(c, msg+"\r\n")
 				return
 			}
@@ -262,13 +266,13 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 			default:
 			}
 		}
-		reply("", "220 ola")
+		reply("220", "220 ola")
 		for sc := bufio.NewScanner(c); sc.Scan(); {
 			switch cmd, _, _ := strings.Cut(sc.Text(), " "); cmd {
 			case "USER":
 				reply("", "331 senha")
 			case "PASS":
-				reply("", "230 ok")
+				reply(cmd, "230 ok")
 			case "FEAT":
 				reply("", "211-x\r\n MLST type*;size*;modify*;\r\n211 fim")
 			case "EPSV":
@@ -288,20 +292,22 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 				reply("226", "226 ok")
 			case "MLST":
 				reply(cmd, "250-x\r\n type=file;size=10;modify=20260101000000; /a\r\n250 fim")
-			case "TYPE", "NOOP":
+			case "TYPE":
 				reply("", "200 ok")
+			case "NOOP":
+				reply(cmd, "200 ok")
 			default:
 				reply("", "502 nao tem")
 			}
 		}
 	}
 	go func() {
-		for {
+		for first := true; ; first = false {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go serve(c)
+			go serve(c, first)
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port
@@ -309,7 +315,7 @@ func frozen(t *testing.T, at string, reached chan<- struct{}) int {
 
 // Preso na conexão de controle, o Ctrl-C também solta na hora, e a conexão fechada não volta ao pool.
 func TestFetchCancelFreesFrozenControl(t *testing.T) {
-	for _, at := range []string{"EPSV", "RETR", "226", "MLST"} {
+	for _, at := range []string{"EPSV", "RETR", "226", "MLST", "NOOP", "220", "PASS"} {
 		reached := make(chan struct{}, 1)
 		s := &testSrv{port: frozen(t, at, reached)}
 		o := opts(s)
@@ -319,6 +325,12 @@ func TestFetchCancelFreesFrozenControl(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := tr.(*client)
+		switch at {
+		case "NOOP": // conexão parada há muito tempo
+			c.pool.idle[0].last = time.Time{}
+		case "220", "PASS": // obriga a reconectar
+			c.pool.drop()
+		}
 		ctx, cancel := context.WithCancel(bg)
 		var t0 time.Time
 		go func() {
@@ -334,6 +346,155 @@ func TestFetchCancelFreesFrozenControl(t *testing.T) {
 		}
 		if c.pool.live != 0 {
 			t.Errorf("%s: %d conexões no pool, quero 0", at, c.pool.live)
+		}
+		tr.Close()
+	}
+}
+
+// onDataDial troca a abertura das conexões de dados de s por f; as de controle seguem iguais.
+func onDataDial(t *testing.T, s *testSrv, f func(ctx context.Context, open func() (net.Conn, error)) (net.Conn, error)) {
+	real := netDial
+	t.Cleanup(func() { netDial = real })
+	netDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		open := func() (net.Conn, error) { return real(ctx, network, addr) }
+		if addr == net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)) {
+			return open()
+		}
+		return f(ctx, open)
+	}
+}
+
+// O cancelamento solta o connect da conexão de dados do Fetch, mas não mexe num Write em curso.
+func TestCancelDuringDataDial(t *testing.T) {
+	for _, mode := range []string{"none", "explicit"} {
+		s := startServer(t, srvCfg{mode: mode})
+		seed(t, s, 10)
+		tr := dial(t, s, mode).(*client)
+		var cancel context.CancelFunc
+		var wait time.Duration
+		var freed bool
+		onDataDial(t, s, func(ctx context.Context, open func() (net.Conn, error)) (net.Conn, error) {
+			cancel()
+			select {
+			case <-ctx.Done():
+				freed = true
+				return nil, ctx.Err()
+			case <-time.After(wait):
+				return open()
+			}
+		})
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(bg)
+		wait = 5 * time.Second
+		if _, err := tr.Fetch(ctx, "/a", transport.Info{Size: 10}, sink(t)); !errors.Is(err, context.Canceled) || !freed {
+			t.Errorf("%s: Fetch = %v, connect solto = %v", mode, err, freed)
+		}
+		cancel()
+		ctx, cancel = context.WithCancel(bg)
+		wait, freed = 200*time.Millisecond, false
+		if err := tr.Write(ctx, "/b", strings.NewReader("x"), 0); !errors.Is(err, context.Canceled) || freed {
+			t.Errorf("%s: Write = %v, connect solto = %v", mode, err, freed)
+		}
+		cancel()
+	}
+}
+
+type resetConn struct{ net.Conn }
+
+func (resetConn) Read([]byte) (int, error) {
+	return 0, &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset")}
+}
+
+// countSink conta as tentativas: cada uma zera o destino uma vez.
+type countSink struct {
+	*os.File
+	tries int
+	full  bool
+}
+
+func (s *countSink) Truncate(n int64) error { s.tries++; return s.File.Truncate(n) }
+
+func (s *countSink) Write(b []byte) (int, error) {
+	if s.full {
+		return 0, io.ErrUnexpectedEOF // o pior caso: parece queda de rede
+	}
+	return s.File.Write(b)
+}
+
+// Só a conexão de dados cai, com o servidor vivo: a falha é deste arquivo, e não para os outros.
+func TestFetchDataCutsAreNotLost(t *testing.T) {
+	fastRetry(t)
+	s := startServer(t, srvCfg{})
+	seed(t, s, 10)
+	tr := dial(t, s, "none").(*client)
+	onDataDial(t, s, func(_ context.Context, open func() (net.Conn, error)) (net.Conn, error) {
+		c, err := open()
+		return resetConn{c}, err
+	})
+	d := &countSink{File: sink(t)}
+	var op *net.OpError
+	if _, err := tr.Fetch(bg, "/a", transport.Info{Size: 10}, d); !errors.As(err, &op) || errors.Is(err, transport.ErrLost) || d.tries != 3 {
+		t.Fatalf("err = %v em %d tentativas, quero o erro da rede em 3, sem ErrLost", err, d.tries)
+	}
+}
+
+// 421 ao reconectar é o servidor que ainda não aceita: repete. Mas ele respondeu, então nunca é ErrLost.
+func TestFetchRepeats421(t *testing.T) {
+	fastRetry(t)
+	for fails, tries := range map[int]int{2: 3, 99: 3} {
+		s := startServer(t, srvCfg{})
+		want := seed(t, s, 10)
+		tr := dial(t, s, "none").(*client)
+		real := tr.pool.dial
+		left := fails
+		tr.pool.dial = func(ctx context.Context) (*ftplib.ServerConn, error) {
+			if left--; left >= 0 {
+				return nil, fmt.Errorf("ftp: conectando: %w", &textproto.Error{Code: 421, Msg: "muitas conexões"})
+			}
+			return real(ctx)
+		}
+		tr.pool.drop()
+		d := &countSink{File: sink(t)}
+		_, err := tr.Fetch(bg, "/a", transport.Info{Size: 10}, d)
+		if (err == nil) != (fails < tries) || errors.Is(err, transport.ErrLost) || d.tries != tries {
+			t.Fatalf("%d recusas: %v em %d tentativas, quero %d", fails, err, d.tries, tries)
+		}
+		if got, _ := os.ReadFile(d.Name()); err == nil && !bytes.Equal(got, want) {
+			t.Fatal("conteúdo errado")
+		}
+	}
+}
+
+func TestFetchAttempts(t *testing.T) {
+	fastRetry(t)
+	for _, c := range []struct {
+		name, path string
+		full, gone bool
+		tries      int
+		err        error
+	}{
+		{"disco cheio", "/a", true, false, 1, transport.ErrSink},
+		{"arquivo ausente", "/nada", false, false, 1, fs.ErrNotExist},
+		{"caractere de controle", "/a\nDELE a", false, false, 1, errCtrlChar},
+		{"queda contínua", "/a", false, true, 3, transport.ErrLost},
+	} {
+		s := startServer(t, srvCfg{})
+		seed(t, s, 10)
+		b := blink(t, s.port)
+		tg := target(s, "none")
+		tg.Port = b.ln.Addr().(*net.TCPAddr).Port
+		tr, err := Dial(bg, tg, opts(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.gone {
+			b.ln.Close()
+			b.cut()
+		}
+		d := &countSink{File: sink(t), full: c.full}
+		_, err = tr.Fetch(bg, c.path, transport.Info{Size: 10}, d)
+		if !errors.Is(err, c.err) || errors.Is(err, transport.ErrLost) != c.gone || d.tries != c.tries {
+			t.Errorf("%s: %v em %d tentativas, quero %v em %d", c.name, err, d.tries, c.err, c.tries)
 		}
 		tr.Close()
 	}

@@ -41,10 +41,20 @@ const (
 	defaultStall = 2 * time.Minute // folga para o servidor que demora a confirmar um arquivo grande
 )
 
+var netDial = (&net.Dialer{Timeout: dialTimeout}).DialContext // os testes a trocam
+
 // idleConn falha a leitura ou escrita que ficar parada por limit (0 = sem limite).
 type idleConn struct {
 	net.Conn
 	limit time.Duration
+	gone  context.CancelFunc // só no controle: fechá-lo solta também o connect dos dados
+}
+
+func (c *idleConn) Close() error {
+	if c.gone != nil {
+		c.gone()
+	}
+	return c.Conn.Close()
 }
 
 func (c *idleConn) Read(b []byte) (int, error) {
@@ -110,13 +120,15 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		o.Stall = defaultStall
 	}
 	dialOne := func(ctx context.Context) (*ftp.ServerConn, error) {
+		open, gone := context.WithCancel(context.Background())
+		free := func() bool { return true }
 		var ctl *idleConn // a 1ª conexão é a de controle; as outras são de dados
 		dial := func(network, address string) (net.Conn, error) {
-			dctx := context.Background()
+			dctx := open // não o ctx de quem conectou: a conexão vive além dele
 			if ctl == nil {
 				dctx = ctx
 			}
-			nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(dctx, network, address)
+			nc, err := netDial(dctx, network, address)
 			if err != nil {
 				return nil, err
 			}
@@ -127,7 +139,9 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 				c = tls.Client(c, tlsCfg)
 			}
 			if ctl == nil {
-				ctl, ic.limit = ic, min(o.Stall, 2*dialTimeout) // conectar e autenticar têm prazo menor
+				ic.gone = gone
+				free = context.AfterFunc(ctx, func() { ic.Close() }) // solta também a saudação e o login
+				ctl, ic.limit = ic, min(o.Stall, 2*dialTimeout)      // conectar e autenticar têm prazo menor
 			}
 			return c, nil
 		}
@@ -140,11 +154,16 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		}
 		sc, err := ftp.Dial(addr, opts...)
 		if err != nil {
-			return nil, fmt.Errorf("ftp: conectando a %s: %w", addr, err)
-		}
-		if err := sc.Login(tg.User, pass); err != nil {
+			err = fmt.Errorf("ftp: conectando a %s: %w", addr, err)
+		} else if err = sc.Login(tg.User, pass); err != nil {
 			sc.Quit()
-			return nil, fmt.Errorf("ftp: login em %s: %w", addr, err)
+			err = fmt.Errorf("ftp: login em %s: %w", addr, err)
+		}
+		if !free() { // cancelado no meio: a conexão já foi fechada
+			err = ctx.Err()
+		}
+		if err != nil {
+			return nil, err
 		}
 		ctl.limit = o.Stall
 		return sc, nil
@@ -401,7 +420,14 @@ func (c *client) Fetch(ctx context.Context, p string, want transport.Info, dst t
 		case down:
 			c.pool.drop()
 			if try == maxTries {
-				return false, transport.Lost(err)
+				_, serr := c.Stat(ctx, p) // o servidor vivo diz que a queda é só desta cópia
+				switch {
+				case ctx.Err() != nil:
+					return false, ctx.Err()
+				case broken(serr):
+					return false, transport.Lost(err)
+				}
+				return false, err
 			}
 		case try == maxTries || !errors.Is(err, transport.ErrShort):
 			return grew, err
@@ -422,7 +448,7 @@ func (c *client) fetch(ctx context.Context, p string, want transport.Info, dst t
 	}
 	rc, err := c.Read(ctx, p)
 	if err != nil {
-		return false, broken(err) && !errors.Is(err, errCtrlChar), err
+		return false, dropped(err) && !errors.Is(err, errCtrlChar), err
 	}
 	_, err = io.Copy(w, rc)
 	cerr := rc.Close() // resposta 4xx/5xx no fim: quem decide é a contagem de bytes
@@ -432,7 +458,7 @@ func (c *client) fetch(ctx context.Context, p string, want transport.Info, dst t
 	down = err != nil && !w.More && !errors.Is(err, transport.ErrSink)
 	grew, err = w.Settle(want, err, func() (transport.Info, error) {
 		i, err := c.Stat(ctx, p)
-		down = broken(err) && !errors.Is(err, fs.ErrNotExist)
+		down = dropped(err) && !errors.Is(err, fs.ErrNotExist)
 		return i, err
 	})
 	return grew, down, err
