@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -505,6 +506,30 @@ func TestPushEmptyPlanResultIsObject(t *testing.T) {
 	res, ok := jsonOf(t, out)["result"].(map[string]any)
 	if code != 0 || !ok || res["uploaded"] == nil || res["failed"] == nil {
 		t.Fatalf("código %d, result: %s", code, out)
+	}
+}
+
+func TestPushJSONNullPlan(t *testing.T) {
+	f := setup(t, nil)
+	env := Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now,
+		Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) {
+			return nil, errors.New("sem conexão")
+		}}
+	code, out, _ := runEnv(env, "push", "local", "--yes", "--json", "-c", f.cfg)
+	if code != 1 || !strings.Contains(out, `"plan": null`) || !strings.Contains(out, `"result": null`) {
+		t.Fatalf("código %d, stdout: %s", code, out)
+	}
+}
+
+func TestParseCmdAtLeast(t *testing.T) {
+	var errb bytes.Buffer
+	a := &app{out: io.Discard, err: &errb}
+	if _, code, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a"}, -2); ok || code != 2 ||
+		!strings.Contains(errb.String(), "pull espera ao menos 2 argumento(s), recebeu 1") {
+		t.Fatalf("código %d, stderr: %s", code, errb.String())
+	}
+	if pos, _, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a", "b", "c"}, -2); !ok || len(pos) != 3 {
+		t.Fatalf("posicionais: %v", pos)
 	}
 }
 

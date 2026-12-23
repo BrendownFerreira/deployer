@@ -228,6 +228,7 @@ func parse(fs *flag.FlagSet, args []string) (pos []string, err error) {
 }
 
 // parseCmd devolve (posicionais, código, continuar). Flag inválida é uso incorreto (2); -h não é erro.
+// wantPos negativo quer dizer "ao menos -wantPos".
 func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, int, bool) {
 	pos, err := parse(fs, args)
 	switch {
@@ -236,8 +237,12 @@ func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, 
 	case err != nil:
 		a.usageJSON(append([]string{fs.Name()}, args...), err.Error())
 		return nil, 2, false
-	case len(pos) != wantPos:
-		msg := fmt.Sprintf("%s espera %d argumento(s), recebeu %d", fs.Name(), wantPos, len(pos))
+	case wantPos >= 0 && len(pos) != wantPos, len(pos) < -wantPos:
+		want := fmt.Sprint(wantPos)
+		if wantPos < 0 {
+			want = fmt.Sprintf("ao menos %d", -wantPos)
+		}
+		msg := fmt.Sprintf("%s espera %s argumento(s), recebeu %d", fs.Name(), want, len(pos))
 		fmt.Fprintln(a.err, msg)
 		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false

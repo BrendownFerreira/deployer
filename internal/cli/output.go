@@ -24,8 +24,8 @@ type report struct {
 	Format   int          `json:"format"`
 	Command  string       `json:"command"`
 	Target   string       `json:"target"`
-	Plan     *jsonPlan    `json:"plan"`
-	Result   *jsonResult  `json:"result"`
+	Plan     any          `json:"plan"`   // *jsonPlan no plan e no push
+	Result   any          `json:"result"` // *jsonResult no push
 	Warnings []string     `json:"warnings"`
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
 	Error    string       `json:"error,omitempty"`

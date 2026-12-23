@@ -117,16 +117,22 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 	return a.finishUpdate(rep, g, err, info)
 }
 
-// compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
-// O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
-// trusted: o config já passou pelo gate; sem isso, nada em outra máquina é consultado.
-func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted bool) (*match.Matcher, *perm.Resolver, error) {
+// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, quando ele mora dentro da origem.
+func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []string {
 	pats := cfg.Excludes(tg)
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		if rel, err := filepath.Rel(cfg.Source, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			pats = append(pats, match.Literal(filepath.ToSlash(rel)))
 		}
 	}
+	return pats
+}
+
+// compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
+// O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
+// trusted: o config já passou pelo gate; sem isso, nada em outra máquina é consultado.
+func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted bool) (*match.Matcher, *perm.Resolver, error) {
+	pats := pushExcludes(cfg, tg, cfgPath)
 	m, err := match.New(pats)
 	if err != nil {
 		return nil, nil, patternErr(cfg, tg, pats, err)

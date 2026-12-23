@@ -213,6 +213,53 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 	return fmt.Errorf("%w: deployer.json não confiável: revise-o e rode deployer trust -c \"%s\"", config.ErrConfig, esc(o.config))
 }
 
+// addSecrets põe em a.secrets as senhas do alvo e os valores usados nos hooks, para a saída nunca os mostrar.
+func (a *app) addSecrets(tg *config.Target, hook []string) {
+	for _, e := range []string{tg.PasswordEnv, tg.PassphraseEnv} {
+		if e != "" {
+			a.secrets = append(a.secrets, a.env.Getenv(e))
+		}
+	}
+	for _, sec := range hook {
+		a.secrets = append(a.secrets, sec)
+		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
+			for _, l := range strings.Split(sec, "\n") {
+				if l = strings.TrimSpace(l); len(l) >= 4 { // linhas curtas ("{", "a") mascarariam saída legítima
+					a.secrets = append(a.secrets, l)
+				}
+			}
+		}
+	}
+}
+
+// runHooks roda uma fase de hooks e devolve os resultados sem segredos, também quando falha.
+func (a *app) runHooks(ctx context.Context, ex hooks.Exec, jsonMode bool, where, phase string, shown, run []string) ([]hooks.Result, error) {
+	if len(run) == 0 {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var out io.Writer = io.Discard
+	var lw *lineWriter
+	if !jsonMode {
+		lw = &lineWriter{a: a}
+		out = lw
+	}
+	res, err := hooks.RunPhase(ctx, ex, where, phase, shown, run, out, jsonMode)
+	if lw != nil {
+		lw.flush()
+	}
+	for i := range res {
+		if len(res[i].Output) >= 64<<10 { // saída cortada: o começo pode ter um pedaço de segredo; descarta até o 1º \n
+			_, rest, _ := strings.Cut(res[i].Output, "\n")
+			res[i].Output = rest
+		}
+		res[i].Output = a.scrub(res[i].Output)
+	}
+	return res, err
+}
+
 func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -240,21 +287,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	if err != nil {
 		return err
 	}
-	for _, e := range []string{tg.PasswordEnv, tg.PassphraseEnv} {
-		if e != "" {
-			a.secrets = append(a.secrets, a.env.Getenv(e))
-		}
-	}
-	for _, sec := range tg.HookSecrets {
-		a.secrets = append(a.secrets, sec)
-		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
-			for _, l := range strings.Split(sec, "\n") {
-				if l = strings.TrimSpace(l); len(l) >= 4 { // linhas curtas ("{", "a") mascarariam saída legítima
-					a.secrets = append(a.secrets, l)
-				}
-			}
-		}
-	}
+	a.addSecrets(tg, tg.HookSecrets)
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	m, r, err := compileRules(cfg, tg, o.config, true)
 	if err != nil {
@@ -267,12 +300,14 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		hk = config.Hooks{}
 	}
 	var hres []hooks.Result
+	var res *jsonResult
 	defer func() {
 		if len(hres) > 0 {
-			if rep.Result == nil {
-				rep.Result = newResult(apply.Result{})
+			if res == nil {
+				res = newResult(apply.Result{})
+				rep.Result = res
 			}
-			rep.Result.Hooks = hres
+			res.Hooks = hres
 		}
 	}()
 	for dest := range tg.Files { // antes de qualquer hook: origem ausente não pode deixar o build rodar
@@ -281,29 +316,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 	}
 	runHooks := func(ex hooks.Exec, where, phase string, shown, run []string) error {
-		if len(run) == 0 {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var out io.Writer = io.Discard
-		var lw *lineWriter
-		if !o.json {
-			lw = &lineWriter{a: a}
-			out = lw
-		}
-		res, err := hooks.RunPhase(ctx, ex, where, phase, shown, run, out, o.json)
-		if lw != nil {
-			lw.flush()
-		}
-		for i := range res {
-			if len(res[i].Output) >= 64<<10 { // saída cortada: o começo pode ter um pedaço de segredo; descarta até o 1º \n
-				_, rest, _ := strings.Cut(res[i].Output, "\n")
-				res[i].Output = rest
-			}
-			res[i].Output = a.scrub(res[i].Output)
-		}
+		res, err := a.runHooks(ctx, ex, o.json, where, phase, shown, run)
 		hres = append(hres, res...)
 		return err
 	}
@@ -452,8 +465,9 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
-	rep.Plan = toJSONPlan(p, fsrc)
-	rep.Plan.Hooks = newJSONHooks(hk)
+	jp := toJSONPlan(p, fsrc)
+	jp.Hooks = newJSONHooks(hk)
+	rep.Plan = jp
 	if !o.json {
 		a.printPlan(o.target, p, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
 	}
@@ -467,7 +481,8 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
 		if o.cmd == "push" {
 			removeOrphans()
-			rep.Result = newResult(apply.Result{})
+			res = newResult(apply.Result{})
+			rep.Result = res
 		}
 		transportWarnings()
 		return nil
@@ -496,7 +511,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	}
 
 	removeOrphans()
-	res := newResult(apply.Result{})
+	res = newResult(apply.Result{})
 	rep.Result = res
 	var saveErr error
 	sctx := context.WithoutCancel(ctx)
