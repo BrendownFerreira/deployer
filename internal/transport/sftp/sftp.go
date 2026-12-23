@@ -269,18 +269,19 @@ func (s *client) Fetch(ctx context.Context, p string, want transport.Info, dst t
 }
 
 // blocks percebe o servidor que devolve blocos menores que o pedido: o WriteTo pula o resto de cada um, sem
-// erro. Só o último bloco pode ser curto; no modo sequencial (arquivo de um bloco só) a posição do arquivo
+// erro. Só o último bloco pode ser curto, e depois do tamanho listado (want) nada mais conta: o arquivo pode
+// ter crescido entre dois pedidos. No modo sequencial (arquivo de um bloco só) a posição do arquivo
 // acompanha o que chegou.
 type blocks struct {
 	w          io.Writer
-	seen       int64
+	want, seen int64
 	short, gap bool
 }
 
 func (b *blocks) Write(p []byte) (int, error) {
 	b.gap = b.gap || b.short
-	b.short = len(p) < 32<<10 // o tamanho de bloco padrão do pkg/sftp
 	b.seen += int64(len(p))
+	b.short = len(p) < 32<<10 && b.seen < b.want // 32 KB é o tamanho de bloco padrão do pkg/sftp
 	return b.w.Write(p)
 }
 
@@ -296,7 +297,7 @@ func (l *link) fetch(ctx context.Context, p string, want transport.Info, dst tra
 		return false, mapErr(err)
 	}
 	defer f.Close()
-	b := &blocks{w: w}
+	b := &blocks{w: w, want: want.Size}
 	_, err = f.WriteTo(b) // vários blocos de uma vez
 	if pos, serr := f.Seek(0, io.SeekCurrent); serr == nil && b.gap && pos != b.seen {
 		return false, errors.New("o servidor SFTP devolve menos bytes que o pedido por bloco; esta leitura não é atendida")

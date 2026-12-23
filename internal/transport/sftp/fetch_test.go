@@ -24,6 +24,8 @@ type bigFile struct {
 	block int          // teto de bytes por leitura; 0 = sem teto
 	stop  int64        // a leitura acaba aqui enquanto early > 0
 	early atomic.Int32 // quantas aberturas ainda acabam antes da hora
+	grown int64        // o arquivo já vai até aqui para quem lê a partir de size
+	open  func()       // chamada a cada abertura
 }
 
 func bigByte(off int64) byte { return byte(off * 31 >> 7) }
@@ -31,9 +33,13 @@ func bigByte(off int64) byte { return byte(off * 31 >> 7) }
 type bigReader struct {
 	size  int64
 	block int
+	grown int64
 }
 
 func (r bigReader) ReadAt(b []byte, off int64) (int, error) {
+	if off >= r.size {
+		r.size = r.grown
+	}
 	if off >= r.size {
 		return 0, io.EOF
 	}
@@ -48,10 +54,13 @@ func (r bigReader) ReadAt(b []byte, off int64) (int, error) {
 }
 
 func (f *bigFile) Fileread(*psftp.Request) (io.ReaderAt, error) {
-	if f.early.Add(-1) >= 0 {
-		return bigReader{f.stop, f.block}, nil
+	if f.open != nil {
+		f.open()
 	}
-	return bigReader{f.size, f.block}, nil
+	if f.early.Add(-1) >= 0 {
+		return bigReader{size: f.stop, block: f.block}, nil
+	}
+	return bigReader{f.size, f.block, f.grown}, nil
 }
 
 type bigInfo struct{ size int64 }
@@ -195,6 +204,48 @@ func TestFetchShortBlocksFail(t *testing.T) {
 	want.Size = 1 << 20
 	if grew, err := tr.Fetch(bg, "/big", want, sink(t)); err == nil {
 		t.Fatalf("aceitou conteúdo com buracos (grew=%v)", grew)
+	}
+}
+
+// O último bloco listado vem curto e, no pedido seguinte, o arquivo já cresceu: não é buraco.
+func TestFetchGrowsAfterShortLastBlock(t *testing.T) {
+	tr, _, want := bigVia(t, &bigFile{size: 40000, grown: 200000}, 0)
+	d := sink(t)
+	grew, err := tr.Fetch(bg, "/big", want, d)
+	if err == nil {
+		err = checkBig(d, want.Size)
+	}
+	if err != nil || !grew {
+		t.Fatalf("grew=%v err=%v", grew, err)
+	}
+}
+
+func TestFetchLostOnThirdDrop(t *testing.T) {
+	var px *proxy
+	f := &bigFile{size: 1 << 20, open: func() { px.cut() }}
+	tr, px, want := bigVia(t, f, 0)
+	_, err := tr.Fetch(bg, "/big", want, sink(t))
+	if n := px.dials.Load(); !errors.Is(err, transport.ErrLost) || n != 3 {
+		t.Fatalf("err = %v com %d conexões, quero ErrLost com 3", err, n)
+	}
+}
+
+func TestListCanceledIsNotLost(t *testing.T) {
+	tr, _, _ := bigVia(t, &bigFile{size: 1}, 0)
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := tr.List(ctx, "/", nil); !errors.Is(err, context.Canceled) || errors.Is(err, transport.ErrLost) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type pipeInfo struct{ bigInfo }
+
+func (pipeInfo) Mode() os.FileMode { return os.ModeNamedPipe | 0o644 }
+
+func TestInfoSpecial(t *testing.T) {
+	if !info("p", pipeInfo{}).Special || info("f", bigInfo{}).Special {
+		t.Fatal("só o pipe é Special")
 	}
 }
 
