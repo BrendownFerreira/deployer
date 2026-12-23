@@ -136,27 +136,32 @@ func Real(p string) string {
 // Under diz se child fica em parent (ou é ele) e devolve o caminho relativo. Compara a identidade das
 // pastas, não o texto: C:\x, \\?\Volume{guid}\x e \\localhost\C$\x são a mesma.
 // Se parent ainda não existe, a identidade é a da pasta existente mais próxima e o resto vai por texto.
-func Under(parent, child string) (rel string, ok bool) {
+func Under(parent, child string) (rel string, ok bool) { return Within(parent)(child) }
+
+// Within é o Under para muitos child de um parent só, que é resolvido uma vez.
+func Within(parent string) func(child string) (rel string, ok bool) {
 	base, tail := Real(parent), "."
 	pi, err := os.Stat(base)
 	for ; err != nil; pi, err = os.Stat(base) {
 		if filepath.Dir(base) == base {
-			return "", false
+			return func(string) (string, bool) { return "", false }
 		}
 		base, tail = filepath.Dir(base), filepath.Join(filepath.Base(base), tail)
 	}
-	for d := Real(child); ; d = filepath.Dir(d) {
-		if di, err := os.Stat(d); err == nil && os.SameFile(pi, di) {
-			rel, err = filepath.Rel(tail, rel)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	return func(child string) (rel string, ok bool) {
+		for d := Real(child); ; d = filepath.Dir(d) {
+			if di, err := os.Stat(d); err == nil && os.SameFile(pi, di) {
+				rel, err = filepath.Rel(tail, rel)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					return "", false
+				}
+				return strings.TrimPrefix(rel, "."+string(filepath.Separator)), true
+			}
+			if filepath.Dir(d) == d {
 				return "", false
 			}
-			return strings.TrimPrefix(rel, "."+string(filepath.Separator)), true
+			rel = filepath.Join(filepath.Base(d), rel)
 		}
-		if filepath.Dir(d) == d {
-			return "", false
-		}
-		rel = filepath.Join(filepath.Base(d), rel)
 	}
 }
 

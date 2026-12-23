@@ -125,6 +125,7 @@ func Leaks(source, dest string, rels []string, targets []PushExclude) []Leak {
 	}
 	_, err := os.Stat(source)
 	noSource := err != nil
+	underSource := paths.Within(source) // uma vez só, e não a cada pasta
 	seen := map[string]dir{}
 	var look func(abs string) dir
 	look = func(abs string) dir {
@@ -152,7 +153,7 @@ func Leaks(source, dest string, rels []string, targets []PushExclude) []Leak {
 			}
 		case up.absent:
 		default:
-			if rel, ok := paths.Under(source, abs); ok {
+			if rel, ok := underSource(abs); ok {
 				d.rel, d.in = path.Clean(filepath.ToSlash(rel)), true // Clean: "" vira "."
 			} else if d.absent && noSource {
 				d.source, _ = paths.Under(abs, source)
