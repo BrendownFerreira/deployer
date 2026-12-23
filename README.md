@@ -329,7 +329,7 @@ A small hash cache for the source files lives in your user cache folder (`<cache
 
 ### Drift
 
-When a file `deployer` uploaded has changed or vanished on the server since, the plan lists it under **Divergências** and the next push overwrites it. The same list also holds a folder replaced by a symlink on the server, and an entry whose mode was changed by hand (the push sets it back). SFTP and local targets compare size and modification time. FTP uses the modification time only when the server offers `MLST`/`MLSD` (`MDTM` is not used); otherwise it compares **size only**, and `plan` warns (`a detecção de divergência neste alvo é só por tamanho (sem data de modificação)`).
+When a file `deployer` uploaded has changed or vanished on the server since, the plan lists it under **Divergências** and the next push overwrites it. The same list also holds a folder replaced by a symlink (or, on Windows, a junction) on the server, which is not overwritten: nothing below it is sent, and a warning says so (`é um link no destino; nada abaixo dela será enviado`). It also holds an entry whose mode was changed by hand (the push sets it back). SFTP and local targets compare size and modification time. FTP uses the modification time only when the server offers `MLST`/`MLSD` (`MDTM` is not used); otherwise it compares **size only**, and `plan` warns (`a detecção de divergência neste alvo é só por tamanho (sem data de modificação)`).
 
 ### Safe uploads
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -180,5 +181,41 @@ func TestFirstMirrorKeepsStateBehindLink(t *testing.T) {
 	code, out, errs := run(t, false, "push", "local", "--mirror", "--yes", "--json", "-c", f.cfg)
 	if del := planList(t, jsonOf(t, out), "delete"); code != 0 || len(del) != 0 {
 		t.Fatalf("código %d, delete %v %s", code, del, errs)
+	}
+}
+
+// Uma pasta da origem que é um link no destino não recebe nada: sem o aviso, o push sairia com 0 e o destino velho.
+func TestLinkedDestFolderIsWarned(t *testing.T) {
+	const msg = "é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)"
+	for name, state := range map[string]string{"estado fora": "", "estado abaixo do link": "/sub/estado"} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, func(_, tg map[string]any) {
+				if state != "" {
+					tg["state_dir"] = tg["path"].(string) + state
+				}
+			})
+			write(t, filepath.Join(f.src, "sub", "x", "keep.txt"), "v1")
+			write(t, filepath.Join(f.src, "outra", "y.txt"), "v1")
+			real := filepath.Join(t.TempDir(), "real")
+			if err := os.MkdirAll(real, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(f.dst, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			linkDir(t, real, filepath.Join(filepath.FromSlash(f.dst), "sub"))
+			for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--yes"}, {"push", "local", "--yes"}} { // o último não tem o que enviar
+				if code, _, errs := run(t, false, append(args, "-c", f.cfg)...); code != 0 || strings.Count(errs, "aviso: sub: "+msg) != 1 || strings.Count(errs, msg) != 1 {
+					t.Errorf("%q: código %d, stderr: %s", args, code, errs)
+				}
+				code, out, _ := run(t, false, append(args, "--json", "-c", f.cfg)...)
+				if w := fmt.Sprint(jsonOf(t, out)["warnings"]); code != 0 || strings.Count(w, "sub: "+msg) != 1 {
+					t.Errorf("%q --json: código %d, warnings: %s", args, code, w)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(real, "x")); !os.IsNotExist(err) {
+				t.Errorf("gravou através do link: %v", err)
+			}
+		})
 	}
 }

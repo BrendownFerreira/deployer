@@ -64,7 +64,7 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 | `chmod` | object[] | `{ "path": "storage/app", "mode": "0775" }`: entries whose mode must change without being re-uploaded. `mode` is four octal digits |
 | `delete` | string[] | Files (and symlinks) to delete. With `--mirror` this also holds the foreign files |
 | `remove_dir` | string[] | Folders to remove once empty, deepest first |
-| `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (re-uploaded), modes changed by hand (set back by a `chmod`), and folders replaced by a symlink |
+| `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (re-uploaded), modes changed by hand (set back by a `chmod`), and folders replaced by a link: nothing below them is sent, and `warnings` names each one |
 | `foreign` | string[] | On the destination, not excluded, unknown to the last manifest. They are not touched. With `--mirror` they move to `delete` and this list is empty |
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
 | `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |

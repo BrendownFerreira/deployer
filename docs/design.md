@@ -273,7 +273,7 @@ Estado só na origem (FTP e local sem `state_dir`): outra máquina não vê o ma
 - Cada arquivo é escrito como `<nome>.deployer-tmp` e renomeado para o nome final. O servidor web nunca serve arquivo pela metade. Se o servidor FTP recusa renomear por cima de um arquivo existente, o deployer apaga o antigo e renomeia logo em seguida. Essa janela curta deixa de ser atômica e é registrada em `-v`.
 - Paralelismo por `concurrency`. No FTP, cada worker usa a própria conexão.
 - Permissões (§5.4): no SFTP, sempre aplicadas. A origem nunca dita o modo, porque o Windows não tem bit de execução; quem dita é o `permissions`. No FTP, aplicadas via `SITE CHMOD` quando o servidor aceita; se ele recusar, o `plan` avisa uma vez por alvo. No `local`, aplicadas onde o sistema suporta; no Windows, são ignoradas com aviso.
-- Symlinks na origem não são seguidos: são ignorados com aviso. Symlinks no destino nunca são apagados fora do `--mirror`.
+- Symlinks na origem não são seguidos: são ignorados com aviso. Symlinks no destino nunca são apagados fora do `--mirror`. Onde a origem tem uma pasta e o destino um link (no Windows, também junction), nada é gravado através dele, e `plan` e `push` avisam que o que fica abaixo não será enviado.
 - Falha parcial: o manifesto gravado reflete só o que deu certo, então um novo `push` continua de onde parou. O código de saída é diferente de zero.
 
 ### 7.6 Lock

@@ -494,6 +494,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 	}
 
+	for _, e := range sc.Entries { // o plano não grava através do link, e sozinho sairia com 0 deixando o destino velho
+		if e.Kind == manifest.Dir && remote[e.Path].Symlink {
+			warn(e.Path + ": é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)")
+		}
+	}
 	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
 	jp := toJSONPlan(p, fsrc)
