@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
 )
@@ -24,6 +25,14 @@ func hfsName(s string) string {
 	}, s)
 }
 
+// tooLong: o limite de um segmento; acima dele o Look erraria e a origem inteira cairia.
+func tooLong(seg string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return len(utf16.Encode([]rune(seg))) > 255
+	}
+	return len(seg) > 255
+}
+
 // Refuse diz por que o caminho rel (com "/") não pode ser gravado nesta máquina; "" = pode.
 func Refuse(rel string) string {
 	for _, seg := range strings.Split(rel, "/") {
@@ -31,6 +40,8 @@ func Refuse(rel string) string {
 		switch {
 		case strings.EqualFold(bare, ".git") || gitShort.MatchString(bare):
 			return "nome reservado do git"
+		case tooLong(seg):
+			return "nome comprido demais para este sistema"
 		case strings.EqualFold(bare, "HEAD"):
 			return "com um arquivo HEAD, o git trataria a pasta como repositório"
 		case runtime.GOOS == "windows" && strings.TrimRight(seg, ". ") != seg:

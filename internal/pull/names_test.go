@@ -4,6 +4,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
@@ -18,6 +19,22 @@ func TestRefuse(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		bad = append(bad, "x.", "x ", ".git ", ".git.", "a./b", "a:b", `a\b`, "NUL", ".git::$INDEX_ALLOCATION",
 			"a<b", "a>b", `a"b`, "a|b", "a?b", "a*b", "a\nb", "a\x1fb/c")
+	}
+	// Limite por segmento: 255 unidades UTF-16 no Windows e no macOS, 255 bytes nos outros.
+	r := strings.Repeat
+	long := []string{r("a", 256), "x/" + r("a", 256) + "/y"}
+	good = append(good, r("a", 255), r("a", 255)+"/"+r("a", 255))
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		good = append(good, r("ç", 255), r("\U0001F600", 127)+"a")
+		long = append(long, r("ç", 256), r("\U0001F600", 128))
+	} else {
+		good = append(good, r("ç", 127)+"a")
+		long = append(long, r("ç", 128))
+	}
+	for _, n := range long {
+		if why := Refuse(n); why != "nome comprido demais para este sistema" {
+			t.Errorf("%d bytes: %q", len(n), why)
+		}
 	}
 	for _, n := range bad {
 		if Refuse(n) == "" {
