@@ -301,10 +301,14 @@ func TestSkillJSONContract(t *testing.T) {
 
 	required := []string{"plan", "result", "warnings", "update", "error", "delete", "remove_dir", "drift",
 		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url",
-		"plan.sources", "download_files", "download_bytes", "downloaded", "verified"}
-	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key"}
+		"plan.sources", "download_files", "download_bytes", "result.downloaded", "result.verified", "result.deleted",
+		"upload", "chmod", "first_deploy"}
+	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key",
+		"type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
-		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "to": true, "created_by_hook": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
+		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "created_by_hook": true,
+		"sftp": true, "ftp": true, "local": true, "help": true, "known_hosts": true, "same": true,
+		"explicit": true, "implicit": true, "none": true, "preset": true, "laravel": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
 	for _, n := range required {
 		known[n] = true
 		if !resolves(paths, n) {
@@ -404,9 +408,25 @@ func TestSkillJSONScope(t *testing.T) {
 	}
 	// o texto da skill descreve exatamente isso
 	s := string(skill.Render("1.0.0"))
-	for _, want := range []string{"menos `skill`, aceita `--json`", "`init` e `explain` só escrevem o objeto quando falham", "`version --check` escreve `update`"} {
+	for _, want := range []string{"menos `skill` e `help`, aceita `--json`", "`init` e `explain` só escrevem o objeto quando falham", "`version --check` escreve `update`"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a skill não diz %q", want)
 		}
+	}
+}
+
+// O exemplo de config da skill é o que o agente copia: tem de passar na validação.
+func TestSkillConfigExample(t *testing.T) {
+	_, rest, ok := strings.Cut(string(skill.Render("1.0.0")), "```json\n")
+	body, _, end := strings.Cut(rest, "```")
+	if !ok || !end {
+		t.Fatal("a skill não traz o exemplo de deployer.json")
+	}
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(t, false, "validate", "--target", "prod", "-c", p); code != 0 {
+		t.Fatalf("exemplo da skill inválido: %d %s", code, errs)
 	}
 }

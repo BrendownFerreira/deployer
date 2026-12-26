@@ -117,7 +117,7 @@ func TestSkillMentionsRealCommands(t *testing.T) {
 	cmdRe := regexp.MustCompile(`deployer ([a-z]+)(?: (install|show))?`)
 	seen := 0
 	for _, m := range codeSpan.FindAllStringSubmatch(string(skill.Render("1.0.0")), -1) {
-		span := m[1]
+		span := strings.TrimPrefix(m[1], "sudo -n ") // o -n é do sudo
 		for _, f := range flagsIn(span) {
 			if !all[f] {
 				t.Errorf("flag %s citada na skill não existe em nenhum comando (trecho %q)", f, span)
@@ -178,4 +178,19 @@ func flagsIn(span string) []string {
 		out = append(out, m[strings.Index(m, "-"):])
 	}
 	return out
+}
+
+// Um valor sem aspas com ": " ou " #" quebra o YAML, e a ferramenta de agente não carrega a skill.
+func TestFrontmatterIsPlainYAML(t *testing.T) {
+	_, rest, ok := strings.Cut(string(skill.Render("1.0.0")), "---\n")
+	fm, _, end := strings.Cut(rest, "\n---\n")
+	if !ok || !end {
+		t.Fatal("frontmatter ausente")
+	}
+	for _, line := range strings.Split(fm, "\n") {
+		k, v, ok := strings.Cut(line, ": ")
+		if !ok || k == "" || v == "" || strings.Contains(v, ": ") || strings.HasSuffix(v, ":") || strings.Contains(v, " #") || strings.ContainsAny(v[:1], "\"'[]{}>|*&!%#`@,?:-") {
+			t.Errorf("linha do frontmatter não é YAML simples: %q", line)
+		}
+	}
 }
