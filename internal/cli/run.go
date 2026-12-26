@@ -239,7 +239,7 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 	if err != nil || !sum.Sensitive {
 		return err
 	}
-	hash := trust.Hash(data)
+	hash := trust.ConfigHash(cfg, data)
 	if trust.Trusted(dir, o.config, hash) {
 		return nil
 	}
@@ -261,7 +261,7 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 func (a *app) addSecrets(tg *config.Target, hook []string) {
 	for _, e := range []string{tg.PasswordEnv, tg.PassphraseEnv} {
 		if e != "" {
-			a.secrets = append(a.secrets, a.env.Getenv(e))
+			a.secrets = append(a.secrets, a.env.Getenv(e), tg.Getenv(e))
 		}
 	}
 	for _, sec := range hook {

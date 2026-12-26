@@ -31,7 +31,9 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `ftp: login em`, with `530` | The FTP server refused the user or the password |
 | `tls: failed to verify certificate` | Read the end of the message. `is valid for ..., not ...`: use as `host` the server name your provider gives. `has expired` or `unknown authority`: ask the provider to fix the certificate; if they say it is fine, stop, because someone may be intercepting the connection. Do not use `tls: none` to get around it. The message usually starts with `ftp: login em`, but the password is not the problem |
 | `dial tcp`, `ftp: conectando a` | Could not connect. Check `host`, `port` and your firewall |
-| `variável de ambiente ... não definida` | Your config uses `${NAME}`. Set the variable the message names |
+| `variável de ambiente ... não definida` | Your config uses `${NAME}`. Set the variable the message names, in the terminal or in the file of [`env_file`](hooks.md#variables). A `.env` file is read only when `env_file` names it |
+| `env_file: ... linha 3: use NOME=valor` | Line 3 of that file is not in the form `NAME=value` |
+| `env_file: ... não é um texto UTF-8` | Save the file again as UTF-8. The `>` of Windows PowerShell writes another format |
 | `a conexão com o servidor caiu e foi refeita` | Nothing. The connection dropped, was reopened, and the push went on |
 | `a conexão caiu e não deu para refazer` | The server did not answer for a minute. Run `push` again when it is back |
 | `tls none: usuário, senha e arquivos trafegam sem criptografia` | Your FTP connection is not encrypted. Use `explicit` or `implicit` in `tls` if the server allows it |

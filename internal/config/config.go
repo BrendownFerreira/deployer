@@ -72,6 +72,7 @@ type Target struct {
 
 	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
 	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
+	env         envVars  // do env_file
 	err         error    // variável não definida neste alvo
 	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
 	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
@@ -116,6 +117,16 @@ func (s *PullSource) UnmarshalJSON(b []byte) error {
 	err := json.Unmarshal(b, &v)
 	s.Latest = whole(v.Latest)
 	return err
+}
+
+// Getenv é o ambiente visto pelo transporte. O env_file só responde pela senha e pela frase que o alvo cita:
+// não troca DEPLOYER_SSH_KEY nem o agente SSH.
+func (t *Target) Getenv(name string) string {
+	if name == t.PasswordEnv || name == t.PassphraseEnv {
+		v, _ := t.env.lookup(name)
+		return v
+	}
+	return os.Getenv(name)
 }
 
 // ExcludeErr diz se algum exclude do alvo usa variável não definida.
@@ -213,6 +224,9 @@ func (h Hooks) Empty() bool {
 }
 
 type Config struct {
+	EnvFile     string `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
+	EnvName     string `json:"-"`        // como está no config, para mensagens
+	EnvData     []byte `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
 	Dir         string `json:"-"`
 	SourceVar   bool   `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
 	Source      string `json:"source"`
@@ -320,10 +334,14 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	env, err := c.loadEnv()
+	if err != nil {
+		return nil, fmt.Errorf("%w: env_file: %v", ErrConfig, err)
+	}
 	srcVar := strings.Contains(c.Source, "${")
 	c.SourceVar = srcVar
-	if c.Source, _, err = expand(c.Source, os.LookupEnv); err != nil {
-		return nil, fmt.Errorf("%w: source: %v", ErrConfig, err)
+	if c.Source, _, err = expand(c.Source, env.lookup); err != nil {
+		return nil, fmt.Errorf("%w: source: %v", ErrConfig, env.explain(err))
 	}
 	switch {
 	case c.Source == "":
@@ -332,13 +350,13 @@ func Load(path string) (*Config, error) {
 		c.Source = filepath.Join(c.Dir, c.Source)
 	}
 	for name, t := range c.Targets {
-		t.Name = name
+		t.Name, t.env = name, env
 		pathVar := strings.Contains(t.Path, "${")
 		t.ExcludeVar = make([]bool, len(t.Exclude))
 		for i, e := range t.Exclude {
 			t.ExcludeVar[i] = strings.Contains(e, "${")
 		}
-		if err := expandTarget(t, os.LookupEnv); err != nil {
+		if err := expandTarget(t, env); err != nil {
 			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
 		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {

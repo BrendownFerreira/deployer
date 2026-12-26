@@ -19,9 +19,9 @@ func Open(ctx context.Context, tg *config.Target, acceptNewHost bool) (transport
 	case "local":
 		return local.New(tg.Concurrency), nil
 	case "sftp":
-		return sftp.Dial(ctx, tg, sftp.Options{AcceptNewHost: acceptNewHost})
+		return sftp.Dial(ctx, tg, sftp.Options{AcceptNewHost: acceptNewHost, Getenv: tg.Getenv})
 	case "ftp":
-		return ftp.Dial(ctx, tg, ftp.Options{})
+		return ftp.Dial(ctx, tg, ftp.Options{Getenv: tg.Getenv})
 	default:
 		return nil, fmt.Errorf("tipo de alvo desconhecido %q", tg.Type)
 	}

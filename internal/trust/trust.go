@@ -48,9 +48,19 @@ type TargetSummary struct {
 
 type Summary struct {
 	Sensitive     bool
+	EnvFile       string // como está no config
 	SourceOutside string
 	Vars          []Var // da raiz: só source
 	Targets       []TargetSummary
+}
+
+// ConfigHash é o hash que a confiança guarda: o do arquivo e, com env_file, também o do conteúdo dele, que escolhe
+// servidor e comandos. O NUL não existe num JSON válido, então os dois não se confundem.
+func ConfigHash(cfg *config.Config, data []byte) string {
+	if cfg.EnvFile != "" {
+		data = slices.Concat(data, []byte("\x00"), cfg.EnvData)
+	}
+	return Hash(data)
 }
 
 // Hash é o SHA-256 do conteúdo com CRLF normalizado para LF.
@@ -112,7 +122,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Summary{}, err
 	}
-	var s Summary
+	s := Summary{EnvFile: cfg.EnvName}
 	if err := walk("source", raw["source"], &s.Vars); err != nil {
 		return Summary{}, err
 	}
@@ -212,7 +222,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 			s.Targets = append(s.Targets, g)
 		}
 	}
-	s.Sensitive = s.SourceOutside != "" || len(s.Vars) > 0 || len(s.Targets) > 0
+	s.Sensitive = s.EnvFile != "" || s.SourceOutside != "" || len(s.Vars) > 0 || len(s.Targets) > 0
 	return s, nil
 }
 

@@ -326,6 +326,9 @@ func printHooks(w io.Writer, prefix string, hooks config.Hooks) {
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
+	if s.EnvFile != "" {
+		fmt.Fprintf(w, "env_file: %s (dá valor às variáveis abaixo; confira também esse arquivo)\n", esc(s.EnvFile))
+	}
 	for _, t := range s.Targets {
 		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
 		if t.Server != "" {

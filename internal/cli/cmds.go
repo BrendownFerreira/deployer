@@ -127,12 +127,23 @@ func inTarget(name string, err error) error {
 	return fmt.Errorf("alvo %q: %w", name, err)
 }
 
-// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, quando ele mora dentro da origem.
+// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config e o env_file, quando moram dentro da origem.
 func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []string {
 	pats := cfg.Excludes(tg)
+	add := func(rel string) { pats = append(pats, match.Literal(filepath.ToSlash(rel))) }
+	own := []string{cfg.EnvFile}
 	if abs, err := filepath.Abs(cfgPath); err == nil {
-		if rel, err := filepath.Rel(cfg.Source, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			pats = append(pats, match.Literal(filepath.ToSlash(rel)))
+		own = append(own, abs)
+	}
+	for _, p := range own {
+		if rel, err := filepath.Rel(cfg.Source, p); p != "" && err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			add(rel)
+		}
+	}
+	// o env_file pode ter senha: vale também o nome real, se o config o escreve com outras maiúsculas ou por um link
+	if cfg.EnvFile != "" && !paths.Remote(cfg.Dir, cfg.Source) {
+		if rel, ok := paths.Under(cfg.Source, cfg.EnvFile); ok && rel != "." && rel != "" {
+			add(rel)
 		}
 	}
 	return pats
@@ -240,7 +251,7 @@ func (a *app) cmdTrust(args []string) int {
 	if err != nil {
 		return a.finish(rep, g, err)
 	}
-	hash := trust.Hash(data)
+	hash := trust.ConfigHash(cfg, data)
 	cfgAbs, _ := filepath.Abs(g.config)
 	if sum.Sensitive {
 		if !g.json {
@@ -259,7 +270,7 @@ func (a *app) cmdTrust(args []string) int {
 	case sum.Sensitive:
 		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
 	default:
-		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, pull, ${VAR} nem source fora da pasta")
+		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, pull, ${VAR}, env_file nem source fora da pasta")
 	}
 	return 0
 }

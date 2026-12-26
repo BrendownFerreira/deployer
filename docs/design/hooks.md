@@ -99,6 +99,17 @@ Isso desfaz dois não-objetivos da v1 (overview.md §2): "executar comandos no r
 - Um `${VAR}` dentro de um comando de hook é trocado pelo valor **local** da variável antes de o comando ir ao servidor. Para usar uma variável do servidor, escreva `$NOME` ou `$${NOME}`.
 - **Comandos aparecem crus.** O `plan`, a pergunta do `push`, o `--json` e as linhas `> [remoto] ...` mostram o comando como está escrito no arquivo, com `${VAR}` sem expandir. Os valores expandidos dentro de hooks entram na lista do filtro de segredos, então também não aparecem na saída dos comandos. O filtro só esconde da saída: o valor entra cru na linha de comando, então o guia manda ler senha de um arquivo no servidor.
 
+### 4.4 `env_file` (na raiz)
+
+Definir as variáveis em cada terminal atrapalhava quem faz deploy à mão. O campo é opcional e escrito no config: sem ele nada muda, e um `.env` nunca é lido por conta própria, porque é do aplicativo e pode ter outros valores.
+
+- **O ambiente do processo vence o arquivo, e arquivo ausente não é erro.** No CI o mesmo config usa as variáveis de lá.
+- **O conteúdo entra no hash da confiança.** Um `git pull` que troque o arquivo pode trocar o servidor ou um comando de hook; a edição do config já pede confiança, e a dele também. O resumo mostra o nome do arquivo, nunca os valores.
+- **Só vale para o que o config cita** (`${VAR}`, `password_env`, `passphrase_env`). Não troca `DEPLOYER_SSH_KEY` nem o agente SSH, e não entra no ambiente dos hooks, que veriam a senha.
+- **É lido antes da confiança**, porque o `Load` precisa dos valores: por isso é recusado em outra máquina, se não for arquivo comum ou se passar de 1 MiB, e o erro cita a linha, nunca o texto.
+- **Os modelos trazem `.env`** (decisão do mantenedor, 2026-12-26): é onde quem usa já guarda isso. O custo é pedir confiança de novo a cada mudança dele; quem se incomoda usa um arquivo só do deploy.
+- **Nunca é enviado**, nem com um `!` no `exclude`, com outras maiúsculas ou por um link.
+
 ## 5. Funcionamento
 
 ### 5.1 Sequência do `push`
