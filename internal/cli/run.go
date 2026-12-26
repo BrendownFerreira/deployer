@@ -430,7 +430,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 		if li != nil {
 			if a.env.Now().Sub(li.Time) > staleLock {
-				warn(fmt.Sprintf("lock abandonado (%s); use push --force-unlock", lockedMsg(*li)))
+				warn(fmt.Sprintf("lock abandonado (%s); o próximo push assume sozinho", lockedMsg(*li)))
 			} else {
 				warn(lockedMsg(*li))
 			}

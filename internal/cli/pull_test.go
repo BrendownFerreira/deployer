@@ -1132,6 +1132,10 @@ func TestPullLockLetsOthersRun(t *testing.T) {
 		t.Fatalf("ocupada: código %d, stderr: %s", code, errs)
 	}
 	lockFile(t, f, 31*time.Minute)
+	// o push toma sozinho um lock abandonado: o plan não pode mandar forçar
+	if _, _, errs = runEnv(env, "plan", "local", "-c", f.cfg); !strings.Contains(errs, "lock abandonado") || strings.Contains(errs, "--force-unlock") {
+		t.Fatalf("plan com lock abandonado: %s", errs)
+	}
 	code, _, errs = pullYes(t, env, f, "dump")
 	if code != 0 || !strings.Contains(errs, "aviso: lock abandonado") || len(fk.cmds) != 2 {
 		t.Fatalf("abandonada: código %d, comandos %q, stderr: %s", code, fk.cmds, errs)
