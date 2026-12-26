@@ -115,7 +115,7 @@ go install "github.com/BrendownFerreira/deployer/cmd/deployer@$(go list -m -vers
 A version published a few minutes ago may take a while to appear. To choose one yourself, write its number:
 
 ```sh
-go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.3.0-beta.1
+go install github.com/BrendownFerreira/deployer/cmd/deployer@v0.3.0-beta.2
 ```
 
 Or download its files from the releases page and follow the steps above. A beta can be older than the current stable version: check the date before installing.
