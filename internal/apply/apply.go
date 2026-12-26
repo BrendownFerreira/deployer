@@ -53,6 +53,9 @@ type Params struct {
 	// Progress é chamado quando cada operação começa. Run serializa as chamadas:
 	// quem passa a função não precisa de lock, mas ela não deve bloquear.
 	Progress func(op, path string)
+	// Sent recebe os bytes lidos de cada arquivo enviado (negativo quando o envio recomeça) e done no fim
+	// dele, com o que faltou para o tamanho planejado. Serializado como Progress; nil = não conta.
+	Sent func(n int64, done bool)
 }
 
 type runner struct {
@@ -102,6 +105,12 @@ func (r *runner) progress(op, path string) {
 		r.Progress(op, path)
 		r.mu.Unlock()
 	}
+}
+
+func (r *runner) sent(n int64, done bool) {
+	r.mu.Lock()
+	r.Sent(n, done)
+	r.mu.Unlock()
 }
 
 func (r *runner) remote(p string) string { return transport.Join(r.Root, p) }
@@ -310,9 +319,14 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		return
 	}
 	defer f.Close()
-	var rd io.Reader = f
+	var rd io.ReadSeeker = f
 	if fromFiles {
 		rd = pathHider{f}
+	}
+	if r.Sent != nil {
+		m := &meter{ReadSeeker: rd, add: r.sent}
+		rd = m
+		defer func() { r.sent(e.Size-m.pos, true) }()
 	}
 	if err := r.T.Write(ctx, r.remote(p), rd, mode); err != nil {
 		r.fail(p, opUpload, err)
@@ -428,6 +442,29 @@ func mtime(i transport.Info) time.Time {
 		return i.MTime
 	}
 	return time.Time{}
+}
+
+// meter conta o que é lido e continua io.Seeker: é por ele que o SFTP reenvia depois de uma queda.
+type meter struct {
+	io.ReadSeeker
+	pos int64
+	add func(n int64, done bool)
+}
+
+func (m *meter) Read(b []byte) (int, error) {
+	n, err := m.ReadSeeker.Read(b)
+	m.pos += int64(n)
+	m.add(int64(n), false)
+	return n, err
+}
+
+func (m *meter) Seek(off int64, whence int) (int64, error) {
+	pos, err := m.ReadSeeker.Seek(off, whence)
+	if err == nil && pos != m.pos {
+		m.add(pos-m.pos, false)
+		m.pos = pos
+	}
+	return pos, err
 }
 
 // pathHider troca o *fs.PathError de Read pela causa: o erro sobe por Write e o caminho local não pode sair.
