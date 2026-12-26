@@ -21,7 +21,8 @@ import (
 const (
 	lockName  = "lock"
 	staleLock = 30 * time.Minute
-	maxLock   = 64 << 10 // a nossa tem poucas centenas de bytes
+	deadLock  = 3 * time.Minute // idem, quando o processo era desta máquina e já terminou
+	maxLock   = 64 << 10        // a nossa tem poucas centenas de bytes
 )
 
 var (
@@ -34,6 +35,17 @@ type LockInfo struct {
 	PID   int       `json:"pid"`
 	Time  time.Time `json:"time"`
 	Token string    `json:"token"`
+}
+
+// Abandoned diz se o push dono da trava morreu: ninguém a renova há staleLock, ou há deadLock se ele era desta
+// máquina e o processo já terminou. O deadLock protege quem tem o mesmo nome de máquina e outros PIDs, como o WSL.
+func (li LockInfo) Abandoned(now time.Time) bool {
+	age := now.Sub(li.Time)
+	if age < deadLock || age >= staleLock {
+		return age >= staleLock
+	}
+	host, err := os.Hostname()
+	return err == nil && li.Host == host && li.PID > 0 && exited(li.PID)
 }
 
 type ErrLocked struct{ Info LockInfo }
@@ -131,18 +143,23 @@ func (k *Lock) Held(ctx context.Context) bool {
 	return !k.gone(ctx)
 }
 
-func (k *Lock) drop(ctx context.Context) {
-	if cur, err := Peek(ctx, k.l); err == nil && k.mine(cur) {
-		k.l.T.Remove(ctx, k.path)
+func (k *Lock) drop(ctx context.Context) error {
+	cur, err := Peek(ctx, k.l)
+	if err != nil || !k.mine(cur) {
+		return err
 	}
+	if err = k.l.T.Remove(ctx, k.path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
-// Release para a renovação e apaga o lock, se ainda for nosso.
-func (k *Lock) Release() {
+// Release para a renovação e apaga o lock, se ainda for nosso. Com erro, ele pode ter ficado no destino.
+func (k *Lock) Release() error {
 	k.stop()
 	<-k.done
 	// contexto novo: roda no encerramento, quando o do push pode já ter sido cancelado
-	k.drop(context.Background())
+	return k.drop(context.Background())
 }
 
 // renew regrava o horário, sem nunca passar por cima de quem assumiu o lock: quem assume apaga e recria
@@ -233,7 +250,7 @@ func Acquire(ctx context.Context, l Location, force bool, lost func()) (lock *Lo
 	}
 	var rmErr error
 	if cur != nil {
-		if time.Since(cur.Time) < staleLock && !force {
+		if !cur.Abandoned(time.Now()) && !force {
 			return nil, nil, ErrLocked{*cur}
 		}
 		stale = cur

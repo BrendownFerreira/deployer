@@ -78,3 +78,29 @@ func TestLockedMsgWithoutOwner(t *testing.T) {
 		t.Fatalf("mensagem de trava vazia: %q", m)
 	}
 }
+
+// jam é um alvo em que a trava não pode mais ser lida nem apagada quando o push acaba.
+type jam struct {
+	*fakeRunner
+	stateDir string
+}
+
+func (j *jam) Run(context.Context, string, io.Writer, io.Writer) (int, error) {
+	l, _ := filepath.Glob(filepath.Join(j.stateDir, "*", "lock"))
+	for _, p := range l {
+		os.Remove(p)
+		os.Mkdir(p, 0o755)
+	}
+	return 0, nil
+}
+
+func TestPushWarnsWhenLockStays(t *testing.T) {
+	f, fr, env := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"x"}}})
+	env.Connect = func(context.Context, *config.Target, bool) (transport.Transport, error) {
+		return &jam{fr, f.stateDir}, nil
+	}
+	code, _, errs := runHk(t, env, "push", "local", "--yes", "-c", f.cfg)
+	if code != 0 || !strings.Contains(errs, "a trava do alvo não foi apagada") {
+		t.Fatalf("código %d, stderr: %s", code, errs)
+	}
+}

@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - The output of a hook showed the color codes of the program as text, such as `\x1b[33m`, and tabs as `\x09`. The codes are now removed, also from `output` in `--json`, and tabs are kept. A progress bar is written one step per line.
+- A push that died, for example because its terminal was closed, blocked the target for 30 minutes. When it ran on the same computer, the next push now takes over after 3 minutes.
+- A push that cannot remove its lock at the end, because the connection dropped, now says so.
 - After Ctrl-C at a question, `erro: cancelado` came on the same line as the question.
 
 ## [0.3.0-beta.1] - 2026-12-26

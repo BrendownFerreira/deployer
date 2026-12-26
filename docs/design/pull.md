@@ -157,7 +157,7 @@ O `pull` não toma a trava, não grava manifesto nem `deploys.log`. Ele só cons
 | Trava | Origem sem `hooks.remote` | Com `hooks.remote` |
 |---|---|---|
 | ocupada | aviso | saída 3 sem rodar nada; a mensagem diz qual origem e sugere pedir as outras pelo nome |
-| sem renovação há mais de 30 min (abandonada) | aviso | aviso |
+| abandonada (30 min sem renovação, ou 3 se o processo era desta máquina e já terminou) | aviso | aviso |
 | qualquer, com `--dry-run` | aviso | aviso |
 
 Um dump no meio de um deploy pode ser inconsistente. Limite aceito: um push que comece depois da consulta não é impedido.

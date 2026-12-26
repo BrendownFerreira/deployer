@@ -37,8 +37,7 @@ import (
 )
 
 const (
-	staleLock = 30 * time.Minute // o mesmo limite de state.Acquire (design §7.6)
-	hashAlgo  = "xxh3-128"       // vai em manifest.Hash (design §6.2)
+	hashAlgo = "xxh3-128" // vai em manifest.Hash (design §6.2)
 
 	noMTimeMsg = "a detecção de divergência neste alvo é só por tamanho (sem data de modificação)"
 )
@@ -436,7 +435,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			return err
 		}
 		if li != nil {
-			if a.env.Now().Sub(li.Time) > staleLock {
+			if li.Abandoned(a.env.Now()) {
 				warn(fmt.Sprintf("lock abandonado (%s); o próximo push assume sozinho", lockedMsg(*li)))
 			} else {
 				warn(lockedMsg(*li))
@@ -448,7 +447,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		if err != nil {
 			return err
 		}
-		defer lock.Release()
+		defer func() {
+			if rerr := lock.Release(); rerr != nil {
+				warn(fmt.Sprintf("a trava do alvo não foi apagada (%v); se o próximo push for recusado, tente de novo em 3 minutos", rerr))
+			}
+		}()
 		if stale != nil {
 			warn(fmt.Sprintf("assumindo lock anterior (%s)", lockedMsg(*stale)))
 		}

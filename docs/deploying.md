@@ -131,4 +131,4 @@ The lock is kept with the [history](#where-the-history-is-kept), so it only work
 - With FTP or a local folder and no `state_dir`, it only sees pushes from your own computer.
 - With different users, or a different `host`, `port` or `path`, each one has its own history and its own lock.
 
-If a push dies, its lock is ignored after 30 minutes. To continue sooner, make sure the other push is really dead and run `deployer push prod --force-unlock`.
+If a push dies, for example because its terminal was closed, the next one takes over by itself: after 3 minutes when both run on the same computer, after 30 when the dead one ran on another. To continue sooner, make sure the other push is really dead and run `deployer push prod --force-unlock`.

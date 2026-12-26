@@ -48,9 +48,10 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `permission denied` | The login user cannot write to `path`. On the server, create the folder and give it to that user: `sudo mkdir -p /var/www/my-site && sudo chown deploy /var/www/my-site`. If the site is already online, its subfolders may belong to another user: see them with `ls -l`, and give `deploy` the ones you send files to, not the ones your app writes in, such as uploads |
 | `550`, on FTP | The server refused the folder or the file: `path` is probably wrong, or your login cannot write there. Open the same login in an FTP program and copy the folder you see. If you land inside the site folder, use `/` |
 | `a origem não tem nenhum arquivo` | There is nothing to send: your build probably failed, or `source` is wrong. Use `--allow-empty` only if you want to delete everything you sent before |
-| `alvo em uso por` | Another push is running. Wait, or see [Two people pushing at once](deploying.md#two-people-pushing-at-once) |
+| `alvo em uso por` | Another push is running, or died a few minutes ago. Wait, or see [Two people pushing at once](deploying.md#two-people-pushing-at-once) |
 | `hook ... falhou` | A command failed; its own message is just above. After the upload, the files are already on the server. `sudo: a password is required` means that the [sudo rule](hooks.md#hooks-run-commands) is missing, or that its command is not exactly the same |
 | `command not found`, in a `remote` hook | The program is not in the `PATH` of commands that `deployer` runs. [Use its full path](hooks.md#hooks-run-commands) |
+| `a trava do alvo não foi apagada` | The connection dropped at the end of the push. If the next one is refused, wait 3 minutes and try again |
 | `lock abandonado` | An earlier push died. The next one takes over by itself |
 | `outro push assumiu o lock deste alvo` | Someone used `--force-unlock`, or deleted the lock file, during your push, which stopped midway. Run `plan` to see what is missing |
 | `temporários órfãos no destino` | An earlier push was interrupted. The next one deletes those files |
