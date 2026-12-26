@@ -48,7 +48,7 @@ func compile(fixed, patterns []string) (*Matcher, error) {
 			r.dirOnly, g = true, strings.TrimSuffix(g, "/")
 		}
 		if strings.Trim(g, "/") == "" {
-			return nil, fmt.Errorf("invalid pattern #%d %q: empty", i, p)
+			return nil, fmt.Errorf("padrão inválido #%d %q: vazio", i, p)
 		}
 		if strings.Contains(g, "/") || g == "**" { // "**" alone: everything below the root
 			g = strings.TrimPrefix(g, "/")
@@ -56,7 +56,7 @@ func compile(fixed, patterns []string) (*Matcher, error) {
 			g = "**/" + g
 		}
 		if !doublestar.ValidatePattern(g) {
-			return nil, fmt.Errorf("invalid pattern #%d %q", i, p)
+			return nil, fmt.Errorf("padrão inválido #%d %q", i, p)
 		}
 		r.glob = g
 		m.rules = append(m.rules, r)

@@ -420,7 +420,11 @@ func schemaLines(e *jsonschema.ValidationError, indent string) [][]string {
 	}
 	one := *e
 	one.Causes = nil
-	lines := []string{indent + "- " + strings.TrimPrefix(one.Error(), "at '': ")}
+	msg := strings.TrimPrefix(one.Error(), "at '': ")
+	if _, ok := e.ErrorKind.(*kind.FalseSchema); ok { // no schema, só hooks.remote fora de sftp
+		msg = strings.TrimSuffix(msg, "false schema") + "só vale em alvo sftp"
+	}
+	lines := []string{indent + "- " + msg}
 	return [][]string{append(lines, slices.Concat(blocks...)...)}
 }
 
