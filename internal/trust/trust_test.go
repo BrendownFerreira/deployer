@@ -127,6 +127,31 @@ func TestAssessSourceSymlink(t *testing.T) {
 	}
 }
 
+// Uma pasta de build que ainda não existe não está fora do projeto; um link para fora, ou quebrado, segue sensível.
+func TestAssessMissingSource(t *testing.T) {
+	for src, out := range map[string]bool{"dist": false, "build/web": false, "../dist": true, "lnk/novo": true, "quebrado": true, "quebrado/x": true} {
+		dir := t.TempDir()
+		if strings.HasPrefix(src, "lnk") || strings.HasPrefix(src, "quebrado") {
+			fora := t.TempDir()
+			if os.Symlink(fora, filepath.Join(dir, "lnk")) != nil || os.Symlink(filepath.Join(fora, "nada"), filepath.Join(dir, "quebrado")) != nil {
+				continue // sem permissão para criar link; o CI do Linux cobre
+			}
+		}
+		p := filepath.Join(dir, "deployer.json")
+		data := []byte(`{"source":"` + src + `","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p"}}}`)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Assess(cfg, data); err != nil || (s.SourceOutside != "") != out || s.Sensitive != out {
+			t.Errorf("%s: %+v, %v", src, s, err)
+		}
+	}
+}
+
 func TestAssessDuplicateKeysRejectedByLoad(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "deployer.json")
 	body := `{"targets":{"a":{"type":"local","path":"/x"}},"targets":{"b":{"type":"local","path":"/y"}}}`
@@ -194,7 +219,7 @@ func TestStoreNullAndUnreadable(t *testing.T) {
 }
 
 func TestStoreKeyCase(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "windows" {
 		t.Skip("sistema de arquivos sensível a maiúsculas")
 	}
 	dir := t.TempDir()

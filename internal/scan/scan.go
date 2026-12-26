@@ -33,7 +33,9 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 	var res Result
 	seen := map[string]string{} // minúsculo -> nome original
 	// uma origem que não dá para listar não pode parecer vazia: o plano apagaria tudo no destino
-	if fi, err := os.Stat(src); err != nil {
+	if fi, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return res, fmt.Errorf("a pasta de source não existe (se ela vem de um build, rode-o antes): %s", src)
+	} else if err != nil {
 		return res, err
 	} else if !fi.IsDir() {
 		return res, errors.New("a origem (source) não é uma pasta")

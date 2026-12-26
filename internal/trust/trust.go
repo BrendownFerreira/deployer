@@ -120,7 +120,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	source, out := paths.Resolve(cfg.Dir, cfg.Source)
 	if !out {
 		dir, derr := filepath.EvalSymlinks(cfg.Dir)
-		src, err := filepath.EvalSymlinks(source)
+		src, err := filepath.EvalSymlinks(existing(source))
 		out = derr != nil || err != nil || outside(dir, src)
 	}
 	if out {
@@ -229,6 +229,19 @@ func server(fields map[string]any) string {
 	return out
 }
 
+// existing é a parte de p que já existe: uma pasta de build que falta fica onde a pasta acima dela está. Um link
+// quebrado existe para o Lstat, e o EvalSymlinks falha nele.
+func existing(p string) string {
+	for {
+		_, err := os.Lstat(p)
+		up := filepath.Dir(p)
+		if !errors.Is(err, fs.ErrNotExist) || up == p {
+			return p
+		}
+		p = up
+	}
+}
+
 func outside(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -239,7 +252,7 @@ func key(cfgPath string) string {
 		cfgPath = abs
 	}
 	cfgPath = filepath.Clean(cfgPath)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // como config.overlaps
+	if runtime.GOOS == "windows" { // como config.overlaps
 		cfgPath = strings.ToLower(cfgPath)
 	}
 	return cfgPath
