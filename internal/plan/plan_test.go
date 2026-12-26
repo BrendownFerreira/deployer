@@ -88,6 +88,20 @@ func TestDriftStat(t *testing.T) {
 	eq(t, "Drift mtime", p.Drift, []string{"a"})
 }
 
+// Mudado dos dois lados: o push cobre o do destino, e o plano tem de dizer.
+func TestDriftBothSides(t *testing.T) {
+	r := rf("a")
+	r.Size = 9
+	for name, remote := range map[string]map[string]transport.Info{"mudou": rem(r), "sumiu": rem()} {
+		p := Build(Input{Local: []manifest.Entry{lf("a", "novo")}, Prev: prev(pf("a", "h")), Remote: remote, Caps: caps})
+		eq(t, "Upload "+name, p.Upload, []string{"a"})
+		eq(t, "Drift "+name, p.Drift, []string{"a"})
+	}
+	p := Build(Input{Local: []manifest.Entry{lf("a", "novo")}, Prev: prev(pf("a", "h")), Remote: rem(rf("a")), Caps: caps})
+	eq(t, "Upload", p.Upload, []string{"a"})
+	eq(t, "Drift", p.Drift, nil)
+}
+
 func TestDriftMissing(t *testing.T) {
 	p := Build(Input{Local: []manifest.Entry{lf("a", "h")}, Prev: prev(pf("a", "h")), Remote: rem(), Caps: caps})
 	eq(t, "Upload", p.Upload, []string{"a"})
