@@ -3,7 +3,6 @@
   "source": "dist",
   "exclude": [
     "*.map",
-    ".DS_Store",
     "Thumbs.db"
   ],
   "targets": {

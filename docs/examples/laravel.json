@@ -5,11 +5,19 @@
     ".git/",
     "node_modules/",
     ".env",
+    ".env.*",
+    "auth.json",
     "storage/logs/*",
     "storage/framework/cache/*",
     "storage/framework/sessions/*",
     "storage/framework/views/*",
-    "public/storage"
+    "public/storage",
+    "public/hot",
+    "storage/app/private/*",
+    "storage/app/public/*",
+    "storage/*.key",
+    "bootstrap/cache/*.php",
+    "database/*.sqlite*"
   ],
   "permissions": {
     "preset": "laravel"
@@ -29,7 +37,7 @@
       "user": "u123",
       "password_env": "SHARED_FTP_PASS",
       "tls": "explicit",
-      "path": "/public_html",
+      "path": "/my-app",
       "state_dir": "/deployer-state"
     }
   }
