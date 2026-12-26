@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0-beta.2] - 2026-12-26
+
+### Added
+
+- `env_file`, optional, at the top of `deployer.json`: a file with `NAME=value` lines that gives values to `${NAME}`, `password_env` and `passphrase_env`, so you do not have to set them in each terminal. A variable set in the terminal wins. The file is never sent, and a change in it asks for trust again. v0.3.0-beta.1 and earlier refuse a config that has it (exit 2).
+- `plan` and `push` show a progress line on the terminal: what is being read from the server, and the percentage sent. Not with `--json`, nor when the output is not a terminal.
+- `concurrency` also sets how many folders of an SFTP server are read at the same time, which is most of the time of a push with few changes: 321 folders over a 30 ms network went from 40 s to 5 s with the default of 8.
+- `deployer init` and the examples now have `"env_file": ".env"`, and `concurrency` in the SFTP targets.
+- Example for [Laravel on shared hosting with SSH](docs/examples/laravel-shared-hosting.json): `public_html` as a link, and Composer on the server.
+- `-y`, short for `--yes`, in `push` and `pull`.
+
+### Fixed
+
+- The output of a hook showed the color codes of the program as text, such as `\x1b[33m`, and tabs as `\x09`. The codes are now removed, also from `output` in `--json`, and tabs are kept. A progress bar is written one step per line.
+- After Ctrl-C at a question, `erro: cancelado` came on the same line as the question.
+
 ## [0.3.0-beta.1] - 2026-12-26
 
 ### Added
@@ -190,6 +206,7 @@ Pre-release: see [Beta versions](docs/install.md#beta-versions).
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.3.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.2
 [0.3.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.1
 [0.2.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0
 [0.2.0-beta.5]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.5

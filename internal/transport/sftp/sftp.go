@@ -197,47 +197,93 @@ func info(rel string, fi fs.FileInfo) transport.Info {
 // fim: a biblioteca devolve uma pasta pela metade, sem erro, se a queda pega o envio de um pedido.
 func (s *client) List(ctx context.Context, root string, prune func(string, bool) bool) ([]transport.Info, error) {
 	var out []transport.Info
-	err := s.do(ctx, func(l *link) error {
-		out = nil
-		if err := l.walk(ctx, root, "", prune, &out); err != nil {
+	err := s.do(ctx, func(l *link) (err error) {
+		if out, err = l.walk(ctx, root, prune, s.caps.Parallel); err != nil {
 			return err
 		}
-		_, err := l.c.RealPath(".")
+		_, err = l.c.RealPath(".")
 		return alive(err)
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-func (l *link) walk(ctx context.Context, dir, rel string, prune func(string, bool) bool, out *[]transport.Info) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// folder é o que uma pasta tem; kids[i] é o conteúdo de infos[i], quando ela é pasta.
+type folder struct {
+	infos []transport.Info
+	kids  map[int]*folder
+}
+
+func (f *folder) flat(out []transport.Info) []transport.Info {
+	for i, e := range f.infos {
+		out = append(out, e)
+		if k := f.kids[i]; k != nil {
+			out = k.flat(out)
+		}
 	}
-	entries, err := l.c.ReadDir(dir)
-	if err != nil {
-		if rel == "" && errors.Is(mapErr(err), fs.ErrNotExist) {
-			return nil // raiz ausente: vazio
+	return out
+}
+
+// walk lê até conc pastas ao mesmo tempo, na mesma conexão: cada uma custa várias idas e voltas, e a espera
+// por elas é quase todo o tempo. O prune roda um por vez, e a ordem é a de quem lê uma pasta por vez.
+func (l *link) walk(ctx context.Context, root string, prune func(string, bool) bool, conc int) ([]transport.Info, error) {
+	ctx, stop := context.WithCancelCause(ctx) // o 1º erro para as outras leituras
+	defer stop(nil)
+	var wg sync.WaitGroup
+	var mu sync.Mutex // prune
+	slots := make(chan struct{}, conc)
+	var read func(dir, rel string, f *folder)
+	read = func(dir, rel string, f *folder) {
+		slots <- struct{}{}
+		var entries []fs.FileInfo
+		err := ctx.Err()
+		if err == nil {
+			entries, err = l.c.ReadDir(dir)
 		}
-		return mapErr(err)
-	}
-	for _, fi := range entries {
-		if transport.NoEntry(fi.Name()) {
-			continue
+		<-slots
+		if err != nil {
+			if rel != "" || !errors.Is(mapErr(err), fs.ErrNotExist) { // raiz ausente: vazio
+				stop(mapErr(err))
+			}
+			return
 		}
-		r := path.Join(rel, fi.Name())
-		if prune != nil && prune(r, fi.IsDir()) {
-			continue
-		}
-		if err := transport.TooDeep(r); err != nil {
-			return err
-		}
-		*out = append(*out, info(r, fi))
-		if fi.IsDir() {
-			if err := l.walk(ctx, path.Join(dir, fi.Name()), r, prune, out); err != nil {
-				return err
+		mu.Lock()
+		defer mu.Unlock()
+		for _, fi := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if transport.NoEntry(fi.Name()) {
+				continue
+			}
+			r := path.Join(rel, fi.Name())
+			if prune != nil && prune(r, fi.IsDir()) {
+				continue
+			}
+			if err := transport.TooDeep(r); err != nil {
+				stop(err)
+				return
+			}
+			f.infos = append(f.infos, info(r, fi))
+			if fi.IsDir() {
+				k := &folder{}
+				if f.kids == nil {
+					f.kids = map[int]*folder{}
+				}
+				f.kids[len(f.infos)-1] = k
+				wg.Go(func() { read(path.Join(dir, fi.Name()), r, k) })
 			}
 		}
 	}
-	return nil
+	top := &folder{}
+	wg.Go(func() { read(root, "", top) })
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	return top.flat(nil), nil
 }
 
 func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {

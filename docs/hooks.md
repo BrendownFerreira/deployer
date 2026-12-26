@@ -84,6 +84,21 @@ If your `path` is the public folder, such as `/public_html`, send the `.env` wit
 
 `"exclude": ["**"]` leaves out the whole project, so `deployer push secrets` sends only the `.env`. For Laravel, send the project to a folder such as `/my-app` and point the domain at `/my-app/public` instead. If your login sees only the public folder, create the file in your provider's panel.
 
+### Laravel on shared hosting with SSH
+
+If your plan has SSH, start from [this example](examples/laravel-shared-hosting.json). `path` is the folder that **contains** `public_html`, and the site is served through a link:
+
+- **`public_html` becomes a link to `public`**, so visitors reach only the public folder. The first time, a `public_html` that already exists is renamed to `public_html.old`, not deleted. Check that your provider follows links.
+- **`vendor` is not sent.** Composer installs it on the server, from your `composer.lock`. There are far fewer files to send and to read, so each push is much faster.
+- **`.env.production`**, on your computer, is sent as the `.env` of the server. The `DEPLOY_PROD_*` variables stay in your local `.env`.
+
+Change these before the first push:
+
+- `/opt/alt/php85/usr/bin/php` is the PHP 8.5 of many providers that use CloudLinux. The plain `php` of the terminal can be another version than the one of the site. `ls /opt/alt/*/usr/bin/php` shows the ones your server has.
+- `artisan migrate --force` changes the database without asking. Make a backup first, or remove the line.
+
+Between the upload and the end of the commands, the site already runs the new code. If one fails, fix the cause and push again: all of them can run more than once.
+
 ## Variables
 
 `${NAME}` is replaced by the environment variable, so the config can go to git without the server's address:
@@ -92,6 +107,40 @@ If your `path` is the public folder, such as `/public_html`, send the `.env` wit
 "host": "${DEPLOY_HOST}",
 "port": "${DEPLOY_PORT}"
 ```
+
+Set the variables in your terminal, or keep them in a file and name it in `env_file`, at the top of `deployer.json`:
+
+```json
+{
+  "env_file": ".env",
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "${DEPLOY_HOST}",
+      "port": "${DEPLOY_PORT}",
+      "user": "deploy",
+      "path": "/var/www/my-site"
+    }
+  }
+}
+```
+
+`deployer init` already writes that line. The file `.env`, next to `deployer.json`, has one `NAME=value` per line:
+
+```
+DEPLOY_HOST=example.com
+DEPLOY_PORT=22
+```
+
+- **Add it to `.gitignore`.** It is never sent to the server.
+- It can be the `.env` that your app already uses: only the names written in `deployer.json` are read from it. If you change that file often, use one just for the deploy, such as `.env.deploy`, so that you are not asked for trust each time.
+- With [`files`](#extra-files-send-the-env), if you send that same `.env` to the server, the deploy variables go with it.
+- It can also have the variables of `password_env` and `passphrase_env`. The password is then saved on your disk, readable by whoever can open the file.
+- A variable set in the terminal wins over the file. In CI, where the file does not exist, set the variables there.
+- When the file changes, `deployer` asks for your [trust](trust.md) again, because it can choose the server and the commands.
+- If a value has ` #` in it, put it in quotes: `NAME="a #b"`.
+
+About `${NAME}`:
 
 - A variable that does not exist is an error, never an empty string.
 - `deployer validate --target prod` checks that every `${NAME}` a push to `prod` uses is set. It does not check the password variable, nor whether the files in `files` exist.

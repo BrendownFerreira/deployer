@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env",
   "source": ".",
   "exclude": [
     ".git/",
@@ -25,11 +26,12 @@
   "targets": {
     "prod": {
       "type": "sftp",
-      "host": "203.0.113.10",
-      "user": "deploy",
-      "path": "/var/www/app",
+      "host": "${DEPLOY_PROD_HOST}",
+      "user": "${DEPLOY_PROD_USER}",
+      "path": "${DEPLOY_PROD_PATH}",
       "key": "~/.ssh/deploy_ed25519",
-      "passphrase_env": "DEPLOY_KEY_PASS"
+      "passphrase_env": "DEPLOY_KEY_PASS",
+      "concurrency": 8
     },
     "shared-hosting": {
       "type": "ftp",

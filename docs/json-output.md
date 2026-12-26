@@ -16,7 +16,7 @@ Every command except `skill` and `help` accepts `--json`, but not all of them wr
 | `validate` | Always: on success and on failure. The object has no `plan` and no `result` (both `null`) |
 | `init` | Only when it fails (for example the file already exists). On success it prints `deployer.json criado` as text |
 | `explain <path>` | Only when it fails. On success it prints text |
-| `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the absolute path of the file), on failure the usual object with `error` |
+| `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the absolute path of the file; `sha256` also covers the content of the `env_file`, if there is one), on failure the usual object with `error` |
 | `version --check` | Always; carries `update` and `version`. A failed check is a warning, not an error |
 | `version` (without `--check`) | Never: prints the version as text |
 | `skill install`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
@@ -84,7 +84,7 @@ Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before
 | `deleted` | string[] | Files deleted, and folders removed. When an upload fails, items of `plan.delete` and `plan.remove_dir` can be postponed: they are neither here nor in `failed`, and `warnings` says how many |
 | `chmodded` | string[] | Entries whose mode was changed by a `chmod` action |
 | `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `skip` (`skip`: not tried, because its folder could not be created) |
-| `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "sudo -n systemctl restart app", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, with secrets replaced by `***` |
+| `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "sudo -n systemctl restart app", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, without color codes and with secrets replaced by `***` |
 
 All lists are always present (`hooks` is `[]` when no hook ran, for example with `--no-hooks`). `failed` empty means every planned operation worked. A hook that exits non-zero makes the push exit 1 with `error` set (it names the phase, the command and the exit code); the failing command is the last item of `hooks`.
 

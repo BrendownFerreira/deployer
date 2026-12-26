@@ -8,7 +8,7 @@ O deployer só vai: ambiente → servidor. Na prática o caminho de volta també
 
 A ideia é configurar no mesmo alvo do `deployer.json` o que vem do servidor, com filtros e comandos antes e depois, chamado por um argumento, para a ferramenta ficar completa em devops e fácil para agentes.
 
-**Critério de sucesso:** um comando traz banco, arquivos e logs, e o script próprio deixa de ser necessário. As variáveis de conexão continuam vindo do ambiente: o deployer não lê `.env`.
+**Critério de sucesso:** um comando traz banco, arquivos e logs, e o script próprio deixa de ser necessário. As variáveis de conexão continuam vindo do ambiente ou do `env_file` ([hooks.md](hooks.md) §4.4).
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -107,7 +107,7 @@ deployer pull <alvo> [origem[/caminho]...]
 
 **O que o `pull` não usa:** `files`, `permissions` nem os `hooks` do alvo, só os `hooks` da própria origem. Não varre `source`, que pode nem existir; a regra "o que veio não volta" só compara caminhos.
 
-**Variáveis:** o `pull` exige as de conexão do alvo e as dos `hooks` das origens pedidas. Variável que só aparece nos `hooks` ou `files` do push não o impede; variável que só aparece em `pull` não impede `push` nem `plan`. O deployer não lê `.env`.
+**Variáveis:** o `pull` exige as de conexão do alvo e as dos `hooks` das origens pedidas. Variável que só aparece nos `hooks` ou `files` do push não o impede; variável que só aparece em `pull` não impede `push` nem `plan`. O `env_file` vale aqui também.
 
 **Ordem dos hooks:** diferente do push, `local.before` roda **depois** da pergunta: aqui ele não prepara o que vai ser mostrado.
 

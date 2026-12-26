@@ -205,8 +205,12 @@ func (a *app) line(ctx context.Context) string {
 	}()
 	select {
 	case s := <-got:
+		if !strings.HasSuffix(s, "\n") { // sem Enter, o que vem depois sairia grudado na pergunta
+			fmt.Fprintln(a.out)
+		}
 		return s
 	case <-ctx.Done():
+		fmt.Fprintln(a.out)
 		return ""
 	}
 }
@@ -235,7 +239,7 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 	if err != nil || !sum.Sensitive {
 		return err
 	}
-	hash := trust.Hash(data)
+	hash := trust.ConfigHash(cfg, data)
 	if trust.Trusted(dir, o.config, hash) {
 		return nil
 	}
@@ -257,7 +261,7 @@ func (a *app) gate(ctx context.Context, o opts, cfg *config.Config) error {
 func (a *app) addSecrets(tg *config.Target, hook []string) {
 	for _, e := range []string{tg.PasswordEnv, tg.PassphraseEnv} {
 		if e != "" {
-			a.secrets = append(a.secrets, a.env.Getenv(e))
+			a.secrets = append(a.secrets, a.env.Getenv(e), tg.Getenv(e))
 		}
 	}
 	for _, sec := range hook {
@@ -295,7 +299,7 @@ func (a *app) runHooks(ctx context.Context, ex hooks.Exec, jsonMode bool, where,
 			_, rest, _ := strings.Cut(res[i].Output, "\n")
 			res[i].Output = rest
 		}
-		res[i].Output = a.scrub(res[i].Output)
+		res[i].Output = a.scrub(plain(res[i].Output))
 	}
 	return res, err
 }
@@ -328,6 +332,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		return err
 	}
 	a.addSecrets(tg, tg.HookSecrets)
+	defer a.startStatus(o.json)()
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
 	m, r, err := compileRules(cfg, tg, o.config, true)
 	if err != nil {
@@ -383,6 +388,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		sum := sha256.Sum256([]byte(paths.Real(cfg.Source))) // um link trocado de alvo não pode reusar o cache do anterior
 		cacheFile = filepath.Join(dir, "hash-cache", hex.EncodeToString(sum[:])[:16]+".json")
 	}
+	a.status.stage("Lendo os arquivos do projeto...")
 	sc, err := scan.Scan(ctx, cfg.Source, m, r, cacheFile)
 	if err != nil {
 		return err
@@ -394,6 +400,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		return err
 	}
 
+	a.status.stage("Conectando em " + tg.Name + "...")
 	t, err := a.env.Connect(ctx, tg, o.acceptNewHost)
 	if err != nil {
 		return err
@@ -454,7 +461,16 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	if prevWarn != "" {
 		warn(prevWarn)
 	}
-	infos, err := t.List(ctx, tg.Path, guard.prune(m))
+	a.status.stage("Lendo o destino...")
+	seen, prune := 0, guard.prune(m)
+	infos, err := t.List(ctx, tg.Path, func(rel string, dir bool) bool { // chamado para cada item: serve de contador
+		if prune(rel, dir) {
+			return true
+		}
+		seen++
+		a.status.update(func() string { return fmt.Sprintf("Lendo o destino... %d itens", seen) })
+		return false
+	})
 	if err != nil {
 		return err
 	}
@@ -599,13 +615,15 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 	}
 	if !p.Empty() {
+		show, sent := a.applyStatus(p, sc.Entries)
 		progress := func(op, p string) {
 			if o.verbose && !o.json {
 				fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
 			}
+			show(op, p)
 		}
 		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress})
+			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress, Sent: sent})
 		warn(ares.Warnings...)
 		transportWarnings()
 		if tg.Type == "ftp" && !t.Caps().Chmod { // o aviso do transporte é geral; o de um segredo cita o arquivo

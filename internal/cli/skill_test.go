@@ -171,8 +171,8 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 	c := Commands()
 	for cmd, want := range map[string][]string{
 		"plan":          {"-c", "--config", "--json", "-v", "--verbose"},
-		"push":          {"--yes", "--mirror", "--accept-new-host", "--dry-run", "--force-unlock", "--allow-empty", "--force-delete", "--json"},
-		"pull":          {"-c", "--json", "-v", "--yes", "--dry-run", "--all", "--force", "--accept-new-host"},
+		"push":          {"-y", "--yes", "--mirror", "--accept-new-host", "--dry-run", "--force-unlock", "--allow-empty", "--force-delete", "--json"},
+		"pull":          {"-c", "--json", "-v", "-y", "--yes", "--dry-run", "--all", "--force", "--accept-new-host"},
 		"init":          {"--force", "--config"},
 		"explain":       {"--target"},
 		"version":       {"--check"},
@@ -303,7 +303,7 @@ func TestSkillJSONContract(t *testing.T) {
 		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url",
 		"plan.sources", "download_files", "download_bytes", "result.downloaded", "result.verified", "result.deleted",
 		"upload", "chmod", "first_deploy"}
-	cfgRequired := []string{"password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key",
+	cfgRequired := []string{"concurrency", "env_file", "password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key",
 		"type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "created_by_hook": true,

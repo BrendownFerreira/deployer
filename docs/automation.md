@@ -10,7 +10,7 @@ deployer trust                  # only for reviewed code: see below
 deployer push prod --yes
 ```
 
-- `--yes` answers the `push` or `pull` question. Without a terminal and without `--yes`, they stop with an error instead of waiting.
+- `--yes`, or `-y`, answers the `push` or `pull` question. Without a terminal and without `--yes`, they stop with an error instead of waiting.
 - `deployer trust` is needed only for [some configs](trust.md#which-configs-need-it). Never run it on pull requests from other people.
 - The update check is off when the `CI` variable is set.
 

@@ -16,7 +16,7 @@ read -rsp 'Password: ' PROD_PASSWORD && export PROD_PASSWORD     # Linux (bash)
 $env:PROD_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Password' -AsSecureString)).Password     # Windows PowerShell
 ```
 
-Both ask for the password, so that it does not stay in the history of your terminal. The variable lasts until you close that terminal. Set it again in a new one.
+Both ask for the password, so that it does not stay in the history of your terminal. The variable lasts until you close that terminal. Set it again in a new one, or keep it in an [`env_file`](hooks.md#variables).
 
 ## SFTP
 

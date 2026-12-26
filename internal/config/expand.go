@@ -60,7 +60,7 @@ func expand(s string, lookup func(string) (string, bool)) (out string, used []st
 // expandTarget expande os campos de texto do alvo no lugar e preenche Run e HookSecrets, os do alvo e os
 // das origens do pull. Uma variável não definida vai para o dono do campo (só falha quem o usa); erro de
 // sintaxe é devolvido.
-func expandTarget(t *Target, lookup func(string) (string, bool)) error {
+func expandTarget(t *Target, env envVars) error {
 	var syntax error
 	var undef errUndefined
 	push := true // false nas origens: variável delas não impede push nem plan
@@ -73,10 +73,10 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 		}
 	}
 	one := func(field, s string, own *error) (string, []string) {
-		out, used, err := expand(s, lookup)
+		out, used, err := expand(s, env.lookup)
 		switch {
 		case errors.As(err, &undef):
-			fail(own, err)
+			fail(own, env.explain(err))
 		case err != nil && syntax == nil: // só o nome do campo: o valor pode ser um caminho ou segredo
 			syntax = fmt.Errorf("%s: %w", field, err)
 		}

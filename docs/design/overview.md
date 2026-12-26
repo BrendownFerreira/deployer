@@ -216,6 +216,7 @@ Estado só na origem (FTP e local sem `state_dir`): outra máquina não vê o ma
 
 - Cada arquivo é escrito como `<nome>.<hex>.deployer-tmp` e renomeado para o nome final. O servidor web nunca serve arquivo pela metade. Se o servidor FTP recusa renomear por cima de um arquivo existente, o deployer apaga o antigo e renomeia logo em seguida. Essa janela curta deixa de ser atômica e gera um aviso.
 - Paralelismo por `concurrency`. No FTP, cada worker usa a própria conexão.
+- **A listagem do destino no SFTP** também usa o `concurrency`, na mesma conexão: cada pasta custa cerca de quatro idas e voltas. Com 30 ms de rede, 321 pastas caíram de 39,8 s para 5,1 s com 8. No FTP ela segue uma pasta por vez, porque lá cada leitura simultânea pede outra conexão, e as hospedagens limitam isso.
 - Permissões (§5.4): no SFTP, sempre aplicadas. A origem nunca dita o modo, porque o Windows não tem bit de execução; quem dita é o `permissions`. No FTP, aplicadas via `SITE CHMOD` quando o servidor aceita; se ele recusar, o `push` avisa uma vez e segue sem elas. No `local`, aplicadas onde o sistema suporta; no Windows, não são aplicadas.
 - Symlinks na origem não são seguidos: são ignorados com aviso. Um link no destino com o nome de um arquivo da origem é substituído pelo arquivo, sem tocar o que ele aponta, e sai como divergência. Os outros links do destino só são apagados com `--mirror`. Onde a origem tem uma pasta e o destino um link (no Windows, também junction), nada é gravado através dele, e `plan` e `push` avisam que o que fica abaixo não será enviado.
 - Falha parcial: o manifesto gravado reflete só o que deu certo, então um novo `push` continua de onde parou. O código de saída é diferente de zero.
@@ -230,6 +231,7 @@ Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovaç�
 
 - **Texto:** resumo com contagens (enviar, apagar, divergências, estrangeiros) e as listas (truncadas em `-v` desligado).
 - **`--json`:** um objeto com `plan` (listas completas), `result` (enviados, apagados, falhas) e `warnings`. O formato é documentado e versionado (`"format": 1`).
+- **Progresso:** uma linha em stderr, reescrita no lugar, só quando stderr é um terminal e sem `--json`; num log ela viraria lixo. Qualquer outra saída a apaga antes. O envio conta bytes, porque por arquivos um grande deixaria o número parado; a listagem só conta itens, porque o total não se conhece.
 - **Códigos de saída:** `0` sucesso, `1` erro, `2` erro de configuração, `3` lock ocupado.
 
 ### 7.8 Aviso de versão nova

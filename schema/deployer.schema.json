@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
+    "env_file": { "type": "string", "minLength": 1, "description": "Arquivo com linhas NOME=valor, relativo ao deployer.json, para ${NOME}, password_env e passphrase_env. O ambiente do terminal vence o arquivo, que pode não existir. Nunca é enviado." },
     "source": { "type": "string", "minLength": 1, "description": "Pasta de origem, relativa ao deployer.json (padrão \".\")." },
     "exclude": { "$ref": "#/$defs/exclude" },
     "permissions": { "$ref": "#/$defs/permissions" },

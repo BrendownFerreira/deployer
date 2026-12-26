@@ -26,9 +26,32 @@ A plan starts with one line of totals, followed by sections. Only the sections w
 
 `Nada a fazer.` means there is nothing to do, and `push` ends without asking.
 
+To skip the question, use `deployer push prod -y` (or `--yes`). Think twice before you add `-y` to `--mirror`: together they delete what `deployer` did not send, without asking.
+
+While it works, a line at the bottom of the terminal shows the progress of `plan` and `push`:
+
+```
+Lendo o destino... 8412 itens
+Enviando 63% (1204 de 1911 arquivos, 41,2 MB de 65,0 MB) vendor/autoload.php
+```
+
+The first one counts what it finds on the server: the total is not known, so there is no percentage. The line disappears at the end. It is not shown with `--json`, nor when the output goes to a file or a script.
+
 Long lists stop at 20 lines; add `-v` to see everything. Warnings start with `aviso:`.
 
 How changes on the server are noticed: by size and date on SFTP and local folders. Some FTP servers do not give exact dates; there, only the size is compared, and a warning says so.
+
+## Speed
+
+On SFTP, `concurrency` sets how many files are sent, and how many folders of the server are read, at the same time. The default is 8. To change it, add this line to the target:
+
+```json
+"concurrency": 16
+```
+
+A higher number helps most when the server is far away or the project has many folders, such as `vendor`. If the server starts to refuse or drop connections, lower it. On FTP it applies only to the files: each one needs its own connection, and shared hosting limits those, so the default there is 4.
+
+Folders in `exclude` are not read at all.
 
 ## Choosing what is sent
 

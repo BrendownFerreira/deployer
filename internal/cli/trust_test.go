@@ -239,7 +239,7 @@ func TestTrustCmdNotSensitive(t *testing.T) {
 	})
 	untrust(t)
 	code, out, errs := run(t, false, "trust", "-c", f.cfg)
-	if code != 0 || !strings.Contains(out, "nada a confiar: o config não tem hooks, files, pull, ${VAR} nem source fora da pasta") {
+	if code != 0 || !strings.Contains(out, "nada a confiar: o config não tem hooks, files, pull, ${VAR}, env_file nem source fora da pasta") {
 		t.Fatalf("código %d\n%s\n%s", code, out, errs)
 	}
 	dir, _ := paths.StateDir()

@@ -11,7 +11,7 @@ Confiar neste deployer.json? [s/N]
 "Trust this deployer.json?" Read the summary, and answer `y` only if you agree with everything in it.
 
 - The answer is remembered for that file, on that machine.
-- Any edit to the file makes it ask again.
+- Any edit to the file, or to the one in its `env_file`, makes it ask again.
 - `--yes` does not answer this question.
 
 ## Which configs need it
@@ -21,6 +21,7 @@ A config needs trust when it has any of these:
 - `hooks`, `files` or `pull`
 - `${VAR}` in `source` or in a field of a target
 - `password_env`
+- `env_file`
 - a target of type `local`
 - a `source` outside the folder of `deployer.json`
 - a `key` on a network path, on Windows
@@ -44,6 +45,7 @@ In CI, run `deployer trust` only on code that was already reviewed, such as the 
 - Where a plain `host` points. A target with nothing from the list above is not in the summary, and it still receives your files.
 - The scripts your hooks call. If they change, there is no new question.
 - The content of the files listed in `files`, only their paths.
+- The values in `env_file`. The summary names the file, but does not show them: open it and check.
 - The `.git` folder that came with the project. `pull` asks git what is ignored, and the git config in that folder can point to a file on another machine, which makes your computer connect to it.
 
 `validate` and `explain` never ask, because they run nothing.

@@ -75,7 +75,7 @@ Baixar? [s/N]
 | `deployer pull prod logs/laravel.log` | One file, or one folder, of a source |
 | `deployer pull prod database --all` | Every file, ignoring `latest` |
 
-Add `--dry-run` to only see the plan, and `--yes` to skip the question.
+Add `--dry-run` to only see the plan, and `--yes` (or `-y`) to skip the question.
 
 To get an older backup, list them with `deployer pull prod database --all --dry-run`, then ask for the one you want: `deployer pull prod database/<name>`.
 

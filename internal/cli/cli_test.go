@@ -811,7 +811,7 @@ func trustCfg(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := trust.Record(dir, path, trust.Hash(b)); err != nil {
+	if err := trust.Record(dir, path, trust.ConfigHash(cfg, b)); err != nil {
 		t.Fatal(err)
 	}
 }

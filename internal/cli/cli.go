@@ -27,6 +27,7 @@ import (
 // Env reúne o que os testes precisam trocar; campos nil recebem o valor real.
 type Env struct {
 	IsTTY  func() bool
+	Width  func() int // colunas do terminal em stderr; 0 = não é um terminal, sem linha de progresso
 	Getenv func(string) string
 	Now    func() time.Time
 	Update *update.Checker // nil = sem aviso de versão (nenhum acesso à rede)
@@ -66,10 +67,14 @@ type app struct {
 	rd       *bufio.Reader // leitor único sobre in (ver line)
 	out, err io.Writer
 	env      Env
+	status   *status  // linha de progresso; nil fora do terminal
 	secrets  []string // valores que nunca podem aparecer na saída
 }
 
 func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
+	if env.Width == nil {
+		env.Width = func() int { return termWidth(stderr) }
+	}
 	a := &app{in: stdin, out: stdout, err: stderr, env: env.withDefaults()}
 	if len(args) == 0 {
 		printHelp(stderr)
@@ -131,6 +136,12 @@ func (g *global) bind(fs *flag.FlagSet) {
 	}
 }
 
+func (o *opts) bindYes(fs *flag.FlagSet, usage string) {
+	for _, n := range []string{"y", "yes"} {
+		fs.BoolVar(&o.yes, n, false, usage)
+	}
+}
+
 // flagBinders é a única definição das flags de cada comando: os comandos e Commands usam a mesma.
 var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	"init": func(fs *flag.FlagSet, o *opts) {
@@ -144,7 +155,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	"plan": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"push": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
-		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de aplicar")
+		o.bindYes(fs, "não pergunta antes de aplicar")
 		fs.BoolVar(&o.mirror, "mirror", false, "apaga também o que não é do deployer")
 		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
@@ -155,7 +166,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	},
 	"pull": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
-		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de baixar")
+		o.bindYes(fs, "não pergunta antes de baixar")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.all, "all", false, "ignora latest e traz todos os arquivos")
 		fs.BoolVar(&o.force, "force", false, "sobrescreve conflitos e arquivos diferentes daqui; exige a origem escrita")

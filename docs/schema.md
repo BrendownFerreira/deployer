@@ -12,7 +12,7 @@ On this page: [Top level](#top-level) · [Targets](#targets) · [Paths](#paths) 
 
 The schema is strict: **an unknown field is an error**, which catches typos, and so is a repeated one. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule, and refuses a `pull` destination `to` that could never be written (reserved git names, names invalid on this system) or that is the config file itself (this check compares only the text of the path; `pull` also follows links); an invalid file exits with code 2.
 
-Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/node.json](examples/node.json), [examples/node-hooks.json](examples/node-hooks.json), [examples/static.json](examples/static.json).
+Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/laravel-shared-hosting.json](examples/laravel-shared-hosting.json), [examples/node.json](examples/node.json), [examples/node-hooks.json](examples/node-hooks.json), [examples/static.json](examples/static.json).
 
 **Never put a password, passphrase or token in this file.** There is no field for one. Use `password_env` / `passphrase_env`, which hold the *name* of an environment variable.
 
@@ -21,6 +21,7 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | Field | Required | Default | Meaning |
 |---|---|---|---|
 | `$schema` | no | | Schema URL, for editors. Ignored by `deployer` |
+| `env_file` | no | none | File with `NAME=value` lines, relative to the folder of `deployer.json`. See [Variables](#variables) |
 | `source` | no | `.` | Folder to deploy, relative to the folder that holds `deployer.json` (an absolute path is used as is) |
 | `exclude` | no | `[]` | gitignore-style patterns. See [Exclude semantics](#exclude-semantics) |
 | `permissions` | no | none | File and folder modes. See [Permissions](#permissions) |
@@ -43,7 +44,7 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `tls` | ftp | no | `explicit` | `explicit`, `implicit` or `none`. `none` is plain text and warns on every run |
 | `state_dir` | all | no | see [State](#where-the-state-lives) | Folder for deploy state, on the destination |
 | `keep` | all | no | 5 | How many manifests to keep (at least 1) |
-| `concurrency` | all | no | 8 (sftp, local); 4 (ftp) | Parallel transfers (at least 1) |
+| `concurrency` | all | no | 8 (sftp, local); 4 (ftp) | How many files to transfer at the same time (at least 1). On SFTP, also how many folders to read. See [Speed](deploying.md#speed) |
 | `exclude` | all | no | `[]` | Extra patterns, **added after** the root ones |
 | `permissions` | all | no | none | Extra permission settings, applied **after** the root ones |
 | `files` | all | no | none | Per-environment files, `destination: local file`. See [Files](#files) |
@@ -233,6 +234,9 @@ Where it works:
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
 - `pull` needs the target's connection variables and those of the hooks of the requested sources. When something it brings would fall inside `source`, it also needs the variables used in the `exclude` of **every** target (otherwise exit 2, naming the target and the variable).
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires the variables `push` uses; a variable used only in the `hooks` of a `pull` source is required by `pull`, not by `validate`.
+- **`env_file`** gives values to `${VAR}` and to the variables named by `password_env` and `passphrase_env`. The environment of the process wins over the file, and the file does not change the environment that hooks see. A file that does not exist is not an error; a missing variable still is. It must be a regular UTF-8 file of up to 1 MiB, not on another machine, and `env_file` itself does not accept `${VAR}`.
+  - One `NAME=value` per line, with an optional `export ` before it. Lines that start with `#` are comments, and so is what follows ` #` in a value without quotes. Quotes, `"` or `'`, around the whole value are removed. The rest is taken as written: no escapes, and no `${VAR}` inside. When a name repeats, the last line wins.
+  - It is never sent, whatever `exclude` says, and its content is part of the [trust](trust.md): a change asks again.
 - **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
 - **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. That hides them from the output only: see [why a password should not be there](hooks.md#variables).
 
@@ -240,6 +244,6 @@ Full example: [examples/node-hooks.json](examples/node-hooks.json).
 
 ## Complete example
 
-A Laravel project. The web server must publish only its `public/` folder: on shared hosting, point the domain at `/my-app/public`. Sending the whole project to `public_html` would let anyone download its files.
+A Laravel project. The web server must publish only its `public/` folder: on shared hosting, point the domain at `/my-app/public`, or [use a link](hooks.md#laravel-on-shared-hosting-with-ssh). Sending the whole project to `public_html` would let anyone download its files.
 
 See [examples/laravel.json](examples/laravel.json).
