@@ -228,57 +228,79 @@ func (f *folder) flat(out []transport.Info) []transport.Info {
 
 // walk lê até conc pastas ao mesmo tempo, na mesma conexão: cada uma custa várias idas e voltas, e a espera
 // por elas é quase todo o tempo. O prune roda um por vez, e a ordem é a de quem lê uma pasta por vez.
+// A última pasta achada é a próxima a ser lida: um servidor com pastas sem fim chega logo ao teto de TooDeep.
 func (l *link) walk(ctx context.Context, root string, prune func(string, bool) bool, conc int) ([]transport.Info, error) {
 	ctx, stop := context.WithCancelCause(ctx) // o 1º erro para as outras leituras
 	defer stop(nil)
-	var wg sync.WaitGroup
-	var mu sync.Mutex // prune
-	slots := make(chan struct{}, conc)
-	var read func(dir, rel string, f *folder)
-	read = func(dir, rel string, f *folder) {
-		slots <- struct{}{}
-		var entries []fs.FileInfo
-		err := ctx.Err()
-		if err == nil {
-			entries, err = l.c.ReadDir(dir)
-		}
-		<-slots
-		if err != nil {
-			if rel != "" || !errors.Is(mapErr(err), fs.ErrNotExist) { // raiz ausente: vazio
-				stop(mapErr(err))
-			}
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
+	type job struct {
+		dir, rel string
+		f        *folder
+	}
+	top := &folder{}
+	todo, busy := []job{{root, "", top}}, 0
+	var mu sync.Mutex // todo, busy e prune
+	more := sync.NewCond(&mu)
+	// add guarda o que a pasta de j tem e empilha as subpastas
+	add := func(j job, entries []fs.FileInfo) error {
+		first := len(todo)
 		for _, fi := range entries {
 			if ctx.Err() != nil {
-				return
+				return nil
 			}
 			if transport.NoEntry(fi.Name()) {
 				continue
 			}
-			r := path.Join(rel, fi.Name())
+			r := path.Join(j.rel, fi.Name())
 			if prune != nil && prune(r, fi.IsDir()) {
 				continue
 			}
 			if err := transport.TooDeep(r); err != nil {
-				stop(err)
-				return
+				return err
 			}
-			f.infos = append(f.infos, info(r, fi))
+			j.f.infos = append(j.f.infos, info(r, fi))
 			if fi.IsDir() {
 				k := &folder{}
-				if f.kids == nil {
-					f.kids = map[int]*folder{}
+				if j.f.kids == nil {
+					j.f.kids = map[int]*folder{}
 				}
-				f.kids[len(f.infos)-1] = k
-				wg.Go(func() { read(path.Join(dir, fi.Name()), r, k) })
+				j.f.kids[len(j.f.infos)-1] = k
+				todo = append(todo, job{path.Join(j.dir, fi.Name()), r, k})
 			}
 		}
+		slices.Reverse(todo[first:])
+		return nil
 	}
-	top := &folder{}
-	wg.Go(func() { read(root, "", top) })
+	var wg sync.WaitGroup
+	for range conc {
+		wg.Go(func() {
+			mu.Lock()
+			defer mu.Unlock()
+			for {
+				for len(todo) == 0 && busy > 0 {
+					more.Wait()
+				}
+				if len(todo) == 0 || ctx.Err() != nil {
+					return
+				}
+				j := todo[len(todo)-1]
+				todo = todo[:len(todo)-1]
+				busy++
+				mu.Unlock()
+				entries, err := l.c.ReadDir(j.dir)
+				mu.Lock()
+				busy--
+				if err = mapErr(err); j.rel == "" && errors.Is(err, fs.ErrNotExist) {
+					err = nil // raiz ausente: vazio
+				} else if err == nil {
+					err = add(j, entries)
+				}
+				if err != nil {
+					stop(err)
+				}
+				more.Broadcast()
+			}
+		})
+	}
 	wg.Wait()
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
