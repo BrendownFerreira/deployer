@@ -205,8 +205,12 @@ func (a *app) line(ctx context.Context) string {
 	}()
 	select {
 	case s := <-got:
+		if !strings.HasSuffix(s, "\n") { // sem Enter, o que vem depois sairia grudado na pergunta
+			fmt.Fprintln(a.out)
+		}
 		return s
 	case <-ctx.Done():
+		fmt.Fprintln(a.out)
 		return ""
 	}
 }
@@ -295,7 +299,7 @@ func (a *app) runHooks(ctx context.Context, ex hooks.Exec, jsonMode bool, where,
 			_, rest, _ := strings.Cut(res[i].Output, "\n")
 			res[i].Output = rest
 		}
-		res[i].Output = a.scrub(res[i].Output)
+		res[i].Output = a.scrub(plain(res[i].Output))
 	}
 	return res, err
 }

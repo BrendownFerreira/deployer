@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -255,9 +256,22 @@ func (l *lineWriter) Write(p []byte) (int, error) {
 	}
 }
 
+// emit escreve uma linha. Um \r no meio (barra de progresso) vira outra linha, para nada ser reescrito.
 func (l *lineWriter) emit(b []byte) {
-	fmt.Fprintln(l.a.err, esc(l.a.scrub(strings.TrimSuffix(string(b), "\r"))))
+	for _, s := range strings.Split(strings.TrimRight(l.a.scrub(plain(string(b))), "\r"), "\r") {
+		cells := strings.Split(s, "\t") // a tabulação é inofensiva, e o esc a trocaria por \x09
+		for i := range cells {
+			cells[i] = esc(cells[i])
+		}
+		fmt.Fprintln(l.a.err, strings.Join(cells, "\t"))
+	}
 }
+
+// ansi são as sequências de cor, cursor, título e link que os programas mandam para um terminal.
+var ansi = regexp.MustCompile("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\))")
+
+// plain tira essas sequências do texto de um hook. Vem antes do scrub: uma cor no meio de um segredo o esconderia do filtro.
+func plain(s string) string { return ansi.ReplaceAllString(s, "") }
 
 func (l *lineWriter) flush() {
 	if len(l.buf) > 0 {
