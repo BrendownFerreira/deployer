@@ -48,22 +48,22 @@ func TestRefuse(t *testing.T) {
 	}
 }
 
-// O limite de cada sistema, conferido em todos: o macOS aceita só o que cabe nas duas contas.
+// O limite de cada sistema, conferido em todos.
 func TestTooLong(t *testing.T) {
 	r := strings.Repeat
 	for _, c := range []struct {
-		seg                    string
-		windows, darwin, linux bool
+		seg            string
+		windows, linux bool
 	}{
-		{r("a", 255), false, false, false},
-		{r("a", 256), true, true, true},
-		{r("ç", 127) + "a", false, false, false},
-		{r("ç", 128), false, true, true},
-		{r("ç", 256), true, true, true},
-		{r("\U0001F600", 64), false, true, true},
-		{r("\U0001F600", 128), true, true, true},
+		{r("a", 255), false, false},
+		{r("a", 256), true, true},
+		{r("ç", 127) + "a", false, false},
+		{r("ç", 128), false, true},
+		{r("ç", 256), true, true},
+		{r("\U0001F600", 64), false, true},
+		{r("\U0001F600", 128), true, true},
 	} {
-		for goos, want := range map[string]bool{"windows": c.windows, "darwin": c.darwin, "linux": c.linux} {
+		for goos, want := range map[string]bool{"windows": c.windows, "linux": c.linux} {
 			if got := tooLong(goos, c.seg); got != want {
 				t.Errorf("%s, %d bytes: %v", goos, len(c.seg), got)
 			}

@@ -31,7 +31,7 @@ func CheckTo(cfg *config.Config, cfgPath string, tg *config.Target, src *config.
 	}
 	to := filepath.Join(cfg.Dir, filepath.FromSlash(src.To))
 	abs, err := filepath.Abs(cfgPath)
-	if err == nil && (to == abs || (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(to, abs)) {
+	if err == nil && (to == abs || runtime.GOOS == "windows" && strings.EqualFold(to, abs)) {
 		return badDest(tg, src, isConfig)
 	}
 	return nil

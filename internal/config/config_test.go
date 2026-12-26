@@ -179,7 +179,7 @@ func TestExamplesValidate(t *testing.T) {
 // --mirror, apaga o projeto (contendo-a). Irmãos com prefixo comum ("app", "app2") valem.
 func TestLocalTargetOverlappingSource(t *testing.T) {
 	cases := map[string]bool{"app/public": false, ".": false, "app": false, "app/": false, "app2": true, "../outro": true}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		cases["APP"] = false
 	}
 	for path, ok := range cases {

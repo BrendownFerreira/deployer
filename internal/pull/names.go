@@ -26,7 +26,6 @@ func hfsName(s string) string {
 }
 
 // tooLong: o limite de um segmento; acima dele o Look erraria e a origem inteira cairia.
-// O do macOS depende do disco (255 UTF-16 no HFS+, talvez 255 bytes no APFS): vale o de bytes, que nunca é o maior.
 func tooLong(goos, seg string) bool {
 	if goos == "windows" {
 		return len(utf16.Encode([]rune(seg))) > 255

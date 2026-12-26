@@ -15,12 +15,6 @@ func StateDir() (string, error) {
 		if d := os.Getenv("LOCALAPPDATA"); d != "" {
 			return filepath.Join(d, "deployer", "state"), nil
 		}
-	case "darwin":
-		h, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(h, "Library", "Application Support", "deployer", "state"), nil
 	default:
 		if d := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(d) {
 			return filepath.Join(d, "deployer"), nil

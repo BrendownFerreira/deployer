@@ -478,11 +478,11 @@ func validDest(k string) bool {
 	return true
 }
 
-// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
-// macOS o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
+// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows
+// o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
 func overlaps(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		a, b = strings.ToLower(a), strings.ToLower(b)
 	}
 	under := func(child, parent string) bool {

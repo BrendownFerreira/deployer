@@ -11,7 +11,7 @@ builds:
     binary: deployer
     env:
       - CGO_ENABLED=0
-    goos: [windows, linux, darwin]
+    goos: [windows, linux]
     goarch: [amd64, arm64]
     ldflags:
       - -s -w -X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{.Version}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Commit={{.ShortCommit}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Date={{.Date}}

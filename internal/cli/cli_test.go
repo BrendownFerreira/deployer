@@ -675,7 +675,7 @@ func TestHangingUpdateIsBoundedAndHarmless(t *testing.T) {
 }
 
 // I2: renomear mudando só maiúsculas não pode apagar o arquivo recém-enviado num destino que
-// ignora maiúsculas (NTFS, APFS). Vale também para pastas.
+// ignora maiúsculas (NTFS). Vale também para pastas.
 func TestCaseOnlyRenameKeepsFile(t *testing.T) {
 	f := setup(t, nil)
 	write(t, filepath.Join(f.src, "Foo.txt"), "v1")
@@ -883,7 +883,7 @@ func TestJSONLineStaysJSON(t *testing.T) {
 
 func TestValidateRefusesPullDestination(t *testing.T) {
 	tos := []string{".git/x", "HEAD", "GIT~1/a", "deployer.json"}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // ali é o mesmo arquivo
+	if runtime.GOOS == "windows" { // ali é o mesmo arquivo
 		tos = append(tos, "DEPLOYER.JSON")
 	}
 	for _, to := range tos {
