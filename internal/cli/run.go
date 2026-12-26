@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,9 +98,17 @@ func (a *app) finish(rep *report, g global, err error) int {
 	return code
 }
 
-// escErr é o esc de msg, o texto de err; só as quebras de linha de um leakError são daqui e ficam.
+// joinErr é o errors.Join numa linha só: a quebra dele sairia escapada (\x0a) no terminal.
+func joinErr(a, b error) error {
+	if a == nil || b == nil {
+		return cmp.Or(a, b)
+	}
+	return fmt.Errorf("%w; %w", a, b)
+}
+
+// escErr é o esc de msg, o texto de err; só as quebras de linha de um leakError ou SchemaError são daqui e ficam.
 func escErr(err error, msg string) string {
-	if !errors.As(err, new(leakError)) {
+	if !errors.As(err, new(leakError)) && !errors.As(err, new(config.SchemaError)) {
 		return esc(msg)
 	}
 	lines := strings.Split(msg, "\n")
@@ -573,7 +582,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			OK       bool   `json:"ok"`
 		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
 		if err := state.AppendLog(sctx, loc, line); err != nil {
-			saveErr = errors.Join(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
+			saveErr = joinErr(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
 		}
 	}
 	if useHooks {
@@ -581,12 +590,12 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		if rex != nil {
 			if err := t.Mkdir(ctx, tg.Path); err != nil {
 				writeLog(false)
-				return errors.Join(fmt.Errorf("não consegui criar o path antes dos hooks remotos: %w", err), saveErr)
+				return joinErr(fmt.Errorf("não consegui criar o path antes dos hooks remotos: %w", err), saveErr)
 			}
 		}
 		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
 			writeLog(false)
-			return errors.Join(err, saveErr)
+			return joinErr(err, saveErr)
 		}
 	}
 	if !p.Empty() {

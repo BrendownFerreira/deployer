@@ -891,3 +891,44 @@ func TestSkillUnknownSubcommandJSON(t *testing.T) {
 		t.Fatalf("código %d, %s", code, out)
 	}
 }
+
+// O erro do schema sai com um item por linha, sempre na mesma ordem; o conteúdo do arquivo não abre linha.
+func TestSchemaErrorIsReadable(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	write(t, p, `{"zz":1,"aa":1,"targets":{
+		"b":{"type":"xx","path":"/x"},
+		"a":{"type":"sftp","host":"h","sourc":".","dest":"/x"},
+		"c\nerro: falso":{"type":"local"},
+		"d":{"type":"local","path":"/x","permissions":{"rules":{"*":9}}}}}`)
+	want := "erro: config: " + p + `: fora do formato do deployer.json:
+  - additional properties 'aa', 'zz' not allowed
+  - at '/targets/a': additional properties 'dest', 'sourc' not allowed
+  - at '/targets/a': missing property 'path'
+  - at '/targets/a': missing property 'user'
+  - at '/targets/b/type': value must be one of 'sftp', 'ftp', 'local'
+  - at '/targets/c\nerro: falso': missing property 'path'
+  - at '/targets/d/permissions/rules/*': 'oneOf' failed, none matched
+    - at '/targets/d/permissions/rules/*': got number, want object
+    - at '/targets/d/permissions/rules/*': got number, want string
+confira a grafia; se a chave é de uma versão mais nova, atualize o deployer: https://github.com/BrendownFerreira/deployer/releases/latest
+`
+	for range 20 { // a ordem do validador vem de um map
+		code, out, errs := run(t, false, "validate", "--json", "-c", p)
+		if code != 2 || errs != want {
+			t.Fatalf("código %d\n%s\nqueria\n%s", code, errs, want)
+		}
+		if m := jsonOf(t, out); "erro: "+m["error"].(string)+"\n" != want {
+			t.Fatalf("json: %q", m["error"])
+		}
+	}
+}
+
+func TestJoinErrStaysOnOneLine(t *testing.T) {
+	a, b := errors.New("a"), errors.New("b")
+	if err := joinErr(a, b); err.Error() != "a; b" || !errors.Is(err, a) || !errors.Is(err, b) {
+		t.Errorf("%v", err)
+	}
+	if joinErr(a, nil) != a || joinErr(nil, b) != b || joinErr(nil, nil) != nil {
+		t.Error("com um só erro, ele volta como está")
+	}
+}

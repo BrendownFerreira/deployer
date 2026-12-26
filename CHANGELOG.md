@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The error for a `deployer.json` that does not match the schema came as one long line with `\x0a` in place of the line breaks, in a different order on each run. It now has one problem per line, in a fixed order. When several files of `source` cannot be read, their errors are separated by `; `.
 - `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
 - A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used. `keep` and `concurrency` written that way, which the schema accepts, were refused with an internal error.
 - `skill <unknown> --json` wrote no JSON object.

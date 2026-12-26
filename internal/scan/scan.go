@@ -122,8 +122,10 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 				e := &res.Entries[i]
 				h, err := HashFile(filepath.Join(src, filepath.FromSlash(e.Path)))
 				mu.Lock()
-				if err != nil {
-					hashErr = errors.Join(hashErr, err)
+				if err != nil && hashErr != nil {
+					hashErr = fmt.Errorf("%w; %w", hashErr, err)
+				} else if err != nil {
+					hashErr = err
 				} else {
 					e.Hash = h
 					next[e.Path] = cacheEntry{e.Size, e.MTime.UnixNano(), h}

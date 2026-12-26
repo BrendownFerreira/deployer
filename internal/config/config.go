@@ -305,7 +305,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := sch.Validate(inst); err != nil {
 		if ve := (*jsonschema.ValidationError)(nil); errors.As(err, &ve) && unknownKey(ve) {
-			return nil, fmt.Errorf("%w: %s: %v; %w", ErrConfig, path, err, ErrUnknownKey)
+			return nil, fmt.Errorf("%w: %s: %w\n%w", ErrConfig, path, newSchemaError(ve), ErrUnknownKey)
+		} else if ve != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrConfig, path, newSchemaError(ve))
 		}
 		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
 	}
@@ -376,6 +378,50 @@ func unknownKey(e *jsonschema.ValidationError) bool {
 		return true
 	}
 	return slices.ContainsFunc(e.Causes, unknownKey)
+}
+
+// SchemaError tem uma linha por problema do arquivo. As quebras são daqui: o validador põe entre aspas, com
+// escape, tudo o que veio do arquivo.
+type SchemaError struct{ lines []string }
+
+func (e SchemaError) Error() string {
+	return "fora do formato do deployer.json:\n" + strings.Join(e.lines, "\n")
+}
+
+func newSchemaError(e *jsonschema.ValidationError) SchemaError {
+	var lines []string
+	for _, b := range schemaLines(e, "  ") {
+		lines = append(lines, b...)
+	}
+	return SchemaError{lines}
+}
+
+// schemaLines devolve um bloco de linhas por problema, em ordem fixa (a do validador vem de um map). Os nós que só
+// agrupam somem; num oneOf ou anyOf as causas são alternativas, e ficam recuadas debaixo dele.
+func schemaLines(e *jsonschema.ValidationError, indent string) [][]string {
+	group := false
+	switch k := e.ErrorKind.(type) {
+	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		group = len(e.Causes) > 0
+	case *kind.AdditionalProperties:
+		slices.Sort(k.Properties)
+	}
+	sub := indent
+	if !group {
+		sub += "  "
+	}
+	var blocks [][]string
+	for _, c := range e.Causes {
+		blocks = append(blocks, schemaLines(c, sub)...)
+	}
+	slices.SortFunc(blocks, slices.Compare[[]string])
+	if group {
+		return blocks
+	}
+	one := *e
+	one.Causes = nil
+	lines := []string{indent + "- " + strings.TrimPrefix(one.Error(), "at '': ")}
+	return [][]string{append(lines, slices.Concat(blocks...)...)}
 }
 
 // checkDup rejeita chave repetida em qualquer objeto: o json.Unmarshal funde as repetidas num map, e

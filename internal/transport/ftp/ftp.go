@@ -682,7 +682,7 @@ func (c *client) remove(cn *conn, p string) error {
 	if _, serr := c.statConn(cn, p); errors.Is(serr, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s", fs.ErrNotExist, p)
 	}
-	return errors.Join(derr, rerr)
+	return fmt.Errorf("%w; %w", derr, rerr)
 }
 
 // mapListErr é mapErr para LIST/MLSD, onde alguns servidores respondem 450 a uma pasta ausente.
