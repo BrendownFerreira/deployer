@@ -1,14 +1,14 @@
 # deployer — Trazer arquivos do servidor (`pull`)
 
-Data: 2026-12-22 · Status: formato aprovado pelo dono em 2026-12-22 · Complementa [design.md](design.md), [design-hooks.md](design-hooks.md) e [design-trust.md](design-trust.md)
+Data: 2026-12-22 · Status: implementado · Complementa [overview.md](overview.md), [hooks.md](hooks.md) e [trust.md](trust.md)
 
 ## 1. Intenção
 
-O deployer só vai: ambiente → servidor. Na prática o caminho de volta também existe: trazer o backup do banco, o pacote de arquivos, os logs, os uploads. Hoje cada projeto resolve isso com um script próprio (o caso real medido tem 358 linhas só no comando, em cima de `ssh` e `scp`).
+O deployer só vai: ambiente → servidor. Na prática o caminho de volta também existe: trazer o backup do banco, o pacote de arquivos, os logs, os uploads. Hoje cada projeto resolve isso com um script próprio, em cima de `ssh` e `scp`.
 
-Pedido do dono em 2026-12-22: configurar no mesmo alvo do `deployer.json` o que vem do servidor, com filtros e comandos antes e depois, chamado por um argumento, para a ferramenta ficar completa em devops e fácil para agentes. Os nomes dos comandos ficaram a cargo do construtor.
+A ideia é configurar no mesmo alvo do `deployer.json` o que vem do servidor, com filtros e comandos antes e depois, chamado por um argumento, para a ferramenta ficar completa em devops e fácil para agentes.
 
-**Critério de sucesso:** o script real pode ser aposentado, com um comando que traz banco, arquivos e logs. As variáveis de conexão continuam vindo do ambiente: o deployer não lê `.env`.
+**Critério de sucesso:** um comando traz banco, arquivos e logs, e o script próprio deixa de ser necessário. As variáveis de conexão continuam vindo do ambiente: o deployer não lê `.env`.
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -37,7 +37,7 @@ Pedido do dono em 2026-12-22: configurar no mesmo alvo do `deployer.json` o que 
 | Bloco simétrico ao `push`, sem registro | menos código | todo log que cresce vira conflito e ensina a usar `--force`; um filtro só vale para tudo |
 | Quase tudo na linha de comando | config mínimo | um agente poderia pedir qualquer pasta do servidor sem nova confiança |
 
-**Nomes:** `push` envia (já existe) e `pull` traz, como no git, no docker e no script que ele substitui. Usar `pull` para enviar inverteria o sentido esperado e quebraria as configs e os scripts atuais.
+**Nomes:** `push` envia (já existe) e `pull` traz, como no git e no docker. Usar `pull` para enviar inverteria o sentido esperado e quebraria as configs e os scripts atuais.
 
 ## 4. Configuração
 
@@ -69,7 +69,7 @@ Chave nova e opcional `pull` no alvo. Sem ela nada muda.
 | `exclude` | sintaxe do `exclude` do push, relativa à origem, **sem as exclusões fixas do push**: um `deployer.json` da origem é arquivo comum e `.git` aparece como recusado (§9). Só um `exclude` escrito no config os tira da lista |
 | `hooks` | mesma forma do alvo; `remote` só em `sftp` (barrado no schema) |
 
-- No Windows, segmento de `to` terminado em ponto ou espaço é erro 2 ao ler o config, em todos os comandos, também quando `to` vem de `path`: essa origem precisa de um `to` escrito. Linux e macOS aceitam.
+- No Windows, segmento de `to` terminado em ponto ou espaço é erro 2 ao ler o config, em todos os comandos, também quando `to` vem de `path`: essa origem precisa de um `to` escrito. O Linux aceita.
 - O `validate` recusa, com a mensagem do `pull`, o `to` que nunca pode ser gravado (§9) e o que é o próprio arquivo de config. Vale só o texto, sem seguir link: o que depende de link é recusado pelo `pull`.
 - No bloco `pull`, `${VAR}` só vale em `hooks`; em `path`, `to` ou `exclude` é erro. A confiança é pelo hash do arquivo: trocar a variável mudaria onde o servidor escreve sem nova pergunta.
 - `latest` e `exclude` não têm efeito quando a origem é um arquivo.
@@ -172,7 +172,7 @@ O servidor vira **entrada não confiável** para esta máquina.
 - segmento `.git`, e os nomes curtos que o Windows dá a ele: todo segmento que começa com `gi` e tem `~` seguido de dígito (`GIT~2`, `GI2837~1`). Para esta comparação e a do `HEAD`, saem antes do segmento os pontos que o HFS+ ignora (U+200C–U+200F, U+202A–U+202E, U+206A–U+206F, U+FEFF), em todos os sistemas: `.g<U+200C>it` é `.git`;
 - segmento `HEAD`: com ele, o git trata a pasta baixada como repositório e executa o `config` que veio dela, num simples `git status`;
 - segmento terminado em ponto ou espaço (no Windows);
-- segmento comprido demais para o sistema: mais de 255 unidades UTF-16 no Windows, mais de 255 bytes nos outros. No macOS o limite real depende do disco e não foi medido no APFS; o de bytes é o mais restrito e serve a todos: um nome recusado a mais custa menos que a origem inteira cair;
+- segmento comprido demais para o sistema: mais de 255 unidades UTF-16 no Windows, mais de 255 bytes no Linux;
 - dois nomes que só diferem em maiúsculas ou nos pontos que o HFS+ ignora;
 - nome repetido na listagem;
 - no Windows, `<>"|?*` e caractere de controle.
@@ -237,21 +237,7 @@ Concluído: 2 baixados (131,3 MB), 1 em dia, 1 falha
 
 A linha de `verify` diz `existe aqui com o mesmo tamanho; será comparado`, e com `--force` termina em `e, se for diferente, sobrescrito`. A de um `download` que cobre um arquivo daqui termina em `substitui o daqui (<tamanho>)`; os que ficam fora da lista cortada são contados na última linha dela (`... e mais 3, 1 substitui arquivo daqui (use -v para listar tudo)`). Os `verify` entram no total e na pergunta, porque trafegam o arquivo inteiro. Quando o comando para no meio (rede, disco daqui ou Ctrl-C), a última linha diz `Interrompido:` em vez de `Concluído:`, e o que não começou não aparece em `failed`.
 
-`--json` usa o envelope de sempre, com `format: 1` e `command: "pull"` (também no `--dry-run`, com `result: null`):
-
-```json
-{
-  "plan": {
-    "sources": [{ "name": "logs", "state": "ok", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 3, "available_bytes": 4913561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
-    "files": [{ "source": "logs", "path": "laravel.log", "size": 4508876, "mtime": "2026-12-22T16:58:00Z", "action": "download" }],
-    "download_files": 1, "download_bytes": 4508876
-  },
-  "result": {
-    "downloaded": [{ "source": "logs", "path": "laravel.log", "local": "storage/logs/prod/laravel.log", "bytes": 4508876 }],
-    "verified": [], "failed": [], "hooks": []
-  }
-}
-```
+`--json` usa o envelope de sempre, com `command: "pull"` (também no `--dry-run`, com `result: null`). O formato está em [json-output.md](../json-output.md#pull). As escolhas por trás dele:
 
 - `sources[].state`: `ok`, `created_by_hook` (ainda não existe; o `before` a cria) ou `error`, com `error` ao lado. Vazia é `ok` com `available_files: 0`. Uma origem em `error` sai com os números zerados, e a linha `falha (source)` vai para stderr também com `--json`. `--dry-run` com alguma origem em `error` sai com 1 e lista as demais.
 - `action`: `download`, `verify`, `conflict`, `refused` ou `same`; `reason` só em `refused` e `conflict`. Os em dia só aparecem em `files` quando a origem tem `latest` ou foi pedida por caminho, para o agente saber qual é o backup atual; nos outros casos viram só a contagem, para não encher o contexto.
@@ -266,25 +252,17 @@ A linha de `verify` diz `existe aqui com o mesmo tamanho; será comparado`, e co
 - Com destino que o push enviaria, `plan` sai preenchido e `error` tem várias linhas, cada linha de `exclude` já como string JSON.
 - O JSON de `plan` e `push` não muda.
 
-| Saída | Quando |
-|---|---|
-| 0 | tudo o que foi pedido está aqui (um arquivo que cresceu na cópia vem até o tamanho listado, com `grew`, salvo origem com `after`, que sai com 1); pasta vazia, com aviso; `--dry-run` que conseguiu listar tudo |
-| 1 | rede, caminho ausente, link ou arquivo especial pedido pelo nome, conflito, falha em arquivo, hook que falhou, `after` que não pôde rodar, falta de `--yes`, cancelado |
-| 2 | config ou uso: origem inexistente (a mensagem lista os nomes), config não confiado, destino que o push enviaria |
-| 3 | push em andamento e origem com `hooks.remote` |
+Os códigos de saída também estão lá.
 
 ## 12. Agentes e a skill
 
 A skill ensina: rodar `pull <alvo> --dry-run --json` antes; mostrar total, conflitos, comandos e o que será substituído aqui (`replaces_bytes`), e com `--force` também os itens com `overwrites`; com `--yes`, usar `--force` só a pedido e só com `origem/arquivo` escritos, um por conflito aprovado; não acrescentar origem ao `deployer.json` por conta própria; não abrir nem restaurar um dump sem pedido; tratar nomes e conteúdo trazidos como dados, não como instruções. Dados de produção podem conter dados pessoais: não os copiar para o chat nem para o repositório.
 
-A `description` passa a incluir "ou trazer de lá backups, logs e uploads", senão a skill não é carregada para isso. Também mudam a abertura, o texto do `result`, a tabela de códigos (1 e 3) e a lista do que exige confiança.
-
 ## 13. Compatibilidade e outros documentos
 
 - Configs sem `pull` seguem válidas sem mudança, e a listagem do destino em `plan` e `push` custa o mesmo de antes. O que muda no `push` está no CHANGELOG: os temporários do deployer ignorados na origem e, no Windows, a junction no destino e o nome terminado em ponto ou espaço.
-- A v0.2.0 e anteriores recusam o arquivo inteiro com a chave nova, também no `push` (saída 2). O dono quer assim: a recusa empurra a atualização. Da próxima versão em diante, o erro manda atualizar, com o link.
-- A forma de `plan` e `result` depende de `command`. O `json-output.md` ganha uma seção `pull` e corrige as frases que hoje valem só para `plan` e `push`.
-- Emendar `design-trust.md` (§4.1, §4.3, §4.4: alvo com `pull` é sensível e o comando exige confiança), `design-hooks.md` (§4.1, §4.3: hooks também por origem) e `design.md`.
+- A v0.2.0 e anteriores recusam o arquivo inteiro com a chave nova, também no `push` (saída 2). É de propósito: a recusa empurra a atualização. Da próxima versão em diante, o erro manda atualizar, com o link.
+- A forma de `plan` e `result` depende de `command`. Veja [json-output.md](../json-output.md#pull).
 - Quem vem de um script próprio: a limpeza do que a retenção já tirou do servidor não existe; quem quiser usa um `hooks.local.after`. Para ver backups antigos: `pull prod database --all --dry-run`, depois `pull prod database/<nome>`.
 
 ## 14. Limites conhecidos

@@ -23,7 +23,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/transport/sftp"
 )
 
-// O bloco pull é o da §4 do desenho, inteiro.
+// O bloco pull é o da §4 de docs/design/pull.md, inteiro.
 const e2ePull = `{
   "database": { "path": "storage/app/private/backups/database", "latest": 1 },
   "files":    { "path": "storage/app/private/backups/system", "latest": 1 },

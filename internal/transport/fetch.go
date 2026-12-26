@@ -78,7 +78,7 @@ func (c *Capped) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-// Settle julga uma cópia terminada (design-pull §9). copyErr é o erro da cópia; stat consulta o arquivo no
+// Settle julga uma cópia terminada (docs/design/pull.md §9). copyErr é o erro da cópia; stat consulta o arquivo no
 // servidor e só é chamada quando precisa: sem data na listagem, só quando vieram menos bytes.
 func (c *Capped) Settle(want Info, copyErr error, stat func() (Info, error)) (grew bool, err error) {
 	if copyErr != nil && !errors.Is(copyErr, errFull) {

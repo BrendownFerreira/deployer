@@ -36,7 +36,7 @@ type Rec struct {
 	LocalMTime time.Time `json:"local_mtime"`
 }
 
-// Classify aplica a tabela da §7 do design-pull. rec nil = sem registro.
+// Classify aplica a tabela da §7 de docs/design/pull.md. rec nil = sem registro.
 func Classify(remote transport.Info, local fs.FileInfo, rec *Rec) Item {
 	it := Item{Remote: remote, Local: local}
 	switch {

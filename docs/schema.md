@@ -1,14 +1,18 @@
 # `deployer.json` reference
 
+Every field and rule. For a gentler start, see the [quick start](../README.md#quick-start) and the [guides](README.md).
+
+On this page: [Top level](#top-level) · [Targets](#targets) · [Paths](#paths) · [Authentication](#authentication) · [State](#where-the-state-lives) · [Exclude](#exclude-semantics) · [Permissions](#permissions) · [Files](#files) · [Hooks](#hooks) · [Pull](#pull) · [Variables](#variables) · [Complete example](#complete-example)
+
 `deployer.json` sits at the root of the project you deploy. The machine-readable schema is [`schema/deployer.schema.json`](../schema/deployer.schema.json); put this line at the top of the file and most editors will validate and autocomplete it:
 
 ```json
 "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json"
 ```
 
-The schema is strict: **an unknown field is an error**, which catches typos. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule, and refuses a `pull` destination `to` that could never be written (reserved git names, names invalid on this system) or that is the config file itself (read as text only: links are followed by `pull`); an invalid file exits with code 2.
+The schema is strict: **an unknown field is an error**, which catches typos, and so is a repeated one. `deployer validate` checks the file against the schema and also compiles every `exclude` pattern and permission rule of every target (an invalid glob, a relative value in `defaults`, a `!` rule), plus the [local target overlap](#paths) rule, and refuses a `pull` destination `to` that could never be written (reserved git names, names invalid on this system) or that is the config file itself (this check compares only the text of the path; `pull` also follows links); an invalid file exits with code 2.
 
-Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/node.json](examples/node.json), [examples/static.json](examples/static.json).
+Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/node.json](examples/node.json), [examples/node-hooks.json](examples/node-hooks.json), [examples/static.json](examples/static.json).
 
 **Never put a password, passphrase or token in this file.** There is no field for one. Use `password_env` / `passphrase_env`, which hold the *name* of an environment variable.
 
@@ -32,8 +36,8 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/no
 | `path` | all | **yes** | | Project folder on the destination (see [Paths](#paths)) |
 | `host` | sftp, ftp | **yes** | | Server name or address |
 | `user` | sftp, ftp | **yes** | | Login name |
-| `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535, or a text with `${VAR}` (such as `"${DEPLOY_SSH_PORT}"`) that expands to one. A value you set always wins |
-| `key` | sftp | no | | Path of the private key (`~` is expanded) |
+| `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535, or a string with `${VAR}` (such as `"${DEPLOY_SSH_PORT}"`) that expands to one. A value you set always wins |
+| `key` | sftp | no | | Path of the private key. `~` is expanded, and a relative path starts from the folder where you run the command, not from the one of `deployer.json` |
 | `passphrase_env` | sftp | no | | Name of the environment variable holding the key's passphrase |
 | `password_env` | sftp, ftp | no | | Name of the environment variable holding the password |
 | `tls` | ftp | no | `explicit` | `explicit`, `implicit` or `none`. `none` is plain text and warns on every run |
@@ -57,7 +61,7 @@ The schema checks field names, types and ranges. Fields that do not apply to a t
 
 `source` is always relative to the folder that holds `deployer.json`.
 
-The `path` of a `local` target must not be the `source` folder, be inside it, or contain it: a target inside the source would grow by one level on every push, and one that contains the source would be wiped by `--mirror`. Loading such a config is a configuration error (exit 2). The paths are compared after resolving them, ignoring letter case on Windows and macOS. Sibling folders with a common prefix (`app` and `app2`) are fine.
+The `path` of a `local` target must not be the `source` folder, be inside it, or contain it: a target inside the source would grow by one level on every push, and one that contains the source would be wiped by `--mirror`. Loading such a config is a configuration error (exit 2). The paths are compared after resolving them, ignoring letter case on Windows. Sibling folders with a common prefix (`app` and `app2`) are fine.
 
 On Windows, a `local` target refuses to write, create or delete through a path with a segment ending in a dot or a space, including `path` and `state_dir`: a `push` with those fields written that way fails entirely.
 
@@ -65,7 +69,7 @@ On Windows, a `local` target refuses to write, create or delete through a path w
 
 ### Authentication
 
-SFTP tries, in order: `key`; the key file named by the `DEPLOYER_SSH_KEY` environment variable; the SSH agent; default keys in `~/.ssh/` (`id_ed25519`, `id_ecdsa`, `id_rsa`, those without a passphrase); then `password_env`. `passphrase_env` serves both `key` and the `DEPLOYER_SSH_KEY` key. The server's host key is checked against `~/.ssh/known_hosts`; use `push --accept-new-host` once to trust a new host (`push --dry-run --accept-new-host` trusts it without pushing; `plan` has no such flag). See the [README](../README.md#targets-and-authentication).
+Which login SFTP tries first is in [Targets and login](targets.md#sftp). `passphrase_env` serves both `key` and the `DEPLOYER_SSH_KEY` key. The server's host key is checked against `~/.ssh/known_hosts`; use `push --accept-new-host` once to trust a new host (`push --dry-run --accept-new-host` trusts it without pushing; `plan` has no such flag).
 
 FTP logs in with `user` and the password from `password_env`. If `password_env` names a variable that is empty or unset, the connection fails with an error that names the variable.
 
@@ -74,8 +78,8 @@ FTP logs in with `user` and the password from `password_env`. If `password_env` 
 First rule that applies:
 
 1. `state_dir` of the target, when set.
-2. `sftp`: on the server, in the login's home: `~/.local/state/deployer/`.
-3. Otherwise on the machine that runs `deployer`: Windows `%LOCALAPPDATA%\deployer\state\`, macOS `~/Library/Application Support/deployer/state/`, Linux `$XDG_STATE_HOME/deployer/` (default `~/.local/state/deployer/`). `plan` then warns that the state exists only on this machine.
+2. `sftp`: on the server, in the login's home, `~/.local/state/deployer/`, when the server tells where it is.
+3. Otherwise on the machine that runs `deployer`: Windows `%LOCALAPPDATA%\deployer\state\`, Linux `$XDG_STATE_HOME/deployer/` (default `~/.local/state/deployer/`). `plan` then warns that the state exists only on this machine.
 
 FTP never stores state on the server by default, because the FTP root is often the public web folder. Setting `state_dir` is how you opt in; point it outside the public root.
 
@@ -101,7 +105,7 @@ The last matching pattern wins. As in gitignore, trailing spaces are dropped unl
 What exclusion means here:
 
 - **An excluded path is never uploaded, never deleted and never overwritten on the destination.** It is skipped on both sides, like rsync's `--exclude`. That is why `.env`, logs, caches and user uploads stay intact.
-- Always excluded, even if they are not in the list: `.git/`, the `deployer.json` at the root of `source` (a `deployer.json` in a subfolder is a normal file), and the config file given with `-c` when it lives inside `source`.
+- Always excluded, even if they are not in the list: `.git/`, the `deployer.json` at the root of `source` (a `deployer.json` in a subfolder is a normal file), the config file given with `-c` when it lives inside `source`, and the temporary files of `deployer` (`<name>.<hex>.deployer-tmp`).
 - As in gitignore, a file whose parent folder is excluded cannot be re-included with `!`. The listing of the destination does not descend into excluded folders either, which saves a long scan of huge upload trees over FTP.
 - `folder/*` excludes the contents but **not the folder**, so the folder is created on the destination. This is how `storage/logs/` and `storage/framework/cache/` exist after the first Laravel deploy. Write `folder/` to exclude the folder itself.
 - Folders are tracked like files. Empty source folders, and folders whose contents are all excluded, are created. They are deleted by the same rule as files (only ones `deployer` created, and only once empty), unless they match an `exclude` pattern.
@@ -125,13 +129,13 @@ What exclusion means here:
 
 | Field | Meaning |
 |---|---|
-| `preset` | A named list of rules. The only preset in v1 is `laravel` |
+| `preset` | A named list of rules. The only preset is `laravel` |
 | `defaults` | Starting mode for `file` and `dir`. Octal only. Built-in defaults: files `0644`, folders `0755` |
 | `rules` | Object of `pattern: value`. The patterns use the same syntax as `exclude`, except that `!` negation is not allowed. Rules apply in the order written |
 
 A **value** is one of:
 
-- relative, like `chmod`: `g+w`, `+x`, `o-r`, `u=rw,go=r`. It changes the current mode;
+- relative, like `chmod`: `g+w`, `+x`, `o-r`, `u=rw,go=r`. It changes the current mode. The letters are `r`, `w`, `x`, `s` and `t`; `X` is not accepted;
 - octal, 3 or 4 digits: `"0640"`, `"2775"`. It replaces the current mode;
 - an object `{ "dir": <value>, "file": <value> }` with different values for folders and files. A plain string applies to both. With the default folder mode `0755`, relative `x` on a folder changes nothing visible, because it already has `x`; it does matter after an octal value without `x` (for example `"0644"` on a folder).
 
@@ -141,14 +145,14 @@ The `laravel` preset is `g+w` on `storage/` and `bootstrap/cache/` and everythin
 
 How modes are applied: SFTP always applies them. FTP applies them with `SITE CHMOD`; if the server refuses, `deployer` warns and carries on without them, and records them as not applied, so the next push tries again. On a `local` target they are applied where the operating system supports it, and not applied on Windows. The source file's own mode is never used.
 
-The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. Excluded paths are never touched. Owner and group (`chown`) are out of scope.
+The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. FTP cannot read modes: there, a mode is applied again only when the rule changes. Excluded paths are never touched. Owner and group (`chown`) are out of scope.
 
 ## Files
 
 `files` sends a local file that is not part of `source` (typically the production `.env`) to a path on the destination.
 
 ```json
-"files": { ".env": "${SECRETS_DIR}/friend-cine.prod.env" }
+"files": { ".env": "${SECRETS_DIR}/my-app.prod.env" }
 ```
 
 - **Key (destination)**: a path relative to the target's `path`, with `/`. It cannot be absolute, contain `..` or end in `/`. It is always a file.
@@ -158,14 +162,14 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - Each destination is **implicitly excluded**: `deployer` never deletes it, not with `--mirror` and not after you remove the entry from `files`. If the destination is inside an excluded folder, existing parent folders are left alone (no `mkdir`, no `chmod`); missing ones are created. A parent folder that is a link on the destination is refused (exit 1): the file would land outside the target's `path`. If `source` has that folder too, the usual rule applies: nothing is sent under it and a warning says so.
 - Mode: `600` where the target supports chmod. `defaults` and `preset` do not apply to these destinations; only the `permissions.rules` that match them do, evaluated on top of `600`. If an FTP server refuses `SITE CHMOD`, the file is still sent and a warning names it.
 - A destination that already exists and that `deployer` never uploaded is overwritten, with a warning in `plan` and in the `push` question.
-- The content and the local origin path never appear in the output, in `--json`, in `deploys.log` or in an error message.
+- The content never appears in the output, in `--json`, in `deploys.log` or in an error message. The local path appears only in the [trust](trust.md) summary.
 
 ## Hooks
 
 ```json
 "hooks": {
   "local":  { "before": ["npm run build"], "after": [] },
-  "remote": { "before": ["sh scripts/backup.sh"], "after": ["npm ci --omit=dev", "rc-service app restart"] }
+  "remote": { "before": ["[ ! -f scripts/backup.sh ] || sh scripts/backup.sh"], "after": ["npm ci --omit=dev", "sudo -n systemctl restart app"] }
 }
 ```
 
@@ -178,7 +182,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 | `remote.after` | After the upload, only if nothing failed; holds the lock |
 | `local.after` | After `remote.after`, only if nothing failed |
 
-- **Where they run.** Local: `sh -c` (Linux, macOS) or `cmd /S /C` (Windows), in the folder of `deployer.json`, with the environment of the `deployer` process. Remote: one SSH session per command, over the transfer connection, as `cd <path> || exit 1; <command>` (the `exit` keeps a `;`, `||` or newline in the command from running in the user's home when `path` does not exist yet), in the user's login shell, without a pseudo-terminal. Before the first remote hook, `push` creates `path` if it does not exist yet (the upload would create it anyway), so `remote.before` also works on the first deploy; `plan` and `--dry-run` create nothing.
+- **Where they run.** Local: `sh -c` (Linux) or `cmd /S /C` (Windows), in the folder of `deployer.json`, with the environment of the `deployer` process. Remote: one SSH session per command, over the transfer connection, as `cd <path> || exit 1; <command>` (the `exit` keeps a `;`, `||` or newline in the command from running in the user's home when `path` does not exist yet), in the user's login shell, without a pseudo-terminal. Before the first remote hook, `push` creates `path` if it does not exist yet (the upload would create it anyway), so `remote.before` also works on the first deploy; `plan` and `--dry-run` create nothing.
 - **Order and failure.** One command at a time, in list order. A non-zero exit stops the rest of the phase and the phases after it (exit 1). A failure in `local.before` happens before anything connects; in `remote.before` nothing is uploaded and the lock is released; in `remote.after` the files are already uploaded and the manifest is saved.
 - **Output.** In text mode, each command is announced as `> [remoto] <command>` / `> [local] <command>` and its output goes to stderr in real time. With `--json` the output is captured into `result.hooks`, keeping the last 64 KiB of each command.
 - **Empty plan.** A push whose plan is empty but that has `remote` hooks or `local.after` still asks (or follows with `--yes`) and runs them: "only restart the service" is a push with no changes. It records no new manifest but writes the `deploys.log` line.
@@ -195,7 +199,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 }
 ```
 
-`pull` lives inside a target; each key is a **source**. A source name is not empty, has no `/`, `\` or control character and does not start with `-`. At least one source when the key is present. See [Bring files back](../README.md#bring-files-back-pull) for how the command behaves.
+`pull` lives inside a target; each key is a **source**. A source name is not empty, has no `/`, `\` or control character and does not start with `-`. At least one source when the key is present. See [Bringing files back](pull.md) for how the command behaves.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -208,53 +212,34 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - `${VAR}` works only in `hooks`; in `path`, `to` or `exclude` it is an error.
 - `latest` and `exclude` have no effect when the source is a file.
 - Two destinations of one target cannot be equal or contain one another (exit 2, naming both).
-- On Windows, a segment of `to` ending in a dot or a space is an error (exit 2) for every command, also when `to` comes from `path`: a source whose `path` ends like that needs a written `to`. Linux and macOS accept it.
-- **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target, by the `exclude` written in the config (root and target) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines.
+- On Windows, a segment of `to` ending in a dot or a space is an error (exit 2) for every command, also when `to` comes from `path`: a source whose `path` ends like that needs a written `to`. Linux accepts it.
+- **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target, by the `exclude` written in the config (root and target) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines. Only `exclude` is checked: a `files` entry, of any target, whose local file is inside the `to` of a source sends what came from the server on the next push.
 
 ## Variables
 
 Text fields can use `${NAME}` (`NAME` matching `[A-Za-z_][A-Za-z0-9_]*`), replaced by the environment variable. `$$` is a literal `$`. A bare `$NAME` is **not** expanded, so shell variables in hook commands (`echo $HOME`) reach the shell unchanged.
 
-- **Fields**: `source` and, in a target, `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, the **values** of `files` and the commands of `hooks` (in `pull`, only the commands of each source's `hooks`; a variable used only there does not stop `plan` or `push`). `port` too, when it is a text with `${VAR}`: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A plain text port such as `"22"` is refused: write the number. The other numeric fields (`keep`, `concurrency`), `tls` and the **keys** of `files` stay literal, because the schema checks them before expansion.
+Where it works:
+
+| Place | Fields |
+|---|---|
+| Root | `source` |
+| Target | `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, `port`, the **values** of `files`, the commands of `hooks` |
+| Source of `pull` | only the commands of its `hooks`; a variable used only there does not stop `plan` or `push` |
+| Nowhere else | `keep`, `concurrency`, `tls` and the **keys** of `files` are literal, because the schema checks them before expansion |
+
+- **`port`**: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A quoted number such as `"22"` is refused: write it without quotes.
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
 - **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
 - `pull` needs the target's connection variables and those of the hooks of the requested sources. When something it brings would fall inside `source`, it also needs the variables used in the `exclude` of **every** target (otherwise exit 2, naming the target and the variable).
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires the variables `push` uses; a variable used only in the `hooks` of a `pull` source is required by `pull`, not by `validate`.
 - **In hook commands**, `${VAR}` is replaced by the *local* value before the command goes to the server. To use a variable of the server, write `$NAME` or `$${NAME}`.
-- **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. So `mysqldump -p${DB_PASS}` never prints the password.
+- **Commands are shown raw**: `plan`, the `push` question, `--json` and the `> [remoto] ...` lines show the command as written, with `${VAR}` unexpanded. The values expanded inside hooks are also scrubbed from command output and replaced by `***`; for a multi-line value, each line of 4 or more characters is masked as well. That hides them from the output only: see [why a password should not be there](hooks.md#variables).
 
-Full example: [examples/node-hooks.json](examples/node-hooks.json). Design and rationale: [design-hooks.md](design-hooks.md).
+Full example: [examples/node-hooks.json](examples/node-hooks.json).
 
 ## Complete example
 
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
-  "source": ".",
-  "exclude": [".git/", "node_modules/", ".env", "storage/logs/*"],
-  "permissions": { "preset": "laravel" },
-  "targets": {
-    "prod": {
-      "type": "sftp",
-      "host": "203.0.113.10",
-      "user": "deploy",
-      "path": "/var/www/app",
-      "key": "~/.ssh/deploy_ed25519",
-      "passphrase_env": "DEPLOY_KEY_PASS"
-    },
-    "shared-hosting": {
-      "type": "ftp",
-      "host": "ftp.example.com",
-      "user": "u123",
-      "password_env": "SHARED_FTP_PASS",
-      "tls": "explicit",
-      "path": "/public_html",
-      "state_dir": "/deployer-state"
-    },
-    "nas": {
-      "type": "local",
-      "path": "//nas/sites/app"
-    }
-  }
-}
-```
+A Laravel project. The web server must publish only its `public/` folder: on shared hosting, point the domain at `/my-app/public`. Sending the whole project to `public_html` would let anyone download its files.
+
+See [examples/laravel.json](examples/laravel.json).

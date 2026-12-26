@@ -6,7 +6,7 @@ Everything else stays where it was: errors still go to stderr as `erro: <message
 
 ## Which commands write the object, and when
 
-Every command except `skill` accepts `--json`, but not all of them write the object every time:
+Every command except `skill` and `help` accepts `--json`, but not all of them write the object every time:
 
 | Command | Writes the object |
 |---|---|
@@ -41,12 +41,12 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | integer | Always `1` |
-| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `version`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
-| `target` | string | The target name; `""` for commands that take none |
+| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `trust`, `version`, `skill`, `skill install`, `skill show`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
+| `target` | string | The target name; `""` for commands that take none and in some usage errors |
 | `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
 | `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |
-| `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets |
-| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan`, `push` and `pull` when the command succeeded, by `plan`, `push`, `pull` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](../README.md#update-notice-and-privacy) |
+| `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets. Only `--json` has one more: `plan` and `validate` recommend the [guide for agents](coding-agents.md) when it is not installed (not in CI) |
+| `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan`, `push` and `pull` when the command succeeded, by `plan`, `push`, `pull` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](install.md#updating) |
 | `error` | string, optional | Present (and non-empty) only when the command failed with a message. Absent on success, and absent when a `push` or `pull` finished with failed items. A `pull` also exits 1 without it when an `after` did not run (only `warnings` says so, and `result.failed` may be empty) and, with `--dry-run`, when a source is in `error` (see `plan.sources[].error`). See [Exit codes](#exit-codes). It may have several lines (one per problem in the config). Secrets are replaced by `***` |
 | `version` | string, optional | Only for `version --check`: the running version |
 
@@ -66,7 +66,7 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 | `chmod` | object[] | `{ "path": "storage/app", "mode": "0775" }`: entries whose mode must change without being re-uploaded. `mode` is four octal digits |
 | `delete` | string[] | Files (and symlinks) to delete. With `--mirror` this also holds the foreign files |
 | `remove_dir` | string[] | Folders to remove once empty, deepest first |
-| `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (re-uploaded), modes changed by hand (set back by a `chmod`), and folders replaced by a link. Those are the paths in both `drift` and `foreign` (only in `drift` when `state_dir` is below the link): the link is not overwritten, nothing below it is sent, and `warnings` names each one. The text plan leaves them out of **Divergências** |
+| `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (also in `upload`, even when your copy changed too), modes changed by hand (set back by a `chmod`), and folders replaced by a link. A file in `delete` is not checked. A replaced folder is in both `drift` and `foreign` (only in `drift` when `state_dir` is below the link): the link is not overwritten, nothing below it is sent, and `warnings` names each one. The text plan leaves them out of **Divergências** |
 | `foreign` | string[] | On the destination, not excluded, unknown to the last manifest. They are not touched. With `--mirror` they move to `delete` and this list is empty, except for what `files` once sent and was later dropped from the config, which is never deleted, and a folder replaced by a link, which is in `foreign`, `drift` and `delete` (only in `drift`, and kept, when `state_dir` is below the link) |
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
 | `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |
@@ -84,7 +84,7 @@ Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before
 | `deleted` | string[] | Files deleted, and folders removed. When an upload fails, items of `plan.delete` and `plan.remove_dir` can be postponed: they are neither here nor in `failed`, and `warnings` says how many |
 | `chmodded` | string[] | Entries whose mode was changed by a `chmod` action |
 | `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `skip` (`skip`: not tried, because its folder could not be created) |
-| `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "rc-service app restart", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, with secrets replaced by `***` |
+| `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "sudo -n systemctl restart app", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, with secrets replaced by `***` |
 
 All lists are always present (`hooks` is `[]` when no hook ran, for example with `--no-hooks`). `failed` empty means every planned operation worked. A hook that exits non-zero makes the push exit 1 with `error` set (it names the phase, the command and the exit code); the failing command is the last item of `hooks`.
 
@@ -95,7 +95,7 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 | `push` ran and applied the plan (with or without failures) | the lists above |
 | `push` with a plan that has nothing to apply | all lists empty (`hooks` holds whatever ran) |
 | `push --dry-run` | `null` (the command is reported as `plan`) |
-| `push` failed before applying: bad config, connection error, lock held, `--json` without `--yes`, cancelled | `null` (the `plan` may still be present) |
+| `push` failed before applying: bad config, connection error, lock held, `--json` without `--yes`, cancelled | `null`, unless a `local.before` or `remote.before` hook already ran: then the lists are empty and `hooks` holds what ran (the `plan` may still be present) |
 
 ## `pull`
 
@@ -104,7 +104,7 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 ```json
 {
   "plan": {
-    "sources": [{ "name": "logs", "state": "ok", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 3, "available_bytes": 4913561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
+    "sources": [{ "name": "logs", "state": "ok", "path": "storage/logs", "to": "storage/logs/prod", "available_files": 2, "available_bytes": 4513561, "same": 1, "hooks": { "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } } }],
     "files": [{ "source": "logs", "path": "laravel.log", "size": 4508876, "mtime": "2026-12-22T16:58:00Z", "action": "download" }],
     "download_files": 1, "download_bytes": 4508876
   },
@@ -190,13 +190,13 @@ Besides the ones shared with `push`, `warnings` may hold: an empty source (`vazi
 | 2 | Configuration or usage error: invalid `deployer.json`, unknown target or `pull` source, bad flag, untrusted config, `--mirror` refused because the state folder's position is unknown, or a `pull` destination that `push` would send back | present |
 | 3 | The target is in use: another push holds its lock. The message says who and since when. In `pull`, only when a requested source has remote hooks, and never with `--dry-run` | present |
 
-A `plan`, `push` or `pull` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see the README) first. `--yes` does not count.
+A `plan`, `push` or `pull` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see [Trust](trust.md)) first. `--yes` does not count.
 
 When a push finishes with failed items, the exit code is 1, `error` is absent, and `result.failed` lists each failure; each failure is also printed to stderr as `falha (<op>) <path>: <message>`. The saved state reflects only what succeeded, so running `push` again continues from there.
 
 ## Examples
 
-A plan, with one file to upload and one drifted file:
+A plan with one new file and one drifted file:
 
 ```console
 $ deployer plan prod --json
