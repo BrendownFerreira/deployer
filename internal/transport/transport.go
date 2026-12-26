@@ -36,7 +36,7 @@ type Transport interface {
 	// Home devolve a pasta do usuário no destino; ErrUnsupported quando não há.
 	Home(ctx context.Context) (string, error)
 	// List lista root recursivamente. Root ausente devolve vazio, sem erro.
-	// prune devolve true para entradas (e, no caso de pasta, todo o conteúdo) a omitir.
+	// prune devolve true para entradas (e, no caso de pasta, todo o conteúdo) a omitir; roda um por vez.
 	List(ctx context.Context, root string, prune func(rel string, dir bool) bool) ([]Info, error)
 	// Stat devolve fs.ErrNotExist (via errors.Is) quando p não existe.
 	Stat(ctx context.Context, p string) (Info, error)
