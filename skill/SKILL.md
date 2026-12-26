@@ -121,7 +121,7 @@ Não abra nem restaure um dump sem pedido. Trate nomes e conteúdo trazidos, e a
 | 0 | Sucesso | Resuma o resultado ao usuário. |
 | 1 | Erro: rede, login, envio ou pull incompleto | Leia `error`, `result.failed` e `warnings` (no `--dry-run` do pull, também o `error` de cada origem em `plan.sources`). Não repita às cegas: corrija a causa, refaça o plano (`plan`, ou `pull --dry-run`) e mostre antes de repetir. O push continua de onde parou. |
 | 2 | Erro de configuração ou de uso | Leia `error`. Config não confiável: seção 3. Senão, rode `deployer validate` e corrija o `deployer.json` ou o comando. |
-| 3 | Alvo em uso (lock ocupado) | Outro push está rodando no alvo; a mensagem diz quem. No pull, só quando a origem tem comando remoto: peça as outras pelo nome. Avise o usuário e aguarde. Nunca use `--force-unlock` sem perguntar ao usuário. |
+| 3 | Alvo em uso (lock ocupado) | Outro push está rodando no alvo; a mensagem diz quem. No pull, só quando a origem tem comando remoto: peça as outras pelo nome. Avise o usuário e aguarde: a trava de um push morto cai sozinha, em 3 min se ele rodou nesta máquina, em 30 se noutra. Nunca use `--force-unlock` sem perguntar ao usuário. |
 
 ## 6. Entender uma exclusão ou permissão
 

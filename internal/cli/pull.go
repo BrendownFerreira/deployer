@@ -515,7 +515,7 @@ func (a *app) checkLock(ctx context.Context, o opts, tg *config.Target, list []*
 		return err
 	}
 	msg := lockedMsg(*li)
-	if a.env.Now().Sub(li.Time) > staleLock {
+	if li.Abandoned(a.env.Now()) {
 		warn(fmt.Sprintf("lock abandonado (%s)", msg))
 		return nil
 	}

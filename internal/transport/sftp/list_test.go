@@ -1,6 +1,7 @@
 package sftp
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -30,6 +31,17 @@ func (s tree) Filelist(r *psftp.Request) (psftp.ListerAt, error) {
 		}
 	case 2:
 		out = sameDir{entry{name: "sub", mode: os.ModeDir | 0o755}, entry{name: "f", mode: 0o644}}
+	}
+	return out, nil
+}
+
+// endless é o servidor em que toda pasta tem outras duas, sem fim.
+type endless struct{}
+
+func (endless) Filelist(*psftp.Request) (psftp.ListerAt, error) {
+	var out sameDir
+	for _, c := range "ab" {
+		out = append(out, entry{name: strings.Repeat(string(c), 200), mode: os.ModeDir | 0o755})
 	}
 	return out, nil
 }
@@ -139,5 +151,23 @@ func TestListFailsWhole(t *testing.T) {
 	is, _, err := listFar(t, tree{fail: "/d2/sub"}, 4, nil)
 	if err == nil || len(is) != 0 || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("%d itens, %v", len(is), err)
+	}
+}
+
+// Com pastas que se repetem e se dividem, a leitura desce logo ao limite de profundidade, em vez de encher a memória.
+func TestListEndlessTreeStopsEarly(t *testing.T) {
+	cl, _ := passwordTransport(t, srvOpts{list: endless{}})
+	defer cl.Close()
+	ctx, stop := context.WithCancel(bg)
+	defer stop()
+	seen := 0
+	_, err := cl.List(ctx, "/w", func(string, bool) bool {
+		if seen++; seen > 2000 {
+			stop()
+		}
+		return false
+	})
+	if err == nil || !strings.Contains(err.Error(), "sem fim") {
+		t.Errorf("%d itens lidos, %v", seen, err)
 	}
 }
