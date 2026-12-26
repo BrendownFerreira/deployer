@@ -302,7 +302,15 @@ func (a *app) explain(g global, tname, arg string) error {
 		return err
 	}
 	fmt.Fprintln(a.out, esc(rel))
+	steps := r.Explain(rel, isDir)
+	fromFiles := false
+	if tg != nil && !isDir {
+		_, fromFiles = tg.Files[rel]
+	}
 	switch rule := m.Rule(rel, isDir); {
+	case fromFiles: // está no exclude só para nunca ser apagado
+		fmt.Fprintln(a.out, "  enviado por files")
+		steps = r.ExplainFiles(rel)
 	case m.Excluded(rel, isDir):
 		fmt.Fprintf(a.out, "  excluído por %q\n", rule)
 	case !isDir && transport.IsTemp(rel): // o scan o pula
@@ -310,7 +318,6 @@ func (a *app) explain(g global, tname, arg string) error {
 	default:
 		fmt.Fprintln(a.out, "  incluído")
 	}
-	steps := r.Explain(rel, isDir)
 	fmt.Fprintln(a.out, "  permissão:")
 	for _, s := range steps {
 		fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)

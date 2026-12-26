@@ -139,14 +139,22 @@ func (r *Resolver) Mode(rel string, isDir bool) uint32 {
 
 // FilesMode é o modo de um arquivo de "files": base 0600, só as regras do usuário (source "rules") valem por cima.
 func (r *Resolver) FilesMode(rel string) uint32 {
+	steps := r.ExplainFiles(rel)
+	return steps[len(steps)-1].Result
+}
+
+// ExplainFiles é o Explain de um arquivo de "files", com a base e as regras de FilesMode.
+func (r *Resolver) ExplainFiles(rel string) []Step {
 	mode := uint32(0o600)
+	steps := []Step{{Source: "files", Value: "0600", Result: mode}}
 	for _, c := range r.rules {
 		if c.source != "rules" || c.file == nil || !c.hit(rel, false) {
 			continue
 		}
 		mode = c.file.apply(mode)
+		steps = append(steps, Step{Source: c.source, Pattern: c.pattern, Value: c.file.text, Result: mode})
 	}
-	return mode
+	return steps
 }
 
 // Explain lists defaults followed by each rule that applied, with the running result.

@@ -831,7 +831,7 @@ func TestValidatePull(t *testing.T) {
 	if code, _, errs := run(t, false, "validate", "-c", cfg); code != 2 || !strings.Contains(errs, `origem "logs"`) {
 		t.Fatalf("%d %s", code, errs)
 	}
-	// o bloco da §4 do desenho
+	// o bloco da §4 de docs/design/pull.md
 	if code, errs := validate(`{
 	  "database": { "path": "storage/app/private/backups/database", "latest": 1 },
 	  "files":    { "path": "storage/app/private/backups/system", "latest": 1 },
@@ -941,5 +941,22 @@ func TestJoinErrStaysOnOneLine(t *testing.T) {
 	}
 	if joinErr(a, nil) != a || joinErr(nil, b) != b || joinErr(nil, nil) != nil {
 		t.Error("com um só erro, ele volta como está")
+	}
+}
+
+// O destino de files é enviado (com 600 e as regras), embora entre no exclude para nunca ser apagado.
+func TestExplainFilesDestination(t *testing.T) {
+	f := setup(t, func(_, tg map[string]any) {
+		tg["files"] = obj{"cfg/.env": "a.txt", "b.env": "a.txt"}
+		tg["permissions"] = obj{"defaults": obj{"file": "0644"}, "rules": obj{"cfg/.env": "g+r"}}
+	})
+	for arg, want := range map[string]string{"cfg/.env": "0640", "b.env": "0600"} {
+		code, out, errs := run(t, false, "explain", arg, "--target", "local", "-c", f.cfg)
+		if code != 0 || !strings.Contains(out, "enviado por files") || strings.Contains(out, "excluído") || !strings.Contains(out, "modo final: "+want) {
+			t.Errorf("%s: %d %q %q", arg, code, out, errs)
+		}
+	}
+	if _, out, _ := run(t, false, "explain", "b.env/", "--target", "local", "-c", f.cfg); strings.Contains(out, "files") {
+		t.Errorf("pasta não é destino de files: %q", out)
 	}
 }
