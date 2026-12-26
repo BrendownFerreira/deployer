@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -202,7 +204,7 @@ func TestVersion(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"naoexiste"}} {
-		if code, _, errs := run(t, false, args...); code != 2 || !strings.Contains(errs, "uso") {
+		if code, _, errs := run(t, false, args...); code != 2 || !strings.Contains(errs, "deployer help") && !strings.Contains(errs, "Uso:") {
 			t.Fatalf("%v: código %d, stderr %q", args, code, errs)
 		}
 	}
@@ -508,6 +510,33 @@ func TestPushEmptyPlanResultIsObject(t *testing.T) {
 	}
 }
 
+func TestPushJSONNullPlan(t *testing.T) {
+	f := setup(t, nil)
+	env := Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now,
+		Connect: func(context.Context, *config.Target, bool) (transport.Transport, error) {
+			return nil, errors.New("sem conexão")
+		}}
+	code, out, _ := runEnv(env, "push", "local", "--yes", "--json", "-c", f.cfg)
+	if code != 1 || !strings.Contains(out, `"plan": null`) || !strings.Contains(out, `"result": null`) {
+		t.Fatalf("código %d, stdout: %s", code, out)
+	}
+}
+
+func TestParseCmdAtLeast(t *testing.T) {
+	var errb bytes.Buffer
+	a := &app{out: io.Discard, err: &errb}
+	if _, code, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a"}, -2); ok || code != 2 ||
+		!strings.Contains(errb.String(), "pull espera ao menos 2 argumento(s), recebeu 1") {
+		t.Fatalf("código %d, stderr: %s", code, errb.String())
+	}
+	if pos, _, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a", "b", "c"}, -2); !ok || len(pos) != 3 {
+		t.Fatalf("posicionais: %v", pos)
+	}
+	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0; uso: deployer pull <alvo> [origem[/caminho]...]") {
+		t.Fatalf("pull sem alvo: código %d, stderr: %s", code, errs)
+	}
+}
+
 func TestUsageErrorsStillPrintJSON(t *testing.T) {
 	for _, args := range [][]string{{"plan", "--json"}, {"plan", "x", "--nope", "--json"}, {"naoexiste", "--json"}} {
 		code, out, _ := run(t, false, args...)
@@ -570,7 +599,7 @@ func TestUpdateIsNullWhenUpToDate(t *testing.T) {
 
 func TestVersionCheck(t *testing.T) {
 	code, out, _ := runEnv(updEnv(t, "v1.4.0"), "version", "--check")
-	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(out, "v1.4.0 disponível") {
+	if code != 0 || !strings.Contains(out, "deployer v1.2.0") || !strings.Contains(out, "v1.4.0 disponível") {
 		t.Fatalf("code %d out %s", code, out)
 	}
 	code, out, _ = runEnv(updEnv(t, "v1.2.0"), "version", "--check")
@@ -584,11 +613,22 @@ func TestVersionCheck(t *testing.T) {
 	}
 }
 
+// Sem versão para comparar, o --check ainda diz qual é a última release.
+func TestVersionCheckOnDevBuild(t *testing.T) {
+	env := updEnv(t, "v1.4.0")
+	buildinfo.Version = "dev"
+	code, out, errb := runEnv(env, "version", "--check")
+	want := "deployer dev (versão de desenvolvimento)\núltima release: v1.4.0: https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0\n"
+	if code != 0 || out != want || errb != "" {
+		t.Fatalf("code %d out %q err %q", code, out, errb)
+	}
+}
+
 func TestVersionCheckFailureKeepsExit0(t *testing.T) {
 	env := updEnv(t, "v1.4.0")
 	env.Update.Endpoint = "http://127.0.0.1:1/"
 	code, out, errb := runEnv(env, "version", "--check")
-	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(errb, "consulta") {
+	if code != 0 || !strings.Contains(out, "deployer v1.2.0") || !strings.Contains(errb, "consulta") {
 		t.Fatalf("code %d out %s err %s", code, out, errb)
 	}
 }
@@ -635,7 +675,7 @@ func TestHangingUpdateIsBoundedAndHarmless(t *testing.T) {
 }
 
 // I2: renomear mudando só maiúsculas não pode apagar o arquivo recém-enviado num destino que
-// ignora maiúsculas (NTFS, APFS). Vale também para pastas.
+// ignora maiúsculas (NTFS). Vale também para pastas.
 func TestCaseOnlyRenameKeepsFile(t *testing.T) {
 	f := setup(t, nil)
 	write(t, filepath.Join(f.src, "Foo.txt"), "v1")
@@ -743,6 +783,18 @@ func TestValidateTargetVars(t *testing.T) {
 	}
 }
 
+// A sobreposição não depende da variável que falta: o validate a acusa sem --target.
+func TestValidateOverlapWithVarMissing(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "deployer.json")
+	for path, want := range map[string]int{"app/dados": 2, "fora": 0} {
+		write(t, cfg, `{"source":"app","targets":{"l":{"type":"local","path":"`+path+`","exclude":["${DEP_VALIDATE_MISSING}"]}}}`)
+		code, _, errs := run(t, false, "validate", "-c", cfg)
+		if code != want || strings.Contains(errs, "se sobrepõem") != (want == 2) {
+			t.Errorf("%s: %d %s", path, code, errs)
+		}
+	}
+}
+
 // trustCfg confia no config gravado por um teste (quase todo config do setup é sensível: path local fora da pasta).
 func trustCfg(t *testing.T, path string) {
 	t.Helper()
@@ -761,5 +813,150 @@ func trustCfg(t *testing.T, path string) {
 	}
 	if err := trust.Record(dir, path, trust.Hash(b)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidatePull(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "deployer.json")
+	validate := func(pull string) (int, string) {
+		write(t, cfg, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","pull":`+pull+`}}}`)
+		code, _, errs := run(t, false, "validate", "-c", cfg)
+		return code, errs
+	}
+	if code, errs := validate(`{"logs":{"path":"storage/logs","exclude":["["]}}`); code != 2 || !strings.Contains(errs, `origem "logs"`) {
+		t.Fatalf("%d %s", code, errs)
+	}
+	// alvo com variável ausente no próprio exclude: a origem continua sendo conferida
+	write(t, cfg, `{"targets":{"p":{"type":"sftp","host":"h","user":"u","path":"/srv","exclude":["${FALTA_NO_ALVO}"],"pull":{"logs":{"path":"l","exclude":["["]}}}}}`)
+	if code, _, errs := run(t, false, "validate", "-c", cfg); code != 2 || !strings.Contains(errs, `origem "logs"`) {
+		t.Fatalf("%d %s", code, errs)
+	}
+	// o bloco da §4 de docs/design/pull.md
+	if code, errs := validate(`{
+	  "database": { "path": "storage/app/private/backups/database", "latest": 1 },
+	  "files":    { "path": "storage/app/private/backups/system", "latest": 1 },
+	  "logs":     { "path": "storage/logs", "to": "storage/logs/prod", "exclude": [".gitignore"] },
+	  "dump": { "path": "storage/app/dump", "hooks": { "remote": {
+	    "before": ["umask 077; rm -rf storage/app/dump && mkdir -p storage/app/dump && ./scripts/dump.sh > storage/app/dump/parcial && mv storage/app/dump/parcial storage/app/dump/banco-$(date +%F-%H%M).sql.gz"],
+	    "after": ["rm -rf storage/app/dump"] } } }
+	}`); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+}
+
+func TestExplainTemp(t *testing.T) {
+	f := setup(t, nil)
+	code, out, errs := run(t, false, "explain", "x.0a.deployer-tmp", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "excluído (temporário do deployer)") {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	// só o arquivo é temporário: a pasta com esse nome vai no push
+	code, out, errs = run(t, false, "explain", "x.0a.deployer-tmp/", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out, "  incluído") {
+		t.Fatalf("pasta: código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+// Byte solto (0x9b é o CSI de 8 bits) não sai cru; o U+FFFD de verdade fica.
+func TestEscapeInvalidUTF8(t *testing.T) {
+	for in, want := range map[string]string{"a\x9b31mX": `a\x9b31mX`, "\xff\u202e\ufffd\xc3": `\xff\u202e` + "\ufffd" + `\xc3`} {
+		if got := esc(in); got != want {
+			t.Errorf("esc(%q) = %q, quer %q", in, got, want)
+		}
+	}
+}
+
+// A linha é colada no deployer.json: nada que o esc do terminal troque por \xNN, que o JSON não aceita.
+func TestJSONLineStaysJSON(t *testing.T) {
+	const in = "/a\x7f\u0080\u009f\u00ad\U000e0001&\"\n/"
+	line := jsonLine(in)
+	var back string
+	if err := json.Unmarshal([]byte(esc(line)), &back); err != nil || back != in {
+		t.Fatalf("%q -> %q, %v", line, back, err)
+	}
+	for _, want := range []string{`\u007f`, `\u0080`, `\u009f`, `\u00ad`, `&`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("falta %s em %s", want, line)
+		}
+	}
+}
+
+func TestValidateRefusesPullDestination(t *testing.T) {
+	tos := []string{".git/x", "HEAD", "GIT~1/a", "deployer.json"}
+	if runtime.GOOS == "windows" { // ali é o mesmo arquivo
+		tos = append(tos, "DEPLOYER.JSON")
+	}
+	for _, to := range tos {
+		f := setup(t, func(_, tg map[string]any) { tg["pull"] = obj{"d": obj{"path": "d", "to": to}} })
+		code, _, errs := run(t, false, "validate", "-c", f.cfg)
+		pcode, _, perrs := run(t, false, "pull", "local", "--dry-run", "-c", f.cfg)
+		if code != 2 || pcode != 2 || errs != perrs {
+			t.Errorf("%s: validate %d %q, pull %d %q", to, code, errs, pcode, perrs)
+		}
+	}
+}
+
+func TestSkillUnknownSubcommandJSON(t *testing.T) {
+	code, out, _ := run(t, false, "skill", "foo", "--json")
+	if m := jsonOf(t, out); code != 2 || m["command"] != "skill" || m["error"] == nil {
+		t.Fatalf("código %d, %s", code, out)
+	}
+}
+
+// O erro do schema sai com um item por linha, sempre na mesma ordem; o conteúdo do arquivo não abre linha.
+func TestSchemaErrorIsReadable(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	write(t, p, `{"zz":1,"aa":1,"targets":{
+		"b":{"type":"xx","path":"/x"},
+		"a":{"type":"sftp","host":"h","sourc":".","dest":"/x"},
+		"c\nerro: falso":{"type":"local"},
+		"d":{"type":"local","path":"/x","permissions":{"rules":{"*":9}}}}}`)
+	want := "erro: config: " + p + `: fora do formato do deployer.json:
+  - additional properties 'aa', 'zz' not allowed
+  - at '/targets/a': additional properties 'dest', 'sourc' not allowed
+  - at '/targets/a': missing property 'path'
+  - at '/targets/a': missing property 'user'
+  - at '/targets/b/type': value must be one of 'sftp', 'ftp', 'local'
+  - at '/targets/c\nerro: falso': missing property 'path'
+  - at '/targets/d/permissions/rules/*': 'oneOf' failed, none matched
+    - at '/targets/d/permissions/rules/*': got number, want object
+    - at '/targets/d/permissions/rules/*': got number, want string
+confira a grafia; se a chave é de uma versão mais nova, atualize o deployer: https://github.com/BrendownFerreira/deployer/releases/latest
+`
+	for range 20 { // a ordem do validador vem de um map
+		code, out, errs := run(t, false, "validate", "--json", "-c", p)
+		if code != 2 || errs != want {
+			t.Fatalf("código %d\n%s\nqueria\n%s", code, errs, want)
+		}
+		if m := jsonOf(t, out); "erro: "+m["error"].(string)+"\n" != want {
+			t.Fatalf("json: %q", m["error"])
+		}
+	}
+}
+
+func TestJoinErrStaysOnOneLine(t *testing.T) {
+	a, b := errors.New("a"), errors.New("b")
+	if err := joinErr(a, b); err.Error() != "a; b" || !errors.Is(err, a) || !errors.Is(err, b) {
+		t.Errorf("%v", err)
+	}
+	if joinErr(a, nil) != a || joinErr(nil, b) != b || joinErr(nil, nil) != nil {
+		t.Error("com um só erro, ele volta como está")
+	}
+}
+
+// O destino de files é enviado (com 600 e as regras), embora entre no exclude para nunca ser apagado.
+func TestExplainFilesDestination(t *testing.T) {
+	f := setup(t, func(_, tg map[string]any) {
+		tg["files"] = obj{"cfg/.env": "a.txt", "b.env": "a.txt"}
+		tg["permissions"] = obj{"defaults": obj{"file": "0644"}, "rules": obj{"cfg/.env": "g+r"}}
+	})
+	for arg, want := range map[string]string{"cfg/.env": "0640", "b.env": "0600"} {
+		code, out, errs := run(t, false, "explain", arg, "--target", "local", "-c", f.cfg)
+		if code != 0 || !strings.Contains(out, "enviado por files") || strings.Contains(out, "excluído") || !strings.Contains(out, "modo final: "+want) {
+			t.Errorf("%s: %d %q %q", arg, code, out, errs)
+		}
+	}
+	if _, out, _ := run(t, false, "explain", "b.env/", "--target", "local", "-c", f.cfg); strings.Contains(out, "files") {
+		t.Errorf("pasta não é destino de files: %q", out)
 	}
 }

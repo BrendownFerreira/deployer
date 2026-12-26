@@ -20,7 +20,10 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/paths"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/pull"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/trust"
+	"github.com/BrendownFerreira/deployer/internal/update"
 )
 
 //go:embed example.json
@@ -57,7 +60,7 @@ func (a *app) cmdInit(args []string) int {
 	return 0
 }
 
-func (a *app) cmdValidate(_ context.Context, args []string) int {
+func (a *app) cmdValidate(ctx context.Context, args []string) int {
 	var o opts
 	f := a.newFlagSet("validate")
 	bindFlags("validate", f, &o)
@@ -83,13 +86,25 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 			if err != nil {
 				break
 			}
-			if bad[n] != nil {
+			// o exclude das origens não tem variável: vale também para o alvo que ficou em bad
+			srcs := cfg.Targets[n].Pull
+			for _, s := range slices.Sorted(maps.Keys(srcs)) {
+				if err = pull.CheckTo(cfg, g.config, cfg.Targets[n], srcs[s]); err != nil {
+					break
+				}
+				if _, e := match.NewBare(srcs[s].Exclude); e != nil {
+					err = fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, n, s, e)
+					break
+				}
+			}
+			if err == nil {
+				err = cfg.Targets[n].OverlapErr()
+			}
+			if err != nil || bad[n] != nil {
 				continue
 			}
 			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config, false); err != nil {
-				if !strings.Contains(err.Error(), fmt.Sprintf("alvo %q", n)) { // patternErr já nomeia o alvo
-					err = fmt.Errorf("alvo %q: %w", n, err)
-				}
+				err = inTarget(n, err)
 				break
 			}
 		}
@@ -97,19 +112,37 @@ func (a *app) cmdValidate(_ context.Context, args []string) int {
 	if err == nil && !g.json {
 		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", esc(g.config), len(names), esc(strings.Join(names, ", ")))
 	}
-	return a.finish(rep, g, err)
+	var info *update.Info
+	if errors.Is(err, config.ErrUnknownKey) && a.env.Update != nil {
+		info = waitUpdate(a.env.Update.Start(ctx, buildinfo.Version))
+	}
+	return a.finishUpdate(rep, g, err, info)
 }
 
-// compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
-// O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
-// trusted: o config já passou pelo gate; sem isso, nada em outra máquina é consultado.
-func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted bool) (*match.Matcher, *perm.Resolver, error) {
+// inTarget põe o nome do alvo em err, que patternErr às vezes já traz.
+func inTarget(name string, err error) error {
+	if strings.Contains(err.Error(), fmt.Sprintf("alvo %q", name)) {
+		return err
+	}
+	return fmt.Errorf("alvo %q: %w", name, err)
+}
+
+// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, quando ele mora dentro da origem.
+func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []string {
 	pats := cfg.Excludes(tg)
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		if rel, err := filepath.Rel(cfg.Source, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			pats = append(pats, match.Literal(filepath.ToSlash(rel)))
 		}
 	}
+	return pats
+}
+
+// compileRules monta o exclude e as permissões da raiz mais as do alvo (tg pode ser nil).
+// O arquivo de config (cfgPath) fica de fora quando mora dentro da origem, como o deployer.json.
+// trusted: o config já passou pelo gate; sem isso, nada em outra máquina é consultado.
+func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted bool) (*match.Matcher, *perm.Resolver, error) {
+	pats := pushExcludes(cfg, tg, cfgPath)
 	m, err := match.New(pats)
 	if err != nil {
 		return nil, nil, patternErr(cfg, tg, pats, err)
@@ -226,7 +259,7 @@ func (a *app) cmdTrust(args []string) int {
 	case sum.Sensitive:
 		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
 	default:
-		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, ${VAR} nem source fora da pasta")
+		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, pull, ${VAR} nem source fora da pasta")
 	}
 	return 0
 }
@@ -269,12 +302,22 @@ func (a *app) explain(g global, tname, arg string) error {
 		return err
 	}
 	fmt.Fprintln(a.out, esc(rel))
-	if rule := m.Rule(rel, isDir); m.Excluded(rel, isDir) {
+	steps := r.Explain(rel, isDir)
+	fromFiles := false
+	if tg != nil && !isDir {
+		_, fromFiles = tg.Files[rel]
+	}
+	switch rule := m.Rule(rel, isDir); {
+	case fromFiles: // está no exclude só para nunca ser apagado
+		fmt.Fprintln(a.out, "  enviado por files")
+		steps = r.ExplainFiles(rel)
+	case m.Excluded(rel, isDir):
 		fmt.Fprintf(a.out, "  excluído por %q\n", rule)
-	} else {
+	case !isDir && transport.IsTemp(rel): // o scan o pula
+		fmt.Fprintln(a.out, "  excluído (temporário do deployer)")
+	default:
 		fmt.Fprintln(a.out, "  incluído")
 	}
-	steps := r.Explain(rel, isDir)
 	fmt.Fprintln(a.out, "  permissão:")
 	for _, s := range steps {
 		fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)

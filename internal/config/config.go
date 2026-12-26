@@ -6,19 +6,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/BrendownFerreira/deployer/schema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 // ErrConfig é embrulhado por todo erro de Load/Target (vira código de saída 2).
 var ErrConfig = errors.New("config")
+
+// ErrUnknownKey acompanha ErrConfig quando o arquivo tem chave fora do schema: ou é erro de digitação, ou
+// ele foi escrito para uma versão mais nova do deployer.
+var ErrUnknownKey = errors.New("confira a grafia; se a chave é de uma versão mais nova, atualize o deployer: https://github.com/BrendownFerreira/deployer/releases/latest")
 
 type ModePair struct {
 	File string `json:"file"`
@@ -59,9 +68,133 @@ type Target struct {
 	Hooks         Hooks             `json:"hooks"`
 	Files         map[string]string `json:"files"`
 
+	Pull map[string]*PullSource `json:"pull"`
+
 	Run         Hooks    `json:"-"` // comandos expandidos; Hooks fica cru, para exibição
 	HookSecrets []string `json:"-"` // valores expandidos nos hooks, para o filtro de segredos
 	err         error    // variável não definida neste alvo
+	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
+	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
+	excErr      error    // idem, só no exclude
+}
+
+// PullSource é uma origem do bloco pull.
+type PullSource struct {
+	Name    string   `json:"-"`
+	Path    string   `json:"path"`
+	To      string   `json:"to"`
+	Latest  int      `json:"latest"`
+	Exclude []string `json:"exclude"`
+	Hooks   Hooks    `json:"hooks"`
+
+	Run         Hooks    `json:"-"` // como em Target
+	HookSecrets []string `json:"-"`
+	err         error    // variável não definida nos hooks desta origem
+}
+
+// whole converte o inteiro que o schema aceitou, inclusive 1.0 e 1e0; o teto evita que 1e30 vire negativo.
+func whole(f float64) int { return int(min(f, math.MaxInt32)) }
+
+func (t *Target) UnmarshalJSON(b []byte) error {
+	type plain Target
+	v := struct {
+		*plain
+		Keep        float64 `json:"keep"`
+		Concurrency float64 `json:"concurrency"`
+	}{plain: (*plain)(t)}
+	err := json.Unmarshal(b, &v)
+	t.Keep, t.Concurrency = whole(v.Keep), whole(v.Concurrency)
+	return err
+}
+
+func (s *PullSource) UnmarshalJSON(b []byte) error {
+	type plain PullSource
+	v := struct {
+		*plain
+		Latest float64 `json:"latest"`
+	}{plain: (*plain)(s)}
+	err := json.Unmarshal(b, &v)
+	s.Latest = whole(v.Latest)
+	return err
+}
+
+// ExcludeErr diz se algum exclude do alvo usa variável não definida.
+func (t *Target) ExcludeErr() error { return t.excErr }
+
+// OverlapErr diz se path e source do alvo local se sobrepõem quando Target só mostraria a variável que falta.
+func (t *Target) OverlapErr() error { return t.overlapErr }
+
+// PullTarget devolve o alvo e as origens pedidas (todas, se sources for vazio), em ordem de nome.
+// Só falha por variável de conexão do alvo ou dos hooks dessas origens, e, em alvo local, por path e source
+// que se sobrepõem.
+func (c *Config) PullTarget(name string, sources []string) (*Target, []*PullSource, error) {
+	t, ok := c.Targets[name]
+	if !ok {
+		_, err := c.Target(name)
+		return nil, nil, err
+	}
+	if len(t.Pull) == 0 {
+		return nil, nil, fmt.Errorf("%w: alvo %q não tem pull", ErrConfig, name)
+	}
+	if t.connErr != nil {
+		return nil, nil, t.connErr
+	}
+	all := slices.Sorted(maps.Keys(t.Pull))
+	if len(sources) == 0 {
+		sources = all
+	}
+	var out []*PullSource
+	for _, n := range slices.Compact(slices.Sorted(slices.Values(sources))) {
+		s, ok := t.Pull[n]
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: alvo %q: origem %q não existe (origens: %s)", ErrConfig, name, n, strings.Join(all, ", "))
+		}
+		if s.err != nil {
+			return nil, nil, s.err
+		}
+		out = append(out, s)
+	}
+	return t, out, nil
+}
+
+// checkPull aplica as regras das origens que o schema não cobre e preenche Name e To.
+func (c *Config) checkPull(t *Target) error {
+	names := slices.Sorted(maps.Keys(t.Pull))
+	for i, n := range names {
+		s := t.Pull[n]
+		s.Name = n
+		bad := func(format string, args ...any) error {
+			return fmt.Errorf("%w: alvo %q: origem %q: "+format, append([]any{ErrConfig, t.Name, n}, args...)...)
+		}
+		if strings.HasPrefix(n, "-") || strings.ContainsAny(n, `/\`) || strings.ContainsFunc(n, unicode.IsControl) {
+			return bad("nome com /, \\, caractere de controle ou que começa com -")
+		}
+		if s.To == "" {
+			s.To = s.Path
+		}
+		// o trust vale pelo hash do arquivo: uma variável mudaria onde se lê e grava sem nova pergunta
+		for _, f := range []struct{ name, value string }{{"path", s.Path}, {"to", s.To}, {"exclude", strings.Join(s.Exclude, "\n")}} {
+			if strings.Contains(f.value, "${") {
+				return bad("%s: ${VAR} só vale em hooks", f.name)
+			}
+			if f.name != "exclude" && !validDest(f.value) {
+				return bad("%s: use um caminho relativo, com /, sem barra no fim nem segmento \".\" ou \"..\"", f.name)
+			}
+		}
+		if runtime.GOOS == "windows" { // "in." grava em "in", e a sobreposição textual abaixo não veria
+			for _, seg := range strings.Split(s.To, "/") {
+				if strings.TrimRight(seg, ". ") != seg {
+					return bad("to: o Windows ignora ponto ou espaço no fim de %q e gravaria em outra pasta", seg)
+				}
+			}
+		}
+		for _, o := range names[:i] {
+			if overlaps(filepath.Join(c.Dir, t.Pull[o].To), filepath.Join(c.Dir, s.To)) {
+				return fmt.Errorf("%w: alvo %q: os destinos das origens %q e %q se sobrepõem (um contém o outro)", ErrConfig, t.Name, o, n)
+			}
+		}
+	}
+	return nil
 }
 
 // HookList são comandos executados antes e depois do envio.
@@ -171,6 +304,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
 	}
 	if err := sch.Validate(inst); err != nil {
+		if ve := (*jsonschema.ValidationError)(nil); errors.As(err, &ve) && unknownKey(ve) {
+			return nil, fmt.Errorf("%w: %s: %w\n%w", ErrConfig, path, newSchemaError(ve), ErrUnknownKey)
+		} else if ve != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrConfig, path, newSchemaError(ve))
+		}
 		return nil, fmt.Errorf("%w: %s: %v", ErrConfig, path, err)
 	}
 	c := &Config{}
@@ -203,8 +341,13 @@ func Load(path string) (*Config, error) {
 		if err := expandTarget(t, os.LookupEnv); err != nil {
 			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
-		if t.err != nil {
-			t.err = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, t.err)
+		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {
+			if *e != nil {
+				*e = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, *e)
+			}
+		}
+		if err := c.checkPull(t); err != nil {
+			return nil, err
 		}
 		applyDefaults(t)
 		for k := range t.Files {
@@ -215,15 +358,74 @@ func Load(path string) (*Config, error) {
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
 			t.Path, t.StateDir = c.Resolve(t.Path), c.Resolve(t.StateDir)
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
-			if t.err == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+			if t.connErr == nil && t.Path != "" && overlaps(c.Source, t.Path) {
+				err := fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
 				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
-					return nil, fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
+					err = fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
-				return nil, fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
+				if t.err == nil {
+					return nil, err
+				}
+				t.connErr, t.overlapErr = err, err // o push segue mostrando a variável ausente; o pull e o validate param aqui
 			}
 		}
 	}
 	return c, nil
+}
+
+func unknownKey(e *jsonschema.ValidationError) bool {
+	if _, ok := e.ErrorKind.(*kind.AdditionalProperties); ok {
+		return true
+	}
+	return slices.ContainsFunc(e.Causes, unknownKey)
+}
+
+// SchemaError tem uma linha por problema do arquivo. As quebras são daqui: o validador põe entre aspas, com
+// escape, tudo o que veio do arquivo.
+type SchemaError struct{ lines []string }
+
+func (e SchemaError) Error() string {
+	return "fora do formato do deployer.json:\n" + strings.Join(e.lines, "\n")
+}
+
+func newSchemaError(e *jsonschema.ValidationError) SchemaError {
+	var lines []string
+	for _, b := range schemaLines(e, "  ") {
+		lines = append(lines, b...)
+	}
+	return SchemaError{lines}
+}
+
+// schemaLines devolve um bloco de linhas por problema, em ordem fixa (a do validador vem de um map). Os nós que só
+// agrupam somem; num oneOf ou anyOf as causas são alternativas, e ficam recuadas debaixo dele.
+func schemaLines(e *jsonschema.ValidationError, indent string) [][]string {
+	group := false
+	switch k := e.ErrorKind.(type) {
+	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		group = len(e.Causes) > 0
+	case *kind.AdditionalProperties:
+		slices.Sort(k.Properties)
+	}
+	sub := indent
+	if !group {
+		sub += "  "
+	}
+	var blocks [][]string
+	for _, c := range e.Causes {
+		blocks = append(blocks, schemaLines(c, sub)...)
+	}
+	slices.SortFunc(blocks, slices.Compare[[]string])
+	if group {
+		return blocks
+	}
+	one := *e
+	one.Causes = nil
+	msg := strings.TrimPrefix(one.Error(), "at '': ")
+	if _, ok := e.ErrorKind.(*kind.FalseSchema); ok { // no schema, só hooks.remote fora de sftp
+		msg = strings.TrimSuffix(msg, "false schema") + "só vale em alvo sftp"
+	}
+	lines := []string{indent + "- " + msg}
+	return [][]string{append(lines, slices.Concat(blocks...)...)}
 }
 
 // checkDup rejeita chave repetida em qualquer objeto: o json.Unmarshal funde as repetidas num map, e
@@ -280,11 +482,11 @@ func validDest(k string) bool {
 	return true
 }
 
-// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows e no
-// macOS o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
+// overlaps diz se os caminhos absolutos a e b são iguais ou um contém o outro. No Windows
+// o sistema de arquivos costuma ignorar maiúsculas, então a comparação também ignora.
 func overlaps(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		a, b = strings.ToLower(a), strings.ToLower(b)
 	}
 	under := func(child, parent string) bool {

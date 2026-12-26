@@ -179,7 +179,7 @@ func TestExamplesValidate(t *testing.T) {
 // --mirror, apaga o projeto (contendo-a). Irmãos com prefixo comum ("app", "app2") valem.
 func TestLocalTargetOverlappingSource(t *testing.T) {
 	cases := map[string]bool{"app/public": false, ".": false, "app": false, "app/": false, "app2": true, "../outro": true}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		cases["APP"] = false
 	}
 	for path, ok := range cases {
@@ -266,5 +266,17 @@ func TestLoadRejectsDuplicateKeys(t *testing.T) {
 		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", want, err)
 		}
+	}
+}
+
+// 22e2 é um inteiro válido no JSON: a porta usada é 2200, não a padrão.
+func TestPortExponent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "deployer.json")
+	if err := os.WriteFile(p, []byte(`{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k","port":22e2}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil || cfg.Targets["r"].Port != 2200 {
+		t.Fatalf("%v, %+v", err, cfg)
 	}
 }

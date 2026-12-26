@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,6 +127,31 @@ func TestAssessSourceSymlink(t *testing.T) {
 	}
 }
 
+// Uma pasta de build que ainda não existe não está fora do projeto; um link para fora, ou quebrado, segue sensível.
+func TestAssessMissingSource(t *testing.T) {
+	for src, out := range map[string]bool{"dist": false, "build/web": false, "../dist": true, "lnk/novo": true, "quebrado": true, "quebrado/x": true} {
+		dir := t.TempDir()
+		if strings.HasPrefix(src, "lnk") || strings.HasPrefix(src, "quebrado") {
+			fora := t.TempDir()
+			if os.Symlink(fora, filepath.Join(dir, "lnk")) != nil || os.Symlink(filepath.Join(fora, "nada"), filepath.Join(dir, "quebrado")) != nil {
+				continue // sem permissão para criar link; o CI do Linux cobre
+			}
+		}
+		p := filepath.Join(dir, "deployer.json")
+		data := []byte(`{"source":"` + src + `","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p"}}}`)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Assess(cfg, data); err != nil || (s.SourceOutside != "") != out || s.Sensitive != out {
+			t.Errorf("%s: %+v, %v", src, s, err)
+		}
+	}
+}
+
 func TestAssessDuplicateKeysRejectedByLoad(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "deployer.json")
 	body := `{"targets":{"a":{"type":"local","path":"/x"}},"targets":{"b":{"type":"local","path":"/y"}}}`
@@ -193,7 +219,7 @@ func TestStoreNullAndUnreadable(t *testing.T) {
 }
 
 func TestStoreKeyCase(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "windows" {
 		t.Skip("sistema de arquivos sensível a maiúsculas")
 	}
 	dir := t.TempDir()
@@ -220,5 +246,88 @@ func TestAssessPasswordEnvRaw(t *testing.T) {
 	s, _ = Assess(cfg, data)
 	if v := s.Targets[0].Vars; len(v) != 1 || v[0] != (Var{"password_env", "DEP_T_PW"}) {
 		t.Errorf("vars = %+v", v)
+	}
+}
+
+// O resumo diz para onde o alvo vai, com o texto cru; o destino sozinho não torna o config sensível.
+func TestAssessServer(t *testing.T) {
+	t.Setenv("DEP_T_PORT", "2222")
+	for port, want := range map[string]string{
+		``:                        `sftp host "h", usuário "u", path "/p"`,
+		`,"port":2200`:            `sftp host "h", porta "2200", usuário "u", path "/p"`,
+		`,"port":"${DEP_T_PORT}"`: `sftp host "h", porta "${DEP_T_PORT}", usuário "u", path "/p"`,
+	} {
+		cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key":"k"`+port+`,"files":{".env":"e"}}}}`)
+		s, err := Assess(cfg, data)
+		if err != nil || len(s.Targets) != 1 || s.Targets[0].Server != want {
+			t.Errorf("%q: %+v, %v", port, s, err)
+		}
+	}
+}
+
+const pullTarget = `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/srv/app","key":"k","pull":{"logs":%s}}}}`
+
+func TestAssessPull(t *testing.T) {
+	t.Setenv("X", "segredo")
+	cfg, data := load(t, "", fmt.Sprintf(pullTarget, `{"path":"storage/logs","to":"in/logs","hooks":{"local":{"after":["eco ${X}"]}}}`))
+	s, err := Assess(cfg, data)
+	if err != nil || !s.Sensitive || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	p := s.Targets[0].Pull[0]
+	if p.Name != "logs" || p.From != "/srv/app/storage/logs" || p.To != filepath.Join(cfg.Dir, "in", "logs") ||
+		len(p.Hooks.Local.After) != 1 || p.Hooks.Local.After[0] != "eco ${X}" {
+		t.Errorf("%+v", p)
+	}
+	if !slices.Contains(s.Targets[0].Vars, Var{"pull.logs.hooks.local.after[0]", "X"}) {
+		t.Errorf("vars = %+v", s.Targets[0].Vars)
+	}
+}
+
+func TestAssessPullAloneIsSensitive(t *testing.T) {
+	cfg, data := load(t, "", fmt.Sprintf(pullTarget, `{"path":"storage/logs"}`))
+	s, err := Assess(cfg, data)
+	if err != nil || !s.Sensitive || len(s.Targets) != 1 || s.Targets[0].Name != "r" {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+func TestAssessPullOrder(t *testing.T) {
+	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/srv","key":"k","pull":{"z":{"path":"z"},"a":{"path":"a"}}}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 2 || s.Targets[0].Pull[0].Name != "a" || s.Targets[0].Pull[1].Name != "z" {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+// From de um alvo local usa um separador só; com ${VAR} no path, ".." não apaga a variável.
+func TestAssessPullFrom(t *testing.T) {
+	t.Setenv("RAIZ", "/segredo")
+	abs := filepath.ToSlash(t.TempDir())
+	for _, c := range []struct{ target, want string }{
+		{`"type":"sftp","host":"h","user":"u","path":"${RAIZ}/../etc"`, "${RAIZ}/../etc/a"},
+		{`"type":"sftp","host":"h","user":"u","path":"${RAIZ}/"`, "${RAIZ}/a"},
+		{`"type":"sftp","host":"h","user":"u","path":"/srv/x/../etc"`, "/srv/etc/a"},
+		{`"type":"local","path":"` + abs + `"`, filepath.Join(abs, "a")},
+		{`"type":"local","path":"${RAIZ}/../etc"`, filepath.FromSlash("${RAIZ}/../etc/a")},
+		{`"type":"local","path":"${RAIZ}/"`, filepath.FromSlash("${RAIZ}/a")},
+	} {
+		cfg, data := load(t, "", `{"source":"src","targets":{"r":{`+c.target+`,"pull":{"l":{"path":"a","to":"in"}}}}}`)
+		s, err := Assess(cfg, data)
+		if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 || s.Targets[0].Pull[0].From != c.want {
+			t.Errorf("%s: %+v, %v, quero %q", c.target, s, err, c.want)
+		}
+	}
+}
+
+func TestAssessPullRawPath(t *testing.T) {
+	t.Setenv("RAIZ", "/segredo")
+	cfg, data := load(t, "", `{"targets":{"r":{"type":"sftp","host":"h","user":"u","path":"${RAIZ}/app","key":"k","pull":{"logs":{"path":"storage/logs"}}}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Targets) != 1 || len(s.Targets[0].Pull) != 1 || s.Targets[0].Pull[0].From != "${RAIZ}/app/storage/logs" {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", s), "segredo") {
+		t.Error("valor vazou")
 	}
 }

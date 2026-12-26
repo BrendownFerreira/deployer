@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/hooks"
@@ -24,12 +25,14 @@ type report struct {
 	Format   int          `json:"format"`
 	Command  string       `json:"command"`
 	Target   string       `json:"target"`
-	Plan     *jsonPlan    `json:"plan"`
-	Result   *jsonResult  `json:"result"`
+	Plan     any          `json:"plan"`   // *jsonPlan no plan e no push; *jsonPull no pull
+	Result   any          `json:"result"` // *jsonResult no push; *jsonPullResult no pull
 	Warnings []string     `json:"warnings"`
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
 	Error    string       `json:"error,omitempty"`
 	Version  string       `json:"version,omitempty"` // só em version --check
+
+	warned map[string]bool // os de Warnings: procurar na lista seria quadrático
 }
 
 type jsonChmod struct {
@@ -126,11 +129,16 @@ func (a *app) section(title, mark string, items []string, verbose bool) {
 	fmt.Fprintf(a.out, "%s (%d):\n", title, len(items))
 	for i, it := range items {
 		if i == listLimit && !verbose {
-			fmt.Fprintf(a.out, "  ... e mais %d (use -v para listar tudo)\n", len(items)-listLimit)
+			fmt.Fprintln(a.out, more(len(items), ""))
 			break
 		}
 		fmt.Fprintf(a.out, "  %s %s\n", mark, esc(it))
 	}
+}
+
+// more é a linha que fecha uma lista de n itens cortada em listLimit; note vem logo depois da conta.
+func more(n int, note string) string {
+	return fmt.Sprintf("  ... e mais %d%s (use -v para listar tudo)", n-listLimit, note)
 }
 
 // needsRun diz se o push tem algo a rodar mesmo com o plano vazio: hooks remotos e local.after.
@@ -170,17 +178,22 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 	}
 	if !hk.Empty() {
 		fmt.Fprintln(a.out, "Comandos:")
-		for _, g := range []struct {
-			label string
-			cmds  []string
-		}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
-			for _, c := range g.cmds {
-				fmt.Fprintf(a.out, "  > %s: %s\n", g.label, esc(c))
-			}
-		}
+		a.printCommands("", hk)
 	}
 	if p.Empty() && !needsRun(hk) {
 		fmt.Fprintln(a.out, "Nada a fazer.")
+	}
+}
+
+// printCommands lista os comandos crus na ordem em que rodam; prefix já vem por esc.
+func (a *app) printCommands(prefix string, hk config.Hooks) {
+	for _, g := range []struct {
+		label string
+		cmds  []string
+	}{{"[local] antes", hk.Local.Before}, {"[remoto] antes", hk.Remote.Before}, {"[remoto] depois", hk.Remote.After}, {"[local] depois", hk.Local.After}} {
+		for _, c := range g.cmds {
+			fmt.Fprintf(a.out, "  > %s%s: %s\n", prefix, g.label, esc(c))
+		}
 	}
 }
 
@@ -188,15 +201,19 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 // e separadores de linha/parágrafo.
 func escapable(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
 
-// esc troca esses caracteres por \xNN ou \uNNNN: caminhos e erros do destino não podem reescrever
+// esc troca esses caracteres, e cada byte inválido em UTF-8, por \xNN ou \uNNNN: caminhos e erros do destino não podem reescrever
 // o terminal, forjar linhas nem disfarçar nomes no plano antes de "Aplicar?".
 func esc(s string) string {
-	if !strings.ContainsFunc(s, escapable) {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, escapable) {
 		return s
 	}
 	var b strings.Builder
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		i += n
 		switch {
+		case r == utf8.RuneError && n == 1: // 0x9b solto é o CSI num terminal que não está em UTF-8
+			fmt.Fprintf(&b, `\x%02x`, s[i-1])
 		case !escapable(r):
 			b.WriteRune(r)
 		case r < 0x100:
@@ -262,6 +279,9 @@ func (a *app) scrub(s string) string {
 
 // notice é a linha do aviso de versão (design §7.8). Passa por esc: o texto vem de fora.
 func notice(i *update.Info) string {
+	if i.Current == "dev" {
+		return esc(fmt.Sprintf("última release: v%s: %s", i.Latest, i.URL))
+	}
 	return esc(fmt.Sprintf("deployer v%s disponível (você usa v%s): %s", i.Latest, i.Current, i.URL))
 }
 
@@ -278,27 +298,38 @@ func waitUpdate(ch <-chan *update.Info) *update.Info {
 	}
 }
 
+func printHooks(w io.Writer, prefix string, hooks config.Hooks) {
+	for _, h := range []struct {
+		n string
+		l []string
+	}{{"hooks.local.before", hooks.Local.Before}, {"hooks.local.after", hooks.Local.After}, {"hooks.remote.before", hooks.Remote.Before}, {"hooks.remote.after", hooks.Remote.After}} {
+		for _, c := range h.l {
+			fmt.Fprintf(w, "  %s%s: %s\n", prefix, h.n, esc(c))
+		}
+	}
+}
+
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
 	for _, t := range s.Targets {
 		fmt.Fprintf(w, "alvo %s:\n", esc(t.Name))
+		if t.Server != "" {
+			fmt.Fprintf(w, "  servidor: %s\n", esc(t.Server))
+		}
 		if t.LocalPath != "" {
 			fmt.Fprintf(w, "  path local: %s\n", esc(t.LocalPath))
 		}
 		if t.RemoteKey != "" {
 			fmt.Fprintf(w, "  key em outra máquina: %s\n", esc(t.RemoteKey))
 		}
-		for _, h := range []struct {
-			n string
-			l []string
-		}{{"hooks.local.before", t.Hooks.Local.Before}, {"hooks.local.after", t.Hooks.Local.After}, {"hooks.remote.before", t.Hooks.Remote.Before}, {"hooks.remote.after", t.Hooks.Remote.After}} {
-			for _, c := range h.l {
-				fmt.Fprintf(w, "  %s: %s\n", h.n, esc(c))
-			}
-		}
+		printHooks(w, "", t.Hooks)
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
+		}
+		for _, p := range t.Pull {
+			fmt.Fprintf(w, "  pull %s: %s \u2192 %s\n", esc(p.Name), esc(p.From), esc(p.To))
+			printHooks(w, "pull "+esc(p.Name)+" ", p.Hooks)
 		}
 		for _, v := range t.Vars {
 			fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))

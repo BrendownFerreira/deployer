@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"sync"
@@ -20,6 +21,7 @@ import (
 const (
 	lockName  = "lock"
 	staleLock = 30 * time.Minute
+	maxLock   = 64 << 10 // a nossa tem poucas centenas de bytes
 )
 
 var (
@@ -46,13 +48,13 @@ func (e ErrLocked) Error() string {
 // Peek devolve o lock atual, ou nil, nil quando não há. Um lock ilegível vira um
 // LockInfo vazio (Time zero), que conta como abandonado e pode ser retomado.
 func Peek(ctx context.Context, l Location) (*LockInfo, error) {
-	b, err := readAll(ctx, l, lockName)
+	b, err := readLock(ctx, l)
 	for range 3 { // no Windows, a leitura no instante em que o dono regrava ou solta a trava é negada
 		if err == nil || !errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.Errno(32)) {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
-		b, err = readAll(ctx, l, lockName)
+		b, err = readLock(ctx, l)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -61,10 +63,27 @@ func Peek(ctx context.Context, l Location) (*LockInfo, error) {
 		return nil, err
 	}
 	var li LockInfo
-	if json.Unmarshal(b, &li) != nil {
+	if len(b) > maxLock || json.Unmarshal(b, &li) != nil {
 		return &LockInfo{}, nil
 	}
 	return &li, nil
+}
+
+// readLock lê no máximo um byte além do teto, que é o que basta para saber que passou dele.
+func readLock(ctx context.Context, l Location) ([]byte, error) {
+	p := transport.Join(l.Dir, lockName)
+	var rc io.ReadCloser
+	var err error
+	if h, ok := l.T.(transport.HeadReader); ok {
+		rc, err = h.ReadHead(ctx, p, maxLock+1)
+	} else {
+		rc, err = l.T.Read(ctx, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, maxLock+1))
 }
 
 func pause(ctx context.Context, d time.Duration) error {

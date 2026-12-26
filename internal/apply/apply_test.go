@@ -499,8 +499,8 @@ func TestChmodDegradedDuringWriteIsNotRecorded(t *testing.T) {
 	if len(res.Uploaded) != 2 || len(res.Failed) != 0 {
 		t.Fatalf("res = %+v", res)
 	}
-	if md := modes(m1); md["a.txt"] != "0600" || md["b.txt"] != "" {
-		t.Fatalf("modos gravados = %v, quer a.txt=0600 (o do Prev) e b.txt vazio", md)
+	if md := modes(m1); md["a.txt"] != "" || md["b.txt"] != "" {
+		t.Fatalf("modos gravados = %v, quer os dois vazios: o arquivo novo não herda o modo do que ele substituiu", md)
 	}
 	// próxima sessão, com chmod funcionando: agenda o chmod dos dois e nada mais.
 	_, _, pl := push(t, &flaky{Transport: local_(), noHasMode: true}, dst, src2, loc2, m1, 1, false)

@@ -6,6 +6,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-26
+
+### Added
+
+- `deployer --version` and `deployer -v` print the version, like `deployer version`.
+- `deployer <command> --help` and `deployer help <command>` show the usage, options and examples of one command.
+- `deployer pull <target>`: brings backups, logs and uploads back from the server, as declared in the new `pull` block of the target, only what changed, without overwriting a file edited here.
+- Each `pull` source can have its own `hooks` (before and after), such as making a database dump and removing it; the `after` ones run only when everything arrived whole.
+- `pull` refuses to bring into `source` what a `push` would send back, and prints the `exclude` line to add.
+- A config with a key this version does not know now says to check the spelling or update `deployer`, with the releases link, and shows the update notice. `validate` does it too.
+- `plan --json` and `validate --json` recommend the agent skill when it is not installed (not in CI).
+
+### Changed
+
+- The documentation was reorganised: the README is a short introduction, and each subject has its own guide in [docs](docs/README.md).
+- The help was rewritten: commands in groups, aligned options, exit codes. A usage error is now one short message that says where the help is, instead of the whole help, and `<command> --help` goes to stdout.
+- `deployer version` prints the version with a `v` (`deployer v0.3.0`) and marks a build made between releases with `(versão de desenvolvimento)`. The `version` field of `--json` has no `v`, as before.
+- `version --check` on a binary without a version shows the latest release instead of failing to compare.
+- `push` and `plan` ignore `deployer`'s own temporary files (`<name>.<hex>.deployer-tmp`) found in `source`.
+- `plan` and `push` warn when a folder of `source` is a link on the destination: nothing below it is sent. The text plan no longer lists that folder under "Divergências (... serão sobrescritos)"; the `--json` fields are the same.
+- A `deployer.json` with `pull` is refused by v0.2.0 and earlier, also on `push` (exit 2): update `deployer` wherever the file is used.
+
+### Removed
+
+- macOS: there are no more macOS binaries in the releases, and the tests no longer run there. The last version with them is v0.2.0. Windows and Linux are the supported systems.
+
+### Fixed
+
+- The Laravel example, and the file `deployer init` creates, sent the whole project to `public_html`, where the web server would publish it, `.env.production` included. If you started from them, check your `path`: only the project's `public/` folder may be public.
+- The same example and `init` sent files that belong to the server: a local SQLite database, which would replace the one in production, uploads in `storage/app`, the Composer passwords in `auth.json`, the OAuth keys in `storage` and the cache in `bootstrap/cache`. If you started from them, copy the new lines of [laravel.json](docs/examples/laravel.json) to your `exclude`.
+- A file changed on the server **and** in your project was uploaded with no warning that the server's version would be lost. The plan now lists it under `Divergências` (`drift` in `--json`).
+- A `remote` hook in an FTP or local target was refused with `false schema`. The message now says that it needs SFTP. The errors about `permissions` and `exclude` are now in Portuguese, like the others.
+- The release packages did not carry the licenses of the libraries inside the binary. They now have `THIRD_PARTY_NOTICES.txt`.
+- When the `source` folder did not exist yet, as before the first build, the config was treated as reading from outside the project and asked for trust, and then failed with a system error. The message now says that the folder does not exist.
+- `explain --target` said that a file sent by `files` was excluded, with mode `0644`. It now says `enviado por files`, with the mode it really gets.
+- The error for a `deployer.json` that does not match the schema came as one long line with `\x0a` in place of the line breaks, in a different order on each run. It now has one problem per line, in a fixed order. When several files of `source` cannot be read, their errors are separated by `; `.
+- `deployer version` showed `dev` when installed with `go install`. It now shows the installed version, so `version --check`, the update notice and the skill version work there too.
+- A `port` written with an exponent or a decimal zero (`22e2`, `22.0`) was ignored and the default port was used. `keep` and `concurrency` written that way, which the schema accepts, were refused with an internal error.
+- `plan` told you to use `push --force-unlock` for an abandoned lock. It is not needed: the next push takes over by itself.
+- `skill <unknown> --json` wrote no JSON object.
+- `validate` without `--target` called a config valid when a `local` target overlapped `source` and one of its variables was not set.
+- On Windows, a `local` target whose destination has a file with a name ending in a dot or a space (`dump.`): `push --mirror` deleted the neighbour without it (`dump`) instead. Writing to or deleting such a name now fails, for that file only; a `path` or `state_dir` written that way makes the whole push fail.
+- `push --mirror` with `state_dir` below a folder that is a link on the destination deleted the link and lost the state. The link is now kept.
+
+### Security
+
+- Names with bytes that are not valid UTF-8 are escaped before reaching the terminal.
+- A hostile server can no longer exhaust memory with an endless lock file (read up to 64 KiB) or with folders that repeat forever (a relative path over 4096 bytes in a listing is an error, and names no file can have, such as an empty one, are skipped).
+- `files` no longer writes through a linked folder on the destination, which could put a secret outside the target's `path`: `plan` and `push` stop with exit 1 and name the folder. If you link such a folder on purpose, point `files` at a real one.
+- The trust summary shows where each `sftp` and `ftp` target it lists goes (user, host, port and path), as written in the config. A target with nothing that needs trust is not listed.
+- On an FTP server that refuses permissions, `push` names each `files` entry left without its mode (`600` by default), instead of only the general warning. A file that is sent again without its mode is no longer recorded with the old one, so the next push tries again.
+- On Windows, a `local` target no longer writes through a junction that takes the place of a source folder: it is now treated like a symlink. The files of that folder are no longer sent, and `plan` and `push` say so in a warning: point the target at the real folder, or delete the link.
+
 ## [0.2.0] - 2026-12-22
 
 Same code as v0.2.0-beta.5. This is what changed since v0.1.0; the beta sections below have the details.
@@ -94,7 +147,7 @@ Fixes two ways a push could empty the destination and still exit 0. Upgrade befo
 
 ## [0.2.0-beta.1] - 2026-12-18
 
-Pre-release: install it as shown in the README, [Beta releases](README.md#beta-releases).
+Pre-release: see [Beta versions](docs/install.md#beta-versions).
 
 ### Added
 
@@ -104,7 +157,7 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - `--json`: `plan.files`, `plan.hooks` and `result.hooks` (always a list). Output of hook commands keeps the last 64 KiB, with expanded `${VAR}` values replaced by `***`.
 - `deploys.log` lines carry `hooks` and `hooks_ok`; `ok` also requires `hooks_ok`.
 - Example config `docs/examples/node-hooks.json`, and a rule in the agent guide: read `plan.hooks` before `push`, never add hooks or `files` unasked.
-- `deployer trust [-c file] [--json]`: records trust in the current `deployer.json`. `plan` and `push` ask `Confiar neste deployer.json? [s/N]` first when the config is sensitive (hooks, `files`, `${VAR}` in `source` or target fields, `password_env`, `source` outside the config folder, or any `local` target); without a terminal or with `--json` they fail with exit 2. Trust is stored per path with the sha256 of the file in `trust.json` in the state folder. Every `local` target asks for trust once. See `docs/design-trust.md`.
+- `deployer trust [-c file] [--json]`: records trust in the current `deployer.json`. `plan` and `push` ask `Confiar neste deployer.json? [s/N]` first when the config is sensitive (hooks, `files`, `${VAR}` in `source` or target fields, `password_env`, `source` outside the config folder, or any `local` target); without a terminal or with `--json` they fail with exit 2. Trust is stored per path with the sha256 of the file in `trust.json` in the state folder. Every `local` target asks for trust once. See `docs/design/trust.md`.
 
 ### Changed
 
@@ -137,6 +190,7 @@ Pre-release: install it as shown in the README, [Beta releases](README.md#beta-r
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.3.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.1
 [0.2.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0
 [0.2.0-beta.5]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.5
 [0.2.0-beta.4]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0-beta.4

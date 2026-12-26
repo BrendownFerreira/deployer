@@ -1,11 +1,24 @@
 package transport
 
-import "testing"
+import (
+	"io/fs"
+	"testing"
+)
 
 func TestUnixModeRoundTrip(t *testing.T) {
 	for _, u := range []uint32{0, 0o644, 0o755, 0o2775, 0o1777, 0o4755, 0o7777} {
 		if got := UnixMode(FileMode(u)); got != u {
 			t.Fatalf("%o -> %o", u, got)
+		}
+	}
+}
+
+func TestIsSpecial(t *testing.T) {
+	for m, want := range map[fs.FileMode]bool{
+		0o644: false, fs.ModeDir | 0o755: false, fs.ModeSymlink | 0o777: false, fs.ModeNamedPipe | 0o644: true,
+	} {
+		if got := IsSpecial(m); got != want {
+			t.Errorf("IsSpecial(%v) = %v, quer %v", m, got, want)
 		}
 	}
 }

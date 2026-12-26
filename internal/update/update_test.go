@@ -216,7 +216,7 @@ func TestCheckIgnoresCacheAndCI(t *testing.T) {
 	if n := s.hits.Load(); n != 2 {
 		t.Fatalf("requisições: %d", n)
 	}
-	if got, err := c.Check(context.Background(), "dev"); err == nil || got != nil {
-		t.Fatalf("versão dev não é comparável: %+v %v", got, err)
+	if got, err := c.Check(context.Background(), "dev"); err != nil || got == nil || got.Current != "dev" || got.Latest != "1.4.0" {
+		t.Fatalf("sem versão para comparar, mostra a última release: %+v %v", got, err)
 	}
 }

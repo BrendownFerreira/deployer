@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -180,5 +182,85 @@ func TestFirstMirrorKeepsStateBehindLink(t *testing.T) {
 	code, out, errs := run(t, false, "push", "local", "--mirror", "--yes", "--json", "-c", f.cfg)
 	if del := planList(t, jsonOf(t, out), "delete"); code != 0 || len(del) != 0 {
 		t.Fatalf("código %d, delete %v %s", code, del, errs)
+	}
+}
+
+// Uma pasta da origem que é um link no destino não recebe nada: sem o aviso, o push sairia com 0 e o destino velho.
+func TestLinkedDestFolderIsWarned(t *testing.T) {
+	const msg = "é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)"
+	for name, state := range map[string]string{"estado fora": "", "estado abaixo do link": "/sub/estado"} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, func(_, tg map[string]any) {
+				if state != "" {
+					tg["state_dir"] = tg["path"].(string) + state
+				}
+			})
+			write(t, filepath.Join(f.src, "sub", "x", "keep.txt"), "v1")
+			write(t, filepath.Join(f.src, "outra", "y.txt"), "v1")
+			real := filepath.Join(t.TempDir(), "real")
+			if err := os.MkdirAll(real, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(f.dst, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			linkDir(t, real, filepath.Join(filepath.FromSlash(f.dst), "sub"))
+			for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--yes"}, {"push", "local", "--yes"}} { // o último não tem o que enviar
+				if code, _, errs := run(t, false, append(args, "-c", f.cfg)...); code != 0 || strings.Count(errs, "aviso: sub: "+msg) != 1 || strings.Count(errs, msg) != 1 {
+					t.Errorf("%q: código %d, stderr: %s", args, code, errs)
+				}
+				code, out, _ := run(t, false, append(args, "--json", "-c", f.cfg)...)
+				if w := fmt.Sprint(jsonOf(t, out)["warnings"]); code != 0 || strings.Count(w, "sub: "+msg) != 1 {
+					t.Errorf("%q --json: código %d, warnings: %s", args, code, w)
+				}
+				if d := planList(t, jsonOf(t, out), "drift"); !slices.Equal(d, []string{"sub"}) {
+					t.Errorf("%q --json: drift %q", args, d)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(real, "x")); !os.IsNotExist(err) {
+				t.Errorf("gravou através do link: %v", err)
+			}
+		})
+	}
+}
+
+// A lista de divergências diz "serão sobrescritos": a pasta barrada por um link não entra nela, e o arquivo
+// trocado por um link entra, sem o aviso de que nada abaixo dele será enviado.
+func TestLinkedDestInTextPlan(t *testing.T) {
+	f := setup(t, nil)
+	write(t, filepath.Join(f.src, "sub", "x.txt"), "v1")
+	if err := os.MkdirAll(f.dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"sub", "a.txt"} {
+		linkDir(t, t.TempDir(), filepath.Join(filepath.FromSlash(f.dst), n))
+	}
+	code, out, errs := run(t, false, "plan", "local", "-c", f.cfg)
+	if code != 0 || strings.Count(errs, "nada abaixo") != 1 || !strings.Contains(errs, "aviso: sub: ") {
+		t.Errorf("código %d, stderr: %s", code, errs)
+	}
+	wantAll(t, out, "divergências 1, estrangeiros 1,", "Divergências (alterados no destino, serão sobrescritos) (1):\n  ! a.txt\n",
+		"use --mirror para apagar) (1):\n  ? sub\n")
+}
+
+// A pasta barrada pelo link existe também na origem: com --mirror ela ia para Delete, e o estado sumia do caminho.
+func TestMirrorKeepsSourceFolderLinkAboveState(t *testing.T) {
+	f := setup(t, func(_, tg map[string]any) { tg["state_dir"] = tg["path"].(string) + "/sub/st" })
+	write(t, filepath.Join(f.src, "sub", "k.txt"), "k")
+	if err := os.MkdirAll(f.dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.dst, "sub")
+	linkDir(t, t.TempDir(), link)
+	for _, args := range [][]string{{"push", "local", "--yes"}, {"push", "local", "--mirror", "--yes"}} {
+		if code, out, errs := run(t, false, append(args, "-c", f.cfg)...); code != 0 {
+			t.Fatalf("%v: código %d %s %s", args, code, out, errs)
+		}
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("o link acima do estado sumiu: %v", err)
+	}
+	if code, out, _ := run(t, false, "plan", "local", "-c", f.cfg); code != 0 || strings.Contains(out, "primeiro deploy") {
+		t.Fatalf("o estado se perdeu: código %d %s", code, out)
 	}
 }

@@ -1,4 +1,4 @@
-// Package cli liga os pacotes do deployer aos comandos init, validate, plan, push, explain e version (design §7.1).
+// Package cli liga os pacotes do deployer aos comandos init, validate, plan, push, pull, explain e version (design §7.1).
 package cli
 
 import (
@@ -69,27 +69,10 @@ type app struct {
 	secrets  []string // valores que nunca podem aparecer na saída
 }
 
-const usage = `uso: deployer <comando> [opções]
-
-comandos:
-  init                 cria um deployer.json de exemplo (--force sobrescreve)
-  validate             valida o deployer.json
-  plan <alvo>          mostra o que seria enviado e apagado, sem alterar nada
-  push <alvo>          aplica o plano (--yes --mirror --accept-new-host --dry-run --force-unlock --no-hooks --allow-empty --force-delete)
-  trust                confia no deployer.json (hooks, files, ${VAR}); plan e push pedem isso
-  explain <caminho>    mostra exclusão e permissão final de um caminho (--target nome)
-  version              mostra a versão (--check consulta a última release)
-  skill install        instala a skill para agentes (--dir <raiz> ou --project)
-  skill show           imprime a skill
-
-opções globais: -c/--config <arquivo> (padrão deployer.json), --json, -v/--verbose
-códigos de saída: 0 ok, 1 erro, 2 configuração ou uso, 3 alvo em uso
-`
-
 func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
 	a := &app{in: stdin, out: stdout, err: stderr, env: env.withDefaults()}
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		printHelp(stderr)
 		return 2
 	}
 	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -113,21 +96,23 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 		return a.cmdRun(ctx, "plan", rest)
 	case "push":
 		return a.cmdRun(ctx, "push", rest)
+	case "pull":
+		return a.cmdRun(ctx, "pull", rest)
 	case "trust":
 		return a.cmdTrust(rest)
 	case "explain":
 		return a.cmdExplain(rest)
-	case "version":
+	case "version", "--version", "-version", "-v": // -v só é --verbose depois de um comando
 		return a.cmdVersion(ctx, rest)
 	case "skill":
 		return a.cmdSkill(rest)
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
-		return 0
+		return a.cmdHelp(rest)
 	}
-	fmt.Fprintf(stderr, "comando desconhecido %q\n%s", args[0], usage)
-	a.usageJSON(args, "comando desconhecido: "+args[0])
-	return 2
+	if strings.HasPrefix(args[0], "-") {
+		return a.unknownCommand(append([]string{""}, args...), "opção desconhecida: "+args[0]+" (as opções vêm depois do comando)")
+	}
+	return a.unknownCommand(args, "comando desconhecido: "+args[0])
 }
 
 // global são as flags aceitas por todos os subcomandos.
@@ -138,7 +123,7 @@ type global struct {
 
 func (g *global) bind(fs *flag.FlagSet) {
 	for _, n := range []string{"c", "config"} {
-		fs.StringVar(&g.config, n, "deployer.json", "arquivo de configuração")
+		fs.StringVar(&g.config, n, "deployer.json", "`arquivo` de configuração")
 	}
 	fs.BoolVar(&g.json, "json", false, "saída em JSON")
 	for _, n := range []string{"v", "verbose"} {
@@ -154,7 +139,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	},
 	"validate": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
-		fs.StringVar(&o.tname, "target", "", "alvo cujas variáveis de ambiente precisam existir")
+		fs.StringVar(&o.tname, "target", "", "`alvo` cujas variáveis de ambiente do push precisam existir")
 	},
 	"plan": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"push": func(fs *flag.FlagSet, o *opts) {
@@ -168,17 +153,25 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		fs.BoolVar(&o.allowEmpty, "allow-empty", false, "aceita uma origem sem arquivos, que apaga tudo no destino")
 		fs.BoolVar(&o.forceDelete, "force-delete", false, "apaga os antigos mesmo se algum envio falhar")
 	},
+	"pull": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		fs.BoolVar(&o.yes, "yes", false, "não pergunta antes de baixar")
+		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
+		fs.BoolVar(&o.all, "all", false, "ignora latest e traz todos os arquivos")
+		fs.BoolVar(&o.force, "force", false, "sobrescreve conflitos e arquivos diferentes daqui; exige a origem escrita")
+		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
+	},
 	"trust": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
 	"explain": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
-		fs.StringVar(&o.tname, "target", "", "alvo cujas regras somam às da raiz")
+		fs.StringVar(&o.tname, "target", "", "`alvo` cujas regras somam às da raiz")
 	},
 	"version": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		fs.BoolVar(&o.check, "check", false, "consulta a última release")
 	},
 	"skill install": func(fs *flag.FlagSet, o *opts) {
-		fs.StringVar(&o.dir, "dir", "", "raiz de skills onde gravar (padrão: a do usuário)")
+		fs.StringVar(&o.dir, "dir", "", "`raiz` de skills onde gravar; sem ela, a do usuário")
 		fs.BoolVar(&o.project, "project", false, "grava na pasta de skills do projeto atual")
 	},
 	"skill show": func(*flag.FlagSet, *opts) {},
@@ -208,7 +201,7 @@ func Commands() map[string][]string {
 
 func (a *app) newFlagSet(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(a.err)
+	fs.SetOutput(io.Discard) // parseCmd escreve o erro e o help
 	return fs
 }
 
@@ -228,17 +221,27 @@ func parse(fs *flag.FlagSet, args []string) (pos []string, err error) {
 }
 
 // parseCmd devolve (posicionais, código, continuar). Flag inválida é uso incorreto (2); -h não é erro.
+// wantPos negativo quer dizer "ao menos -wantPos".
 func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, int, bool) {
 	pos, err := parse(fs, args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
-		return nil, 0, false
+		return nil, a.cmdHelp(strings.Fields(fs.Name())), false
 	case err != nil:
-		a.usageJSON(append([]string{fs.Name()}, args...), err.Error())
+		msg := flagMsg(err)
+		fmt.Fprintf(a.err, "erro: %s\nveja: deployer %s --help\n", esc(msg), fs.Name())
+		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false
-	case len(pos) != wantPos:
-		msg := fmt.Sprintf("%s espera %d argumento(s), recebeu %d", fs.Name(), wantPos, len(pos))
-		fmt.Fprintln(a.err, msg)
+	case wantPos >= 0 && len(pos) != wantPos, len(pos) < -wantPos:
+		want := fmt.Sprint(wantPos)
+		if wantPos < 0 {
+			want = fmt.Sprintf("ao menos %d", -wantPos)
+		}
+		msg := fmt.Sprintf("%s espera %s argumento(s), recebeu %d", fs.Name(), want, len(pos))
+		if c, ok := findCommand(fs.Name()); ok {
+			msg += "; uso: " + c.usage()
+		}
+		fmt.Fprintln(a.err, "erro: "+msg)
 		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false
 	}

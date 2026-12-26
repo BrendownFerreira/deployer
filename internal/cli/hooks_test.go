@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/transport/local"
 )
@@ -21,7 +22,8 @@ type fakeRunner struct {
 	transport.Transport
 	dst      string
 	cmds     []string
-	codes    map[string]int // por trecho do comando
+	codes    map[string]int    // por trecho do comando
+	on       map[string]func() // idem: roda antes de devolver o código
 	echo     bool
 	exists   map[string]bool // a.txt existia no destino quando o comando rodou
 	dstDir   map[string]bool // a pasta do destino existia quando o comando rodou
@@ -46,6 +48,11 @@ func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (in
 	f.dstDir[cmd] = err == nil && fi.IsDir()
 	if f.echo {
 		io.WriteString(stdout, "recebi: "+cmd+"\n")
+	}
+	for k, do := range f.on {
+		if strings.Contains(cmd, k) {
+			do()
+		}
 	}
 	for k, c := range f.codes {
 		if strings.Contains(cmd, k) {
@@ -298,6 +305,59 @@ func TestPushJSONHooksIsEmptyList(t *testing.T) {
 	}
 	if h, ok := jsonOf(t, out)["result"].(map[string]any)["hooks"].([]any); !ok || len(h) != 0 {
 		t.Fatalf("result.hooks = %v", jsonOf(t, out)["result"])
+	}
+}
+
+func TestPushJSONKeepsUploadedWithHooks(t *testing.T) {
+	f, _, env := hooksFx(t, map[string]any{"remote": map[string]any{"after": []string{"ra"}}})
+	code, out, errs := runHk(t, env, "push", "local", "--yes", "--json", "-c", f.cfg)
+	res := pullResult(t, out)
+	if up, hs := res["uploaded"].([]any), res["hooks"].([]any); code != 0 || !slices.Contains(up, any("a.txt")) || len(hs) != 1 || hs[0].(map[string]any)["command"] != "ra" {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+}
+
+func TestPushJSONBeforeFailureHasNoPlan(t *testing.T) {
+	f, _, env := hooksFx(t, map[string]any{"local": map[string]any{"before": []string{"exit 3"}}})
+	code, out, errs := runHk(t, env, "push", "local", "--yes", "--json", "-c", f.cfg)
+	m := jsonOf(t, out)
+	if p, has := m["plan"]; code != 1 || p != nil || !has {
+		t.Fatalf("código %d\n%s\n%s", code, out, errs)
+	}
+	res := pullResult(t, out)
+	if hs := res["hooks"].([]any); len(hs) != 1 || hs[0].(map[string]any)["exit_code"] != float64(3) || len(res["uploaded"].([]any)) != 0 {
+		t.Fatalf("result: %v", res)
+	}
+}
+
+// writes é um hook que só escreve s.
+func writes(s string) hooks.Exec {
+	return func(_ context.Context, _ string, stdout, _ io.Writer) (int, error) {
+		_, err := io.WriteString(stdout, s)
+		return 0, err
+	}
+}
+
+func TestRunHooksTextWithoutFinalNewline(t *testing.T) {
+	var errb bytes.Buffer
+	a := &app{err: &errb, secrets: []string{"s3cr3t"}}
+	if _, err := a.runHooks(context.Background(), writes("um\nfim s3cr3t"), false, "local", "after", []string{"x"}, []string{"x"}); err != nil || !strings.HasSuffix(errb.String(), "um\nfim ***\n") {
+		t.Fatalf("%v, %q", err, errb.String())
+	}
+}
+
+// O Output guarda só os últimos 64 KiB: o segredo cortado ao meio no começo deles não seria mascarado.
+func TestRunHooksDropsSecretCutInHalf(t *testing.T) {
+	const sec = "SEGREDO-LONGO-xq7"
+	a := &app{err: io.Discard, secrets: []string{sec}}
+	rest := "\n" + strings.Repeat("y", 64<<10-len(sec)) + "fim"
+	cut := len(sec+rest) - 64<<10 // quantos bytes do segredo ficam de fora
+	res, err := a.runHooks(context.Background(), writes(sec+rest), true, "local", "after", []string{"x"}, []string{"x"})
+	if err != nil || len(res) != 1 || cut <= 0 || cut >= len(sec) {
+		t.Fatalf("%v, %d resultados, corte em %d", err, len(res), cut)
+	}
+	if got := res[0].Output; strings.Contains(got, sec[cut:]) || !strings.HasSuffix(got, "yfim") {
+		t.Fatalf("%d bytes, começo %q", len(got), got[:min(40, len(got))])
 	}
 }
 

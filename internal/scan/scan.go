@@ -18,6 +18,7 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/match"
 	"github.com/BrendownFerreira/deployer/internal/perm"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/zeebo/xxh3"
 )
 
@@ -32,7 +33,9 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 	var res Result
 	seen := map[string]string{} // minúsculo -> nome original
 	// uma origem que não dá para listar não pode parecer vazia: o plano apagaria tudo no destino
-	if fi, err := os.Stat(src); err != nil {
+	if fi, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return res, fmt.Errorf("a pasta de source não existe (se ela vem de um build, rode-o antes): %s", src)
+	} else if err != nil {
 		return res, err
 	} else if !fi.IsDir() {
 		return res, errors.New("a origem (source) não é uma pasta")
@@ -53,6 +56,9 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if !d.IsDir() && transport.IsTemp(rel) { // sobra de um pull interrompido
+			return nil
+		}
 		if m.Excluded(rel, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -118,8 +124,10 @@ func Scan(ctx context.Context, src string, m *match.Matcher, r *perm.Resolver, c
 				e := &res.Entries[i]
 				h, err := HashFile(filepath.Join(src, filepath.FromSlash(e.Path)))
 				mu.Lock()
-				if err != nil {
-					hashErr = errors.Join(hashErr, err)
+				if err != nil && hashErr != nil {
+					hashErr = fmt.Errorf("%w; %w", hashErr, err)
+				} else if err != nil {
+					hashErr = err
 				} else {
 					e.Hash = h
 					next[e.Path] = cacheEntry{e.Size, e.MTime.UnixNano(), h}

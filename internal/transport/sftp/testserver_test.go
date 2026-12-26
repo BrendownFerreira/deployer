@@ -27,6 +27,8 @@ type srvOpts struct {
 	ecdsa     bool                                   // oferece também uma chave de host ECDSA, que o cliente prefere à ed25519
 	ecdsaOnly bool                                   // só chave de host ECDSA
 	onCmd     func(r *psftp.Request) error           // observa pedidos de alteração (InMem); erro aborta o pedido
+	big       *bigFile                               // serve este arquivo sintético em /big (só leitura)
+	list      psftp.FileLister                       // responde às listagens no lugar do InMem
 	noRDWR    bool                                   // recusa abrir para ler e gravar ao mesmo tempo (InMem)
 	onAuth    func()                                 // chamado a cada tentativa de senha
 	onExec    func(cmd string, stdout io.Writer) int // pedidos "exec"; devolve o exit-status
@@ -114,6 +116,12 @@ func startServer(t *testing.T, o srvOpts) *testServer {
 	handlers := psftp.InMemHandler()
 	if o.onCmd != nil {
 		handlers.FileCmd = hookCmd{handlers.FileCmd, o.onCmd}
+	}
+	if o.big != nil {
+		handlers.FileGet, handlers.FileList = o.big, o.big
+	}
+	if o.list != nil {
+		handlers.FileList = o.list
 	}
 	if o.noRDWR {
 		handlers.FilePut = writeOnly{handlers.FilePut}

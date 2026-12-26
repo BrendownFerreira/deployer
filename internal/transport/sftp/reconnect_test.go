@@ -23,6 +23,7 @@ type proxy struct {
 	port   int
 	dials  atomic.Int32
 	delay  atomic.Int64 // atraso de cada sentido
+	lag    atomic.Int64 // latência de cada sentido, sem limitar a banda
 	mu     sync.Mutex
 	conns  []net.Conn
 	frozen []*atomic.Bool
@@ -52,16 +53,28 @@ func newProxy(t *testing.T, to string) *proxy {
 			p.conns, p.frozen = append(p.conns, c, s), append(p.frozen, fz)
 			p.mu.Unlock()
 			pipe := func(dst, src net.Conn) {
-				b := make([]byte, 32<<10)
+				type packet struct {
+					b  []byte
+					at time.Time
+				}
+				q := make(chan packet, 1<<14)
+				defer close(q)
+				go func() {
+					defer dst.Close()
+					for k := range q {
+						time.Sleep(time.Until(k.at))
+						dst.Write(k.b)
+					}
+				}()
 				for {
+					b := make([]byte, 32<<10)
 					n, err := src.Read(b)
 					if err != nil {
-						dst.Close()
 						return
 					}
 					time.Sleep(time.Duration(p.delay.Load()))
 					if !fz.Load() { // congelada: engole tudo sem fechar
-						dst.Write(b[:n])
+						q <- packet{b[:n], time.Now().Add(time.Duration(p.lag.Load()))}
 					}
 				}
 			}
@@ -111,6 +124,9 @@ func viaProxy(t *testing.T, o srvOpts, adjust func(*Options)) (transport.Transpo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tr.Close() })
+	if o.big != nil { // servidor só de leitura
+		return tr, px
+	}
 	if err := tr.Mkdir(bg, "/w"); err != nil {
 		t.Fatal(err)
 	}

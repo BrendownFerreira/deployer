@@ -5,18 +5,18 @@
     "prod": {
       "type": "sftp",
       "host": "${DEPLOY_SSH_HOST}",
-      "user": "root",
-      "path": "/opt/friend-cine",
+      "user": "deploy",
+      "path": "/opt/my-app",
       "exclude": ["data/", "node_modules/", ".env"],
-      "files": { ".env": "${SECRETS_DIR}/friend-cine.prod.env" },
+      "files": { ".env": "${SECRETS_DIR}/my-app.prod.env" },
       "hooks": {
         "local": { "before": ["npm run build"] },
         "remote": {
-          "before": ["sh scripts/copiar-banco.sh"],
+          "before": ["[ ! -f scripts/backup-db.sh ] || sh scripts/backup-db.sh"],
           "after": [
             "npm ci --omit=dev",
-            "rc-service friend-cine restart",
-            "sh scripts/esperar-saude.sh"
+            "sudo -n systemctl restart my-app",
+            "sh scripts/wait-healthy.sh"
           ]
         }
       }

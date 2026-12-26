@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -41,6 +43,8 @@ func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string)
 		{"ChmodWhenSupported", chmodWhenSupported},
 		{"CreateIsExclusive", createIsExclusive},
 		{"RewriteInPlace", rewriteInPlace},
+		{"FetchCopiesListedBytes", fetchCopiesListedBytes},
+		{"FollowFindsFileAndDir", followFindsFileAndDir},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -294,5 +298,53 @@ func rewriteInPlace(t *testing.T, tr transport.Transport, root string) {
 		if got = get(t, tr, p); got != "zz" {
 			t.Fatalf("gravou por cima do arquivo novo: %q", got)
 		}
+	}
+}
+
+func fetchCopiesListedBytes(t *testing.T, tr transport.Transport, root string) {
+	p := transport.Join(root, "x")
+	put(t, tr, p, "0123456789")
+	want := list(t, tr, root, nil)["x"]
+	f, err := os.Create(filepath.Join(t.TempDir(), "d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fetch := func(size int64) (string, bool, error) {
+		t.Helper()
+		f.WriteString("resto de uma tentativa anterior, mais longo que o arquivo")
+		w := want
+		w.Size = size
+		grew, err := tr.Fetch(ctx, p, w, f)
+		b, rerr := os.ReadFile(f.Name())
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		return string(b), grew, err
+	}
+	if got, grew, err := fetch(10); got != "0123456789" || grew || err != nil {
+		t.Fatalf("Fetch = %q, %v, %v", got, grew, err)
+	}
+	if got, grew, err := fetch(4); got != "0123" || !grew || err != nil { // cresceu depois da listagem
+		t.Fatalf("listado com 4: %q, %v, %v", got, grew, err)
+	}
+	if _, _, err := fetch(20); !errors.Is(err, transport.ErrChanged) { // encolheu
+		t.Fatalf("listado com 20: %v, quero ErrChanged", err)
+	}
+	if _, err := tr.Fetch(ctx, transport.Join(root, "nada"), want, f); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("arquivo ausente: %v, quero ErrNotExist", err)
+	}
+}
+
+func followFindsFileAndDir(t *testing.T, tr transport.Transport, root string) {
+	seedTree(t, tr, root)
+	if i, err := tr.Follow(ctx, transport.Join(root, "d/b")); err != nil || i.Dir || i.Size != 1 {
+		t.Fatalf("d/b = %+v, %v", i, err)
+	}
+	if i, err := tr.Follow(ctx, transport.Join(root, "d")); err != nil || !i.Dir {
+		t.Fatalf("d = %+v, %v", i, err)
+	}
+	if _, err := tr.Follow(ctx, transport.Join(root, "nada")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ausente: %v", err)
 	}
 }

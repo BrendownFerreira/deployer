@@ -46,7 +46,7 @@ func TestModeKeepsSpecialBits(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	tr := New(1)
-	// sticky em arquivo comum é recusado no macOS/BSD: fica no teste de pasta
+	// sticky em arquivo comum é recusado em alguns sistemas: fica no teste de pasta
 	for _, m := range []uint32{0o2775, 0o4755} {
 		p := filepath.ToSlash(filepath.Join(dir, "f"))
 		if err := tr.Write(ctx, p, strings.NewReader("x"), m); err != nil {

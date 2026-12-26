@@ -5,11 +5,19 @@
     ".git/",
     "node_modules/",
     ".env",
+    ".env.*",
+    "auth.json",
     "storage/logs/*",
     "storage/framework/cache/*",
     "storage/framework/sessions/*",
     "storage/framework/views/*",
-    "public/storage"
+    "public/storage",
+    "public/hot",
+    "storage/app/private/*",
+    "storage/app/public/*",
+    "storage/*.key",
+    "bootstrap/cache/*.php",
+    "database/*.sqlite*"
   ],
   "targets": {
     "prod": {
@@ -21,13 +29,13 @@
       "key": "~/.ssh/deploy_ed25519",
       "passphrase_env": "DEPLOY_KEY_PASS"
     },
-    "hostinger": {
+    "shared-hosting": {
       "type": "ftp",
       "host": "ftp.example.com",
       "user": "u123",
-      "password_env": "HOSTINGER_FTP_PASS",
+      "password_env": "SHARED_FTP_PASS",
       "tls": "explicit",
-      "path": "/public_html"
+      "path": "/my-app"
     },
     "nas": {
       "type": "local",

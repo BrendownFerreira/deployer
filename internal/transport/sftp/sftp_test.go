@@ -665,3 +665,82 @@ func TestRemoteCdQuotesPath(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A trava de um servidor que não termina o arquivo não pode ir inteira para a memória, e pastas que se
+// repetem sem fim não podem crescer a listagem para sempre.
+func TestHostileServerLimits(t *testing.T) {
+	s := startServer(t, srvOpts{password: "pw"})
+	op, _ := env(t, s, map[string]string{"PW": "pw"})
+	tg := target(s)
+	tg.PasswordEnv = "PW"
+	tr, err := Dial(bg, tg, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.Mkdir(bg, "/w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Write(bg, "/w/lock", strings.NewReader(strings.Repeat("x", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := tr.(transport.HeadReader).ReadHead(bg, "/w/lock", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(rc); len(b) != 10 {
+		t.Errorf("ReadHead: %d bytes", len(b))
+	}
+	dir := "/w"
+	for range 17 {
+		dir += "/" + strings.Repeat("d", 250)
+	}
+	if err := tr.Mkdir(bg, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.List(bg, "/w", nil); err == nil || !strings.Contains(err.Error(), "4096 bytes") {
+		t.Errorf("listagem funda: %v", err)
+	}
+}
+
+type entry struct {
+	bigInfo
+	name string
+	mode os.FileMode
+}
+
+func (e entry) Name() string      { return e.name }
+func (e entry) Mode() os.FileMode { return e.mode }
+func (e entry) IsDir() bool       { return e.mode.IsDir() }
+
+// sameDir responde com as mesmas entradas a qualquer pasta.
+type sameDir []os.FileInfo
+
+func (d sameDir) Filelist(*psftp.Request) (psftp.ListerAt, error) { return d, nil }
+
+func (d sameDir) ListAt(o []os.FileInfo, off int64) (int, error) {
+	if off >= int64(len(d)) {
+		return 0, io.EOF
+	}
+	return copy(o, d[off:]), nil
+}
+
+// Pasta cujo nome não faz o caminho crescer contém ela mesma, e o teto de profundidade nunca chegaria.
+func TestListSkipsNamesThatGoNowhere(t *testing.T) {
+	for _, bad := range []string{"", "x/.", "x/..", "//"} { // a biblioteca já tira "." e "..", e fica só com o fim do resto
+		tr, _ := passwordTransport(t, srvOpts{list: sameDir{entry{name: bad, mode: os.ModeDir | 0o755}, entry{name: "ok", mode: 0o644}, entry{name: `a\b`, mode: 0o644}}})
+		defer tr.Close()
+		ctx, cancel := context.WithCancel(bg)
+		defer cancel()
+		n := 0
+		is, err := tr.List(ctx, "/w", func(string, bool) bool {
+			if n++; n > 100 {
+				cancel()
+			}
+			return false
+		})
+		if err != nil || len(is) != 2 || is[0].Path != "ok" || is[1].Path != `a\b` {
+			t.Errorf("%q: %d entradas em %d consultas, %v", bad, len(is), n, err)
+		}
+	}
+}

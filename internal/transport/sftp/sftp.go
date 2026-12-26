@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -186,7 +187,7 @@ func mapErr(err error) error {
 
 func info(rel string, fi fs.FileInfo) transport.Info {
 	return transport.Info{
-		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0,
+		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0, Special: transport.IsSpecial(fi.Mode()),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 		Mode: transport.UnixMode(fi.Mode()), HasMode: true,
 	}
@@ -219,9 +220,15 @@ func (l *link) walk(ctx context.Context, dir, rel string, prune func(string, boo
 		return mapErr(err)
 	}
 	for _, fi := range entries {
+		if transport.NoEntry(fi.Name()) {
+			continue
+		}
 		r := path.Join(rel, fi.Name())
 		if prune != nil && prune(r, fi.IsDir()) {
 			continue
+		}
+		if err := transport.TooDeep(r); err != nil {
+			return err
 		}
 		*out = append(*out, info(r, fi))
 		if fi.IsDir() {
@@ -245,9 +252,79 @@ func (s *client) Stat(ctx context.Context, p string) (transport.Info, error) {
 	return info(p, fi), nil
 }
 
+func (s *client) Follow(ctx context.Context, p string) (transport.Info, error) {
+	var fi fs.FileInfo
+	err := s.do(ctx, func(l *link) (err error) {
+		fi, err = l.c.Stat(p)
+		return err
+	})
+	if err != nil {
+		return transport.Info{}, mapErr(err)
+	}
+	return info(p, fi), nil
+}
+
+func (s *client) Fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew bool, err error) {
+	err = s.do(ctx, func(l *link) (err error) {
+		grew, err = l.fetch(ctx, p, want, dst)
+		return err
+	})
+	if ctx.Err() != nil {
+		err = ctx.Err() // o motivo, não o "connection lost" que o cancelamento provocou
+	}
+	return grew, err
+}
+
+// blocks percebe o servidor que devolve blocos menores que o pedido: o WriteTo pula o resto de cada um, sem
+// erro. Só o último bloco pode ser curto, e depois do tamanho listado (want) nada mais conta: o arquivo pode
+// ter crescido entre dois pedidos. No modo sequencial (arquivo de um bloco só) a posição do arquivo
+// acompanha o que chegou.
+type blocks struct {
+	w          io.Writer
+	want, seen int64
+	short, gap bool
+}
+
+func (b *blocks) Write(p []byte) (int, error) {
+	b.gap = b.gap || b.short
+	b.seen += int64(len(p))
+	b.short = len(p) < 32<<10 && b.seen < b.want // 32 KB é o tamanho de bloco padrão do pkg/sftp
+	return b.w.Write(p)
+}
+
+func (l *link) fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (bool, error) {
+	stop := context.AfterFunc(ctx, func() { l.ssh.Close() }) // só fechar a conexão solta um pedido sem resposta
+	defer stop()
+	w, err := transport.NewCapped(ctx, dst, want.Size)
+	if err != nil {
+		return false, err
+	}
+	f, err := l.c.Open(p)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	defer f.Close()
+	b := &blocks{w: w, want: want.Size}
+	_, err = f.WriteTo(b) // vários blocos de uma vez
+	if pos, serr := f.Seek(0, io.SeekCurrent); serr == nil && b.gap && pos != b.seen {
+		return false, errors.New("o servidor SFTP devolve menos bytes que o pedido por bloco; esta leitura não é atendida")
+	}
+	return w.Settle(want, err, func() (transport.Info, error) {
+		fi, err := l.c.Stat(p) // segue o link: a origem pode ser um link para o arquivo
+		if err != nil {
+			return transport.Info{}, mapErr(err)
+		}
+		return info(p, fi), nil
+	})
+}
+
 // Read traz o arquivo inteiro para a memória (só o estado do deployer passa por aqui), para poder
 // recomeçar se a conexão cair no meio. O Stat final prova que ela não caiu (ver List).
 func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
+	return s.ReadHead(ctx, p, math.MaxInt64)
+}
+
+func (s *client) ReadHead(ctx context.Context, p string, max int64) (io.ReadCloser, error) {
 	var b []byte
 	err := s.do(ctx, func(l *link) error {
 		f, err := l.c.Open(p)
@@ -255,7 +332,7 @@ func (s *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 			return err
 		}
 		defer f.Close()
-		if b, err = io.ReadAll(ctxReader{ctx, f}); err != nil {
+		if b, err = io.ReadAll(io.LimitReader(ctxReader{ctx, f}, max)); err != nil {
 			return err
 		}
 		_, err = f.Stat()

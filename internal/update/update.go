@@ -95,13 +95,14 @@ func (c *Checker) Start(ctx context.Context, current string) <-chan *Info {
 }
 
 // Check consulta na hora, sem olhar nem gravar o cache e sem as regras de pular. nil, nil = atualizado.
+// Um binário sem versão (dev) não se compara: recebe sempre a última release.
 func (c *Checker) Check(ctx context.Context, current string) (*Info, error) {
-	if !semver.IsValid("v" + current) {
-		return nil, fmt.Errorf("versão %q não é comparável", current)
-	}
 	latest, url, err := c.fetch(ctx, current)
 	if err != nil {
 		return nil, err
+	}
+	if !semver.IsValid("v" + current) {
+		return &Info{Current: current, Latest: latest, URL: url}, nil
 	}
 	return compare(current, latest, url), nil
 }

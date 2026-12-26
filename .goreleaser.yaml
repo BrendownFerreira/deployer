@@ -5,13 +5,14 @@ before:
   hooks:
     # SKILL.md do release com a versão no frontmatter (o do repositório diz "dev"); build/ fica fora do dist
     - sh -c 'mkdir -p build && go run -ldflags "-X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{ .Version }}" ./cmd/deployer skill show > build/SKILL.md'
+    - sh -c 'sh .github/third-party-notices.sh > build/THIRD_PARTY_NOTICES.txt'
 
 builds:
   - main: ./cmd/deployer
     binary: deployer
     env:
       - CGO_ENABLED=0
-    goos: [windows, linux, darwin]
+    goos: [windows, linux]
     goarch: [amd64, arm64]
     ldflags:
       - -s -w -X github.com/BrendownFerreira/deployer/internal/buildinfo.Version={{.Version}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Commit={{.ShortCommit}} -X github.com/BrendownFerreira/deployer/internal/buildinfo.Date={{.Date}}
@@ -22,6 +23,8 @@ archives:
     files:
       - README.md
       - LICENSE
+      - src: build/THIRD_PARTY_NOTICES.txt
+        strip_parent: true
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -39,6 +42,5 @@ release:
 changelog:
   filters:
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^ci:"
+      - "^(docs|test|ci|chore|refactor)(\\(.+\\))?:"
+      - "^Merge "

@@ -1,4 +1,4 @@
-// Package trust decide se um deployer.json é sensível (hooks, files, ${VAR}, source fora da pasta),
+// Package trust decide se um deployer.json é sensível (hooks, files, pull, ${VAR}, source fora da pasta),
 // calcula seu hash e guarda os hashes confiáveis em trust.json.
 package trust
 
@@ -10,24 +10,35 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/paths"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
 type Var struct{ Field, Name string }
 
+// PullSummary é uma origem do pull: de onde vem, no servidor, e onde é gravada nesta máquina.
+type PullSummary struct {
+	Name, From, To string
+	Hooks          config.Hooks
+}
+
 type TargetSummary struct {
-	Name  string
-	Hooks config.Hooks
-	Files map[string]string
-	Vars  []Var
+	Name   string
+	Server string // para onde o alvo sftp/ftp vai, no texto cru; sozinho não torna o config sensível
+	Hooks  config.Hooks
+	Files  map[string]string
+	Pull   []PullSummary // em ordem de nome
+	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
 	LocalPath string
@@ -80,6 +91,21 @@ func walk(path string, v any, out *[]Var) error {
 	return nil
 }
 
+// pullFrom é a origem do pull, só para exibir. Com ${VAR} no path cru não limpa "..": apagaria a variável.
+func pullFrom(local bool, root, p string) string {
+	raw := strings.Contains(root, "${")
+	switch {
+	case !local && !raw:
+		return transport.Join(root, p)
+	case !local:
+		return strings.TrimSuffix(root, "/") + "/" + p
+	case !raw:
+		return filepath.Join(root, p)
+	}
+	sep := string(filepath.Separator)
+	return strings.TrimSuffix(filepath.FromSlash(root), sep) + sep + filepath.FromSlash(p)
+}
+
 // Assess resume o que o config tem de sensível. Hooks vêm crus de cfg; Files e Vars, dos bytes.
 func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	var raw map[string]any
@@ -94,7 +120,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	source, out := paths.Resolve(cfg.Dir, cfg.Source)
 	if !out {
 		dir, derr := filepath.EvalSymlinks(cfg.Dir)
-		src, err := filepath.EvalSymlinks(source)
+		src, err := filepath.EvalSymlinks(existing(source))
 		out = derr != nil || err != nil || outside(dir, src)
 	}
 	if out {
@@ -117,6 +143,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
 			g.Vars = append(g.Vars, Var{"password_env", r})
 		}
+		if t.Type != "local" {
+			g.Server = server(fields)
+		}
 		if t.Type == "local" {
 			g.LocalPath = t.Path
 			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
@@ -138,6 +167,17 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				g.Files = map[string]string{}
 			}
 			g.Files[name] = ""
+		}
+		if len(t.Pull) > 0 {
+			root := t.Path
+			if r, _ := fields["path"].(string); strings.Contains(r, "${") {
+				root = r
+			}
+			for _, name := range slices.Sorted(maps.Keys(t.Pull)) {
+				src := t.Pull[name]
+				// To sem seguir links: ainda não há confiança
+				g.Pull = append(g.Pull, PullSummary{name, pullFrom(t.Type == "local", root, src.Path), filepath.Join(cfg.Dir, src.To), src.Hooks})
+			}
 		}
 		keys := make([]string, 0, len(fields))
 		for k := range fields {
@@ -168,12 +208,38 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
 			s.Targets = append(s.Targets, g)
 		}
 	}
 	s.Sensitive = s.SourceOutside != "" || len(s.Vars) > 0 || len(s.Targets) > 0
 	return s, nil
+}
+
+// server descreve o destino com o texto cru dos campos, cada um entre aspas: um valor não imita outro campo.
+func server(fields map[string]any) string {
+	out := fmt.Sprint(fields["type"])
+	sep := " "
+	for _, f := range [][2]string{{"host", "host"}, {"port", "porta"}, {"user", "usuário"}, {"path", "path"}} {
+		if v := fields[f[0]]; v != nil {
+			out += fmt.Sprintf("%s%s %q", sep, f[1], fmt.Sprint(v))
+			sep = ", "
+		}
+	}
+	return out
+}
+
+// existing é a parte de p que já existe: uma pasta de build que falta fica onde a pasta acima dela está. Um link
+// quebrado existe para o Lstat, e o EvalSymlinks falha nele.
+func existing(p string) string {
+	for {
+		_, err := os.Lstat(p)
+		up := filepath.Dir(p)
+		if !errors.Is(err, fs.ErrNotExist) || up == p {
+			return p
+		}
+		p = up
+	}
 }
 
 func outside(dir, p string) bool {
@@ -186,7 +252,7 @@ func key(cfgPath string) string {
 		cfgPath = abs
 	}
 	cfgPath = filepath.Clean(cfgPath)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // como config.overlaps
+	if runtime.GOOS == "windows" { // como config.overlaps
 		cfgPath = strings.ToLower(cfgPath)
 	}
 	return cfgPath

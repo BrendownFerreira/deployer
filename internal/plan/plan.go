@@ -144,11 +144,11 @@ func Build(in Input) Plan {
 			if inRemote {
 				p.UntrackedOverwritten = append(p.UntrackedOverwritten, e.Path)
 			}
-		case pe.Hash != e.Hash:
-			p.Upload = append(p.Upload, e.Path)
-		case !inRemote || !statMatches(in.Caps, r, pe):
+		case !inRemote || !statMatches(in.Caps, r, pe): // mesmo que a origem também tenha mudado
 			p.Upload = append(p.Upload, e.Path)
 			p.Drift = append(p.Drift, e.Path)
+		case pe.Hash != e.Hash:
+			p.Upload = append(p.Upload, e.Path)
 		default: // não vai ser enviado: só o modo pode ter mudado
 			planChmod(&p, in.Caps, e, r, true, pe, true)
 		}

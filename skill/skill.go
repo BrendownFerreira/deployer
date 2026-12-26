@@ -76,6 +76,12 @@ func Install(rootDir, version string) (string, error) {
 	return dst, nil
 }
 
+// Installed diz se há um <rootDir>/deployer/SKILL.md.
+func Installed(rootDir string) bool {
+	_, err := os.Stat(filepath.Join(rootDir, "deployer", "SKILL.md"))
+	return err == nil
+}
+
 // InstalledVersion lê deployer-version do frontmatter de <rootDir>/deployer/SKILL.md.
 func InstalledVersion(rootDir string) (string, bool) {
 	f, err := os.Open(filepath.Join(rootDir, "deployer", "SKILL.md"))

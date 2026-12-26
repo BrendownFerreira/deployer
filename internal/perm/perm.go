@@ -61,7 +61,7 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 				}
 				n, err := parseOctal(d.s)
 				if err != nil {
-					return nil, fmt.Errorf("defaults must be octal: %w", err)
+					return nil, fmt.Errorf(`defaults só aceita modo octal, como "0644": %w`, err)
 				}
 				*d.dst = n
 			}
@@ -69,7 +69,7 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 		if p.Preset != "" {
 			pr, ok := presets[p.Preset]
 			if !ok {
-				return nil, fmt.Errorf("unknown permissions preset %q", p.Preset)
+				return nil, fmt.Errorf("preset de permissions desconhecido: %q", p.Preset)
 			}
 			if err := r.add("preset:"+p.Preset, pr); err != nil {
 				return nil, err
@@ -85,7 +85,7 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 func (r *Resolver) add(source string, rules []config.Rule) error {
 	for _, ru := range rules {
 		if strings.HasPrefix(ru.Pattern, "!") {
-			return fmt.Errorf("rule %q: negation is not supported in permission rules", ru.Pattern)
+			return fmt.Errorf(`regra %q: permissions não aceita "!"`, ru.Pattern)
 		}
 		m, err := match.New([]string{ru.Pattern})
 		if err != nil {
@@ -139,14 +139,22 @@ func (r *Resolver) Mode(rel string, isDir bool) uint32 {
 
 // FilesMode é o modo de um arquivo de "files": base 0600, só as regras do usuário (source "rules") valem por cima.
 func (r *Resolver) FilesMode(rel string) uint32 {
+	steps := r.ExplainFiles(rel)
+	return steps[len(steps)-1].Result
+}
+
+// ExplainFiles é o Explain de um arquivo de "files", com a base e as regras de FilesMode.
+func (r *Resolver) ExplainFiles(rel string) []Step {
 	mode := uint32(0o600)
+	steps := []Step{{Source: "files", Value: "0600", Result: mode}}
 	for _, c := range r.rules {
 		if c.source != "rules" || c.file == nil || !c.hit(rel, false) {
 			continue
 		}
 		mode = c.file.apply(mode)
+		steps = append(steps, Step{Source: c.source, Pattern: c.pattern, Value: c.file.text, Result: mode})
 	}
-	return mode
+	return steps
 }
 
 // Explain lists defaults followed by each rule that applied, with the running result.
@@ -170,7 +178,7 @@ func (r *Resolver) Explain(rel string, isDir bool) []Step {
 func parseOctal(s string) (uint32, error) {
 	n, err := strconv.ParseUint(s, 8, 32)
 	if len(s) < 3 || strings.Trim(s, "01234567") != "" || err != nil || n > 0o7777 {
-		return 0, fmt.Errorf("invalid octal mode %q", s)
+		return 0, fmt.Errorf("modo octal inválido %q", s)
 	}
 	return uint32(n), nil
 }
@@ -183,7 +191,7 @@ func parseOp(s string) (op, error) {
 	for _, clause := range strings.Split(s, ",") {
 		i := strings.IndexAny(clause, "+-=")
 		if i < 0 || i == len(clause)-1 {
-			return op{}, fmt.Errorf("invalid mode %q", s)
+			return op{}, fmt.Errorf("modo inválido %q", s)
 		}
 		who, sign, perms := clause[:i], clause[i], clause[i+1:]
 		if who == "" {
@@ -201,7 +209,7 @@ func parseOp(s string) (op, error) {
 			case 'a':
 				wmask |= 0o7777
 			default:
-				return op{}, fmt.Errorf("invalid mode %q", s)
+				return op{}, fmt.Errorf("modo inválido %q", s)
 			}
 		}
 		for _, p := range perms {
@@ -217,7 +225,7 @@ func parseOp(s string) (op, error) {
 			case 't':
 				bits |= 0o1000
 			default:
-				return op{}, fmt.Errorf("invalid mode %q", s)
+				return op{}, fmt.Errorf("modo inválido %q", s)
 			}
 		}
 		bits &= wmask

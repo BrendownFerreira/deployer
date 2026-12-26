@@ -5,6 +5,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -16,6 +17,7 @@ import (
 type Info struct {
 	Path         string // relativo à raiz listada, com "/"
 	Dir, Symlink bool
+	Special      bool // nem arquivo comum, nem pasta, nem link
 	Size         int64
 	MTime        time.Time
 	HasMTime     bool
@@ -38,7 +40,13 @@ type Transport interface {
 	List(ctx context.Context, root string, prune func(rel string, dir bool) bool) ([]Info, error)
 	// Stat devolve fs.ErrNotExist (via errors.Is) quando p não existe.
 	Stat(ctx context.Context, p string) (Info, error)
+	// Follow é o Stat que segue p quando ele é um link; link quebrado é erro.
+	Follow(ctx context.Context, p string) (Info, error)
 	Read(ctx context.Context, p string) (io.ReadCloser, error)
+	// Fetch copia para dst, em fluxo, o arquivo p listado como want, com até 3 tentativas (dst volta a
+	// zero em cada uma) e nenhum byte além de want.Size. grew: o arquivo cresceu, e dst tem o trecho
+	// listado. Erros: ErrLost, ErrSink, ErrShort, ErrSize, ErrChanged (mudou no meio) ou o do servidor.
+	Fetch(ctx context.Context, p string, want Info, dst Sink) (grew bool, err error)
 	// Write é atômico: grava <p>.<aleatório>.deployer-tmp (ver IsTemp) e renomeia. mode 0 = padrão do servidor.
 	// A pasta pai precisa existir (use Mkdir antes).
 	Write(ctx context.Context, p string, r io.Reader, mode uint32) error
@@ -93,6 +101,9 @@ func Join(elem ...string) string {
 	return j
 }
 
+// IsSpecial diz se m não é arquivo comum, pasta nem link (dispositivo, fifo, socket, junction do Windows).
+func IsSpecial(m fs.FileMode) bool { return m.Type()&^(fs.ModeDir|fs.ModeSymlink) != 0 }
+
 // UnixMode converte um fs.FileMode nos bits unix 07777 (permissões + setuid 04000, setgid 02000, sticky 01000).
 func UnixMode(m fs.FileMode) uint32 {
 	u := uint32(m.Perm())
@@ -121,4 +132,27 @@ func FileMode(u uint32) fs.FileMode {
 		m |= fs.ModeSticky
 	}
 	return m
+}
+
+const maxRel = 4096
+
+// NoEntry diz que name, vindo da listagem de uma pasta, não é o de nenhuma entrada dela. Vazio, "." e ".." não
+// fazem o caminho crescer, e uma pasta assim, contendo ela mesma, nunca chegaria ao teto de TooDeep.
+func NoEntry(name string) bool {
+	return name == "" || name == "." || name == ".." || strings.Contains(name, "/")
+}
+
+// TooDeep barra, na listagem recursiva, o servidor cujas pastas se repetem sem fim.
+func TooDeep(rel string) error {
+	if len(rel) <= maxRel {
+		return nil
+	}
+	top, _, _ := strings.Cut(rel, "/")
+	return fmt.Errorf("listagem: caminho com mais de %d bytes abaixo de %.80q; o servidor está repetindo pastas sem fim?", maxRel, top)
+}
+
+// HeadReader é do transporte cujo Read guarda o arquivo inteiro antes de devolver: ReadHead para em max bytes,
+// o que um io.LimitReader por fora já não faria.
+type HeadReader interface {
+	ReadHead(ctx context.Context, p string, max int64) (io.ReadCloser, error)
 }

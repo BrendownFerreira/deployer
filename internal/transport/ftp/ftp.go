@@ -41,10 +41,20 @@ const (
 	defaultStall = 2 * time.Minute // folga para o servidor que demora a confirmar um arquivo grande
 )
 
+var netDial = (&net.Dialer{Timeout: dialTimeout}).DialContext // os testes a trocam
+
 // idleConn falha a leitura ou escrita que ficar parada por limit (0 = sem limite).
 type idleConn struct {
 	net.Conn
 	limit time.Duration
+	gone  context.CancelFunc // só no controle: fechá-lo solta também o connect dos dados
+}
+
+func (c *idleConn) Close() error {
+	if c.gone != nil {
+		c.gone()
+	}
+	return c.Conn.Close()
 }
 
 func (c *idleConn) Read(b []byte) (int, error) {
@@ -110,13 +120,15 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		o.Stall = defaultStall
 	}
 	dialOne := func(ctx context.Context) (*ftp.ServerConn, error) {
+		open, gone := context.WithCancel(context.Background())
+		free := func() bool { return true }
 		var ctl *idleConn // a 1ª conexão é a de controle; as outras são de dados
 		dial := func(network, address string) (net.Conn, error) {
-			dctx := context.Background()
+			dctx := open // não o ctx de quem conectou: a conexão vive além dele
 			if ctl == nil {
 				dctx = ctx
 			}
-			nc, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(dctx, network, address)
+			nc, err := netDial(dctx, network, address)
 			if err != nil {
 				return nil, err
 			}
@@ -127,7 +139,9 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 				c = tls.Client(c, tlsCfg)
 			}
 			if ctl == nil {
-				ctl, ic.limit = ic, min(o.Stall, 2*dialTimeout) // conectar e autenticar têm prazo menor
+				ic.gone = gone
+				free = context.AfterFunc(ctx, func() { ic.Close() }) // solta também a saudação e o login
+				ctl, ic.limit = ic, min(o.Stall, 2*dialTimeout)      // conectar e autenticar têm prazo menor
 			}
 			return c, nil
 		}
@@ -140,11 +154,16 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 		}
 		sc, err := ftp.Dial(addr, opts...)
 		if err != nil {
-			return nil, fmt.Errorf("ftp: conectando a %s: %w", addr, err)
-		}
-		if err := sc.Login(tg.User, pass); err != nil {
+			err = fmt.Errorf("ftp: conectando a %s: %w", addr, err)
+		} else if err = sc.Login(tg.User, pass); err != nil {
 			sc.Quit()
-			return nil, fmt.Errorf("ftp: login em %s: %w", addr, err)
+			err = fmt.Errorf("ftp: login em %s: %w", addr, err)
+		}
+		if !free() { // cancelado no meio: a conexão já foi fechada
+			err = ctx.Err()
+		}
+		if err != nil {
+			return nil, err
 		}
 		ctl.limit = o.Stall
 		return sc, nil
@@ -239,13 +258,16 @@ func (c *client) List(ctx context.Context, root string, prune func(string, bool)
 			return mapListErr(err)
 		}
 		for _, e := range entries {
-			if e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
+			if transport.NoEntry(e.Name) {
 				continue
 			}
 			r := path.Join(rel, e.Name)
 			dirEntry := e.Type == ftp.EntryTypeFolder
 			if prune != nil && prune(r, dirEntry) {
 				continue
+			}
+			if err := transport.TooDeep(r); err != nil {
+				return err
 			}
 			out = append(out, c.info(r, e))
 			if dirEntry {
@@ -294,7 +316,12 @@ func (c *client) Stat(ctx context.Context, p string) (transport.Info, error) {
 	if err != nil {
 		return transport.Info{}, err
 	}
+	// só fechar o controle solta a espera por uma resposta que não vem
+	free := context.AfterFunc(ctx, func() { cn.Quit() })
 	i, err := c.statConn(cn, p)
+	if !free() {
+		err = ctx.Err() // conexão fechada não volta ao pool
+	}
 	c.pool.put(cn, err)
 	return i, err
 }
@@ -326,11 +353,17 @@ func (r *reader) Close() error {
 		return nil
 	}
 	r.done = true
-	r.stop()
-	err := r.resp.Close()
 	if !r.eof { // leitura interrompida: o servidor pode ainda estar enviando, não reaproveita
+		// O controle fecha antes dos dados: o Close dos dados espera a resposta final do servidor, que num
+		// servidor congelado não vem.
+		r.stop()
 		r.pool.put(r.cn, errors.New("leitura incompleta"))
+		r.resp.Close()
 		return nil
+	}
+	err := r.resp.Close()
+	if !r.stop() {
+		err = r.ctx.Err()
 	}
 	r.pool.put(r.cn, err)
 	return err
@@ -344,14 +377,94 @@ func (c *client) Read(ctx context.Context, p string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	// o controle fica sob o cancelamento até o Close: EPSV, RETR e o 226 final também travam
+	free := context.AfterFunc(ctx, func() { cn.Quit() })
 	resp, err := cn.Retr(p)
 	if err != nil {
+		if !free() {
+			err = ctx.Err()
+		}
 		c.pool.put(cn, err)
 		return nil, mapErr(err)
 	}
 	// cancelamento destrava uma leitura bloqueada na rede
-	stop := context.AfterFunc(ctx, func() { resp.SetDeadline(time.Now()) })
+	data := context.AfterFunc(ctx, func() { resp.SetDeadline(time.Now()) })
+	stop := func() bool { data(); return free() }
 	return &reader{ctx: ctx, resp: resp, cn: cn, pool: c.pool, stop: stop}, nil
+}
+
+// Follow consulta p. O FTP não tem uma consulta que siga links: um link só é aceito se listar como pasta.
+func (c *client) Follow(ctx context.Context, p string) (transport.Info, error) {
+	i, err := c.Stat(ctx, p)
+	if err != nil || !i.Symlink {
+		return i, err
+	}
+	var names []string
+	if _, err := c.List(ctx, p, func(rel string, dir bool) bool { names = append(names, rel); return dir }); err != nil {
+		return transport.Info{}, err
+	}
+	if len(names) == 0 || len(names) == 1 && names[0] == path.Base(p) { // LIST de um arquivo devolve ele mesmo
+		return transport.Info{}, fmt.Errorf("ftp: %s é um link que não dá para seguir; aponte para a pasta ou o arquivo de verdade", p)
+	}
+	return transport.Info{Path: p, Dir: true}, nil
+}
+
+const maxTries = 3
+
+var retryPause = time.Second // cresce a cada tentativa; os testes a encurtam
+
+func (c *client) Fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew bool, err error) {
+	for try := 1; ; try++ {
+		var down bool
+		grew, down, err = c.fetch(ctx, p, want, dst)
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case down:
+			c.pool.drop()
+			if try == maxTries {
+				_, serr := c.Stat(ctx, p) // o servidor vivo diz que a queda é só desta cópia
+				switch {
+				case ctx.Err() != nil:
+					return false, ctx.Err()
+				case broken(serr) && !errors.Is(serr, fs.ErrNotExist): // sem MLST o sumido vem sem resposta do servidor
+					return false, transport.Lost(err)
+				}
+				return false, err
+			}
+		case try == maxTries || !errors.Is(err, transport.ErrShort):
+			return grew, err
+		}
+		select {
+		case <-time.After(time.Duration(try) * retryPause):
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+}
+
+// fetch é uma tentativa; down diz que a falha é da rede, e não deste arquivo.
+func (c *client) fetch(ctx context.Context, p string, want transport.Info, dst transport.Sink) (grew, down bool, err error) {
+	w, err := transport.NewCapped(ctx, dst, want.Size)
+	if err != nil {
+		return false, false, err
+	}
+	rc, err := c.Read(ctx, p)
+	if err != nil {
+		return false, dropped(err) && !errors.Is(err, errCtrlChar), err
+	}
+	_, err = io.Copy(w, rc)
+	cerr := rc.Close() // resposta 4xx/5xx no fim: quem decide é a contagem de bytes
+	if err == nil && broken(cerr) {
+		err = cerr
+	}
+	down = err != nil && !w.More && !errors.Is(err, transport.ErrSink)
+	grew, err = w.Settle(want, err, func() (transport.Info, error) {
+		i, err := c.Stat(ctx, p)
+		down = dropped(err) && !errors.Is(err, fs.ErrNotExist)
+		return i, err
+	})
+	return grew, down, err
 }
 
 type ctxReader struct {
@@ -569,7 +682,7 @@ func (c *client) remove(cn *conn, p string) error {
 	if _, serr := c.statConn(cn, p); errors.Is(serr, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s", fs.ErrNotExist, p)
 	}
-	return errors.Join(derr, rerr)
+	return fmt.Errorf("%w; %w", derr, rerr)
 }
 
 // mapListErr é mapErr para LIST/MLSD, onde alguns servidores respondem 450 a uma pasta ausente.

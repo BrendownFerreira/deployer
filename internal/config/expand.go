@@ -57,18 +57,26 @@ func expand(s string, lookup func(string) (string, bool)) (out string, used []st
 	return b.String(), used, nil
 }
 
-// expandTarget expande os campos de texto do alvo no lugar e preenche Run e HookSecrets. Uma variável
-// não definida vai para t.err (só falha quem usa o alvo); erro de sintaxe é devolvido.
+// expandTarget expande os campos de texto do alvo no lugar e preenche Run e HookSecrets, os do alvo e os
+// das origens do pull. Uma variável não definida vai para o dono do campo (só falha quem o usa); erro de
+// sintaxe é devolvido.
 func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 	var syntax error
 	var undef errUndefined
-	one := func(field, s string) (string, []string) {
+	push := true // false nas origens: variável delas não impede push nem plan
+	fail := func(own *error, err error) {
+		if *own == nil {
+			*own = err
+		}
+		if push && t.err == nil {
+			t.err = err
+		}
+	}
+	one := func(field, s string, own *error) (string, []string) {
 		out, used, err := expand(s, lookup)
 		switch {
 		case errors.As(err, &undef):
-			if t.err == nil {
-				t.err = err
-			}
+			fail(own, err)
 		case err != nil && syntax == nil: // só o nome do campo: o valor pode ser um caminho ou segredo
 			syntax = fmt.Errorf("%s: %w", field, err)
 		}
@@ -77,44 +85,56 @@ func expandTarget(t *Target, lookup func(string) (string, bool)) error {
 	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
 		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
 		before := *p
-		*p, _ = one(n, *p)
-		if before != "" && *p == "" && t.err == nil { // o schema exige não vazio; só o nome do campo, nunca o valor
-			t.err = fmt.Errorf("%s vazio depois de ${...}", n)
+		*p, _ = one(n, *p, &t.connErr)
+		if before != "" && *p == "" { // o schema exige não vazio; só o nome do campo, nunca o valor
+			fail(&t.connErr, fmt.Errorf("%s vazio depois de ${...}", n))
 		}
 	}
 	if len(t.PortRaw) > 0 { // o schema garante: inteiro 1..65535, ou texto com ${
 		var s string
 		if json.Unmarshal(t.PortRaw, &s) != nil {
-			t.Port, _ = strconv.Atoi(string(t.PortRaw))
-		} else if s, _ = one("port", s); t.err == nil {
+			var n float64 // 22e2 e 22.0 também são inteiros para o schema, e Atoi os recusaria
+			_ = json.Unmarshal(t.PortRaw, &n)
+			t.Port = whole(n)
+		} else if s, _ = one("port", s, &t.connErr); t.connErr == nil {
 			if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 65535 {
 				t.Port = n
 			} else { // só o nome do campo, nunca o valor
-				t.err = errors.New("port depois de ${...} não é um número de 1 a 65535")
+				fail(&t.connErr, errors.New("port depois de ${...} não é um número de 1 a 65535"))
 			}
 		}
 	}
 	for i := range t.Exclude {
-		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i])
+		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i], &t.excErr)
 	}
 	for k, v := range t.Files {
-		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v)
-		if v != "" && t.Files[k] == "" && t.err == nil {
-			t.err = fmt.Errorf("files[%q] vazio depois de ${...}", k)
+		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v, &t.err)
+		if v != "" && t.Files[k] == "" {
+			fail(&t.err, fmt.Errorf("files[%q] vazio depois de ${...}", k))
 		}
 	}
-	list := func(name string, in []string) []string {
-		out := make([]string, len(in))
-		for i, cmd := range in {
-			var used []string
-			out[i], used = one(fmt.Sprintf("%s[%d]", name, i), cmd)
-			t.HookSecrets = append(t.HookSecrets, used...)
+	hooks := func(prefix string, h Hooks, own *error, secrets *[]string) Hooks {
+		list := func(name string, in []string) []string {
+			out := make([]string, len(in))
+			for i, cmd := range in {
+				var used []string
+				out[i], used = one(fmt.Sprintf("%s%s[%d]", prefix, name, i), cmd, own)
+				*secrets = append(*secrets, used...)
+			}
+			return out
 		}
-		return out
+		return Hooks{
+			Local:  HookList{Before: list("hooks.local.before", h.Local.Before), After: list("hooks.local.after", h.Local.After)},
+			Remote: HookList{Before: list("hooks.remote.before", h.Remote.Before), After: list("hooks.remote.after", h.Remote.After)},
+		}
 	}
-	t.Run = Hooks{
-		Local:  HookList{Before: list("hooks.local.before", t.Hooks.Local.Before), After: list("hooks.local.after", t.Hooks.Local.After)},
-		Remote: HookList{Before: list("hooks.remote.before", t.Hooks.Remote.Before), After: list("hooks.remote.after", t.Hooks.Remote.After)},
+	t.Run = hooks("", t.Hooks, &t.err, &t.HookSecrets)
+	push = false
+	for n, s := range t.Pull {
+		s.Run = hooks("pull."+n+".", s.Hooks, &s.err, &s.HookSecrets)
+		if s.err != nil {
+			s.err = fmt.Errorf("%w: alvo %q: origem %q: %v", ErrConfig, t.Name, n, s.err)
+		}
 	}
 	return syntax
 }
