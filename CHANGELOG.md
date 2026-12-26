@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `deployer --version` and `deployer -v` print the version, like `deployer version`.
+- `deployer <command> --help` and `deployer help <command>` show the usage, options and examples of one command.
 - `deployer pull <target>`: brings backups, logs and uploads back from the server, as declared in the new `pull` block of the target, only what changed, without overwriting a file edited here.
 - Each `pull` source can have its own `hooks` (before and after), such as making a database dump and removing it; the `after` ones run only when everything arrived whole.
 - `pull` refuses to bring into `source` what a `push` would send back, and prints the `exclude` line to add.
@@ -16,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The help was rewritten: commands in groups, aligned options, exit codes. A usage error is now one short message that says where the help is, instead of the whole help, and `<command> --help` goes to stdout.
+- `deployer version` prints the version with a `v` (`deployer v0.3.0`) and marks a build made between releases with `(versão de desenvolvimento)`. The `version` field of `--json` has no `v`, as before.
+- `version --check` on a binary without a version shows the latest release instead of failing to compare.
 - `push` and `plan` ignore `deployer`'s own temporary files (`<name>.<hex>.deployer-tmp`) found in `source`.
 - `plan` and `push` warn when a folder of `source` is a link on the destination: nothing below it is sent. The text plan no longer lists that folder under "Divergências (... serão sobrescritos)"; the `--json` fields are the same.
 - A `deployer.json` with `pull` is refused by v0.2.0 and earlier, also on `push` (exit 2): update `deployer` wherever the file is used.

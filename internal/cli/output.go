@@ -279,6 +279,9 @@ func (a *app) scrub(s string) string {
 
 // notice é a linha do aviso de versão (design §7.8). Passa por esc: o texto vem de fora.
 func notice(i *update.Info) string {
+	if i.Current == "dev" {
+		return esc(fmt.Sprintf("última release: v%s: %s", i.Latest, i.URL))
+	}
 	return esc(fmt.Sprintf("deployer v%s disponível (você usa v%s): %s", i.Latest, i.Current, i.URL))
 }
 

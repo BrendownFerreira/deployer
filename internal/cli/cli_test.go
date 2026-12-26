@@ -204,7 +204,7 @@ func TestVersion(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"naoexiste"}} {
-		if code, _, errs := run(t, false, args...); code != 2 || !strings.Contains(errs, "uso") {
+		if code, _, errs := run(t, false, args...); code != 2 || !strings.Contains(errs, "deployer help") && !strings.Contains(errs, "Uso:") {
 			t.Fatalf("%v: código %d, stderr %q", args, code, errs)
 		}
 	}
@@ -532,7 +532,7 @@ func TestParseCmdAtLeast(t *testing.T) {
 	if pos, _, ok := a.parseCmd(a.newFlagSet("pull"), []string{"a", "b", "c"}, -2); !ok || len(pos) != 3 {
 		t.Fatalf("posicionais: %v", pos)
 	}
-	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0; uso: deployer pull <alvo> [origem...]") {
+	if code, _, errs := run(t, false, "pull"); code != 2 || !strings.Contains(errs, "pull espera ao menos 1 argumento(s), recebeu 0; uso: deployer pull <alvo> [origem[/caminho]...]") {
 		t.Fatalf("pull sem alvo: código %d, stderr: %s", code, errs)
 	}
 }
@@ -599,7 +599,7 @@ func TestUpdateIsNullWhenUpToDate(t *testing.T) {
 
 func TestVersionCheck(t *testing.T) {
 	code, out, _ := runEnv(updEnv(t, "v1.4.0"), "version", "--check")
-	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(out, "v1.4.0 disponível") {
+	if code != 0 || !strings.Contains(out, "deployer v1.2.0") || !strings.Contains(out, "v1.4.0 disponível") {
 		t.Fatalf("code %d out %s", code, out)
 	}
 	code, out, _ = runEnv(updEnv(t, "v1.2.0"), "version", "--check")
@@ -613,11 +613,22 @@ func TestVersionCheck(t *testing.T) {
 	}
 }
 
+// Sem versão para comparar, o --check ainda diz qual é a última release.
+func TestVersionCheckOnDevBuild(t *testing.T) {
+	env := updEnv(t, "v1.4.0")
+	buildinfo.Version = "dev"
+	code, out, errb := runEnv(env, "version", "--check")
+	want := "deployer dev (versão de desenvolvimento)\núltima release: v1.4.0: https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0\n"
+	if code != 0 || out != want || errb != "" {
+		t.Fatalf("code %d out %q err %q", code, out, errb)
+	}
+}
+
 func TestVersionCheckFailureKeepsExit0(t *testing.T) {
 	env := updEnv(t, "v1.4.0")
 	env.Update.Endpoint = "http://127.0.0.1:1/"
 	code, out, errb := runEnv(env, "version", "--check")
-	if code != 0 || !strings.Contains(out, "deployer 1.2.0") || !strings.Contains(errb, "consulta") {
+	if code != 0 || !strings.Contains(out, "deployer v1.2.0") || !strings.Contains(errb, "consulta") {
 		t.Fatalf("code %d out %s err %s", code, out, errb)
 	}
 }

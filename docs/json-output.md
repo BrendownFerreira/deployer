@@ -41,7 +41,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | integer | Always `1` |
-| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `version`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed |
+| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `version`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
 | `target` | string | The target name; `""` for commands that take none |
 | `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
 | `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |

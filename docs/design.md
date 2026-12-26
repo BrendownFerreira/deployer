@@ -209,9 +209,10 @@ Para não recalcular hashes de projetos grandes a cada `plan`, a origem guarda e
 | `deployer push <alvo>` | Calcula, mostra o plano, pede confirmação e aplica |
 | `deployer pull <alvo> [origem[/caminho]...]` | Traz do servidor o que o alvo declara em `pull` ([design-pull.md](design-pull.md)) |
 | `deployer explain <caminho>` | Mostra exclusão e permissão final de um caminho, com as regras que decidiram (§5.4) |
-| `deployer version` | Versão, commit e data do build. `--check` consulta a última release na hora (§7.8) |
+| `deployer version` (ou `--version`, `-v`) | Versão, commit e data do build. `--check` consulta a última release na hora (§7.8) |
 | `deployer skill install` | Instala a skill de uso para agentes (§7.9) |
 | `deployer skill show` | Imprime a skill no stdout |
+| `deployer help [comando]` (ou `--help`, `-h`) | Mostra a ajuda geral ou a de um comando |
 
 Flags globais: `-c/--config <arquivo>` (padrão: `./deployer.json`), `--json`, `-v/--verbose`.
 Flags de `push`: `--yes` (não pergunta, para uso não interativo), `--mirror` (§7.4), `--accept-new-host`, `--dry-run` (atalho de `plan`).

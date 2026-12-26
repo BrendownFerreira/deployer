@@ -487,7 +487,7 @@ What the check does, exactly:
 - **When it is skipped:** `DEPLOYER_NO_UPDATE_CHECK=1` is set, the variable `CI` is set (any value), or the binary has no version (`deployer version` prints `dev`).
 - **Turn it off:** `export DEPLOYER_NO_UPDATE_CHECK=1` (PowerShell: `$env:DEPLOYER_NO_UPDATE_CHECK = "1"`; put it in your profile to make it permanent).
 
-`deployer version --check` is the explicit version of this: it asks GitHub right now, ignoring the cache and those skip rules, and prints `atualizado` ("up to date") or the notice.
+`deployer version --check` is the explicit version of this: it asks GitHub right now, ignoring the cache and those skip rules, and prints `atualizado` ("up to date") or the notice. A binary that has no version prints the latest release instead.
 
 ## Documentation
 

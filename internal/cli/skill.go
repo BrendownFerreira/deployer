@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/mod/semver"
 
@@ -39,9 +40,12 @@ func projectSkill() bool {
 }
 
 func (a *app) cmdSkill(args []string) int {
+	if len(args) > 0 && slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+		return a.cmdHelp([]string{"skill"})
+	}
 	if len(args) == 0 || (args[0] != "install" && args[0] != "show") {
-		const use = "uso: deployer skill install [--dir <raiz> | --project] | deployer skill show"
-		fmt.Fprintln(a.err, use)
+		const use = "falta o subcomando; uso: deployer skill install [--dir <raiz> | --project] | deployer skill show"
+		fmt.Fprintln(a.err, "erro: "+use)
 		a.usageJSON(append([]string{"skill"}, args...), use)
 		return 2
 	}
@@ -59,14 +63,14 @@ func (a *app) cmdSkill(args []string) int {
 	root := o.dir
 	switch {
 	case o.dir != "" && o.project:
-		fmt.Fprintln(a.err, "skill install: --dir e --project não combinam")
+		fmt.Fprintln(a.err, "erro: skill install: --dir e --project não combinam")
 		return 2
 	case o.project:
 		root = skill.ProjectDir()
 	case root == "":
 		root = a.env.SkillDir
 		if root == "" { // só Main resolve a pasta do usuário; MainEnv nunca cai na home por conta própria
-			fmt.Fprintln(a.err, "skill install: informe --dir <raiz> ou --project (sem pasta de skills padrão)")
+			fmt.Fprintln(a.err, "erro: skill install: informe --dir <raiz> ou --project (sem pasta de skills padrão)")
 			return 2
 		}
 	}

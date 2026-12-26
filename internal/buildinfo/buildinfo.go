@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"runtime/debug"
 	"strings"
+
+	"golang.org/x/mod/module"
 )
 
 var (
@@ -31,9 +33,17 @@ func moduleVersion(v string) string {
 	return "dev"
 }
 
+// String é a linha de `deployer version`: "deployer v0.3.0 (abc1234, 2026-12-26)".
 func String() string {
-	if Commit == "" {
-		return "deployer " + Version
+	v := Version
+	if v != "dev" {
+		v = "v" + v
 	}
-	return fmt.Sprintf("deployer %s (%s, %s)", Version, Commit, Date)
+	switch {
+	case Commit != "":
+		return fmt.Sprintf("deployer %s (%s, %s)", v, Commit, Date)
+	case v == "dev", module.IsPseudoVersion(v), strings.HasSuffix(v, "+dirty"): // compilado entre duas releases
+		return "deployer " + v + " (versão de desenvolvimento)"
+	}
+	return "deployer " + v
 }
