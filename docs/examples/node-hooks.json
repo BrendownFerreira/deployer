@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env",
   "source": "dist-deploy",
   "targets": {
     "prod": {
@@ -7,6 +8,7 @@
       "host": "${DEPLOY_SSH_HOST}",
       "user": "deploy",
       "path": "/opt/my-app",
+      "concurrency": 8,
       "exclude": ["data/", "node_modules/", ".env"],
       "files": { ".env": "${SECRETS_DIR}/my-app.prod.env" },
       "hooks": {

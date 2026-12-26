@@ -115,7 +115,7 @@ That is the whole workflow: edit, `plan`, `push`. The next push sends only the f
 | `deployer init` | Creates an example `deployer.json` to edit |
 | `deployer validate` | Checks the config |
 | `deployer plan <target>` | Shows what would change, and changes nothing |
-| `deployer push <target>` | Deploys, after asking. `--yes` skips the question, for scripts |
+| `deployer push <target>` | Deploys, after asking. `-y` skips the question |
 | `deployer pull <target>` | Brings files back from the server |
 | `deployer explain <path>` | Tells whether a file is excluded, and which permission it gets |
 | `deployer trust` | Marks the current `deployer.json` as reviewed |
@@ -152,6 +152,7 @@ Backups must not be where the web server publishes them. If yours are outside th
 **Start from a ready config:**
 
 - [Laravel](docs/examples/laravel.json). The web server must publish only the project's `public/` folder, never the whole `path`.
+- [Laravel on shared hosting with SSH](docs/examples/laravel-shared-hosting.json): Composer runs on the server ([how it works](docs/hooks.md#laravel-on-shared-hosting-with-ssh)).
 - [Node](docs/examples/node.json), and [Node with hooks](docs/examples/node-hooks.json).
 - [Static site over FTP](docs/examples/static.json). Remove `state_dir` if your login sees only the site folder ([why](docs/deploying.md#where-the-history-is-kept)).
 

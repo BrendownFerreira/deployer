@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env",
   "source": "dist",
   "exclude": [
     "*.map",

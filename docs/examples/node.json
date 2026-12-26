@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env",
   "source": ".",
   "exclude": [
     ".git/",
@@ -16,6 +17,7 @@
       "user": "deploy",
       "path": "/srv/app",
       "password_env": "STAGING_SSH_PASS",
+      "concurrency": 8,
       "exclude": ["uploads/"]
     },
     "prod": {

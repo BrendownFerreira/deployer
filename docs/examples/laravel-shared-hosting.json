@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env",
+  "source": ".",
+  "exclude": [
+    ".git/",
+    "node_modules/",
+    ".env",
+    ".env.*",
+    "auth.json",
+    "storage/logs/*",
+    "storage/framework/cache/*",
+    "storage/framework/sessions/*",
+    "storage/framework/views/*",
+    "public/storage",
+    "public/hot",
+    "storage/app/private/*",
+    "storage/app/public/*",
+    "storage/*.key",
+    "bootstrap/cache/*.php",
+    "database/*.sqlite*",
+    "/public_html*",
+    "/vendor/",
+    "/tests/",
+    "/resources/js/",
+    "/resources/css/"
+  ],
+  "permissions": {
+    "preset": "laravel"
+  },
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "${DEPLOY_PROD_HOST}",
+      "port": "${DEPLOY_PROD_PORT}",
+      "user": "${DEPLOY_PROD_USER}",
+      "path": "${DEPLOY_PROD_PATH}",
+      "key": "${DEPLOY_PROD_KEY}",
+      "concurrency": 8,
+      "files": {
+        ".env": ".env.production"
+      },
+      "hooks": {
+        "local": {
+          "before": [
+            "npm run build"
+          ]
+        },
+        "remote": {
+          "after": [
+            "[ -L public_html ] || [ ! -d public_html ] || mv -T public_html public_html.old",
+            "ln -sfnT public public_html",
+            "ln -sfnT ../storage/app/public public/storage",
+            "/opt/alt/php85/usr/bin/php \"$(command -v composer)\" install --no-dev --optimize-autoloader --no-interaction --prefer-dist",
+            "/opt/alt/php85/usr/bin/php artisan migrate --force",
+            "/opt/alt/php85/usr/bin/php artisan config:cache",
+            "/opt/alt/php85/usr/bin/php artisan route:cache",
+            "/opt/alt/php85/usr/bin/php artisan view:cache"
+          ]
+        }
+      }
+    }
+  }
+}
