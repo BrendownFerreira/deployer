@@ -386,6 +386,9 @@ func links(t *testing.T, tr transport.Transport, root string, abs bool) {
 	if err := lk.Link(ctx, "um", at("dois")); !errors.Is(err, fs.ErrExist) || get(t, tr, at("dois/f")) != "dois" {
 		t.Fatalf("Link sobre pasta = %v, quero ErrExist", err)
 	}
+	if err := lk.Link(ctx, "um", at("dois/f")); !errors.Is(err, fs.ErrExist) || get(t, tr, at("dois/f")) != "dois" {
+		t.Fatalf("Link sobre arquivo = %v, quero ErrExist", err)
+	}
 	if err := lk.Rename(ctx, at("um"), at("dois")); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("Rename para nome ocupado = %v, quero ErrExist", err)
 	}

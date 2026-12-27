@@ -45,6 +45,7 @@ type Params struct {
 	Root        string            // tg.Path
 	Src         string            // origem absoluta
 	Files       map[string]string // destino -> origem local absoluta (entradas de "files")
+	Keep        map[string]bool   // destinos com if_exists "keep"; fora de Local quando já existiam no plano
 	Plan        plan.Plan
 	Local       []manifest.Entry // com Mode já resolvido por perm
 	Prev        *manifest.Manifest
@@ -69,13 +70,14 @@ type runner struct {
 	upStat      map[string]transport.Info // upload feito: stat do destino (zero se o Stat falhou)
 	modeLost    map[string]bool           // upload feito sem o modo: o chmod do transporte caiu no Write
 	gone        map[string]bool           // Delete/RemoveDir concluídos
+	kept        map[string]bool           // destinos de Keep que surgiram depois do plano
 	chmodWarned bool
 }
 
 // Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Links → Delete → RemoveDir.
 // Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
 func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
-	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}}
+	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}, kept: map[string]bool{}}
 	r.run(ctx)
 	slices.Sort(r.res.Uploaded)
 	slices.Sort(r.res.Chmodded)
@@ -248,8 +250,8 @@ func (r *runner) postponer() func(string) bool {
 // links só troca um link com todo o envio feito: ele costuma pôr no ar a pasta que acabou de subir.
 func (r *runner) links(ctx context.Context) {
 	failed := len(r.res.Failed) > 0
-	for _, l := range r.Plan.Links {
-		if !l.Todo() || r.cancelled(ctx, l.Path, opLink) {
+	for _, l := range r.linkOrder() {
+		if r.cancelled(ctx, l.Path, opLink) {
 			continue
 		}
 		if failed {
@@ -263,27 +265,67 @@ func (r *runner) links(ctx context.Context) {
 	}
 }
 
+// linkOrder põe antes o link por onde passa o alvo de outro: no Windows, o link criado antes do alvo não abre a pasta.
+func (r *runner) linkOrder() (out []plan.Link) {
+	left := slices.DeleteFunc(slices.Clone(r.Plan.Links), func(l plan.Link) bool { return !l.Todo() })
+	for len(left) > 0 {
+		next := max(0, slices.IndexFunc(left, func(l plan.Link) bool { // -1: um aponta para o outro, e a ordem não importa
+			to := l.To
+			if !path.IsAbs(to) {
+				to = transport.Join(path.Dir(r.remote(l.Path)), to)
+			}
+			return !slices.ContainsFunc(left, func(o plan.Link) bool { return strings.HasPrefix(to+"/", r.remote(o.Path)+"/") })
+		}))
+		out = append(out, left[next])
+		left = slices.Delete(left, next, next+1)
+	}
+	return out
+}
+
 func (r *runner) link(ctx context.Context, l plan.Link) error {
 	lk, ok := r.T.(transport.Linker)
 	if !ok {
 		return transport.ErrUnsupported
 	}
 	p, aside := r.remote(l.Path), r.remote(l.Aside)
-	if l.Aside != "" {
+	uctx := context.WithoutCancel(ctx) // também com Ctrl-C: o caminho não pode ficar sem o que tinha
+	worked := l.Aside != ""            // o que há no lugar serve, e não pode dar a vez a um link que não abre
+	if worked {
 		if err := lk.Rename(ctx, p, aside); err != nil {
 			return err
 		}
+	} else if l.Action == plan.LinkUpdate {
+		_, err := r.T.Follow(ctx, p)
+		worked = err == nil
 	}
-	if err := lk.Link(ctx, l.To, p); err != nil {
-		if l.Aside != "" { // também com Ctrl-C: o caminho não pode ficar sem nada
-			if rerr := lk.Rename(context.WithoutCancel(ctx), aside, p); rerr != nil {
-				return fmt.Errorf("%w; o que estava no lugar ficou em %s: %v", err, l.Aside, rerr)
-			}
+	restore := func(err error) error {
+		if l.Aside == "" {
+			return err
+		}
+		if rerr := lk.Rename(uctx, aside, p); rerr != nil {
+			return fmt.Errorf("%w; o que estava no lugar ficou em %s: %v", err, l.Aside, rerr)
 		}
 		return err
 	}
+	if err := lk.Link(ctx, l.To, p); err != nil {
+		return restore(err)
+	}
 	if _, err := r.T.Follow(ctx, p); err != nil {
-		r.warn("o link %s aponta para %s, que não existe no destino", l.Path, l.To)
+		if !worked {
+			r.warn("o link %s aponta para %s, que não existe no destino", l.Path, l.To)
+			return nil
+		}
+		err = fmt.Errorf("%s não existe no destino, ou não abre; ficou o que estava no lugar: %w", l.To, err)
+		if l.Aside == "" {
+			if uerr := lk.Link(uctx, l.Cur, p); uerr != nil {
+				return fmt.Errorf("%w; o link não voltou a apontar para %s: %v", err, l.Cur, uerr)
+			}
+			return err
+		}
+		if uerr := r.T.Remove(uctx, p); uerr != nil {
+			return fmt.Errorf("%w; o que estava no lugar ficou em %s: %v", err, l.Aside, uerr)
+		}
+		return restore(err)
 	}
 	if l.Action != plan.LinkReplace {
 		return nil
@@ -361,6 +403,19 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		}
 		mode = m
 	}
+	if r.Keep[p] { // entre o plano e o envio houve uma pergunta e talvez um hook
+		switch _, err := r.T.Stat(ctx, r.remote(p)); {
+		case err == nil:
+			r.mu.Lock()
+			r.kept[p] = true
+			r.mu.Unlock()
+			r.warn("%s passou a existir no destino depois do plano: não foi enviado (if_exists é keep)", p)
+			return
+		case !errors.Is(err, fs.ErrNotExist):
+			r.fail(p, opUpload, err)
+			return
+		}
+	}
 	r.progress(opUpload, p)
 	srcPath := filepath.Join(r.Src, filepath.FromSlash(p))
 	fromFiles := false
@@ -402,6 +457,9 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 	r.mu.Unlock()
 }
 
+// Manifest é o manifesto de um plano vazio: o que Run devolveria sem tocar no destino.
+func Manifest(p Params) *manifest.Manifest { return (&runner{Params: p}).manifest() }
+
 // manifest monta o manifesto só com o que sabemos estar no destino (design §7.5, falha parcial).
 func (r *runner) manifest() *manifest.Manifest {
 	prev := map[string]*manifest.Entry{}
@@ -425,7 +483,26 @@ func (r *runner) manifest() *manifest.Manifest {
 	for _, c := range r.Plan.Chmod {
 		chmodPending[c.Path] = !done[c.Path]
 	}
+	local := make(map[string]bool, len(r.Local))
 	for _, e := range r.Local {
+		local[e.Path] = true
+	}
+	for p := range r.Keep { // o que já existia no destino entra como "files", para nunca ser apagado
+		if local[p] && !r.kept[p] {
+			continue
+		}
+		e := manifest.Entry{Path: p, Kind: manifest.File} // sem hash: não foi o deployer que enviou
+		if pe := prev[p]; pe != nil {
+			e = *pe
+		}
+		e.Files = true
+		out = append(out, e)
+		seen[p] = true
+	}
+	for _, e := range r.Local {
+		if seen[e.Path] {
+			continue
+		}
 		seen[e.Path] = true
 		if r.gone[e.Path] { // o item foi apagado nesta execução: não há nada no destino
 			continue
@@ -465,6 +542,9 @@ func (r *runner) manifest() *manifest.Manifest {
 			if inPrev && pe.Kind == e.Kind && !r.modeLost[e.Path] {
 				ne.Mode = pe.Mode
 			}
+		}
+		if inPrev && pe.Files && pe.Kind == manifest.Dir && ne.Kind == manifest.Dir { // pasta que já foi de folders
+			ne.Files = true
 		}
 		out = append(out, ne)
 	}

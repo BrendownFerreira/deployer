@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/transport/local"
 )
 
 // linksFx é o multiFx com os symlinks dados no projeto a, que tem public/index.html.
@@ -190,5 +194,77 @@ func TestSymlinkPathStaysOutOfUpload(t *testing.T) {
 	x.wantLink(t, "public_html", "public")
 	if x.has("a/public/local.txt") {
 		t.Error("subiu através do link")
+	}
+}
+
+// Com o link recusado, a pasta que ele deixaria de usar ainda está no ar: não pode ser apagada.
+func TestSymlinkFailurePostponesDeletes(t *testing.T) {
+	x := linksFx(t, obj{"atual": "public"}, nil)
+	velho := filepath.Join(x.root, "a", "velho", "v.txt")
+	write(t, velho, "v")
+	if err := os.MkdirAll(x.at(""), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("velho", x.at("atual")); err != nil {
+		t.Fatal(err)
+	}
+	x.fk.failLink = true
+	x.push(t, 1)
+	os.RemoveAll(filepath.Dir(velho))
+	x.push(t, 1)
+	if !x.has("a/atual/v.txt") {
+		t.Error("apagou a pasta que o link ainda usa")
+	}
+	x.fk.failLink = false
+	x.push(t, 0)
+	x.wantLink(t, "atual", "public")
+	if x.has("a/velho") {
+		t.Error("a exclusão adiada não foi feita")
+	}
+}
+
+func TestSymlinkBelowRemoteLink(t *testing.T) {
+	x := linksFx(t, obj{"sub/l": "public"}, nil)
+	write(t, filepath.Join(x.root, "a", "sub", "f.txt"), "f")
+	fora := filepath.Join(x.root, "fora")
+	write(t, filepath.Join(fora, "x"), "x")
+	os.MkdirAll(x.at(""), 0o755)
+	if err := os.Symlink(fora, x.at("sub")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, errs := x.push(t, 1); !strings.Contains(errs, `"sub"`) || x.has("a/a.txt") {
+		t.Error(errs)
+	}
+	if _, err := os.Lstat(filepath.Join(fora, "l")); err == nil {
+		t.Error("criou o link fora do destino")
+	}
+}
+
+// Um nome parecido com o da cópia, mas enviado pelo projeto, segue as regras de sempre.
+func TestSymlinkBackupNameSentByProject(t *testing.T) {
+	x := linksFx(t, obj{"web": obj{"to": "public", "if_exists": "backup"}}, nil)
+	mine := filepath.Join(x.root, "a", "web.old", "m.txt")
+	write(t, mine, "m")
+	x.push(t, 0)
+	if _, p, _ := x.push(t, 0); len(p["upload"].([]any)) != 0 {
+		t.Errorf("reenviou %v", p["upload"])
+	}
+	os.RemoveAll(filepath.Dir(mine))
+	x.push(t, 0)
+	if x.has("a/web.old") {
+		t.Error("não apagou o que saiu da origem")
+	}
+}
+
+// Sem saber onde o histórico fica, trocar uma pasta de verdade poderia levá-lo junto.
+func TestSymlinkUndecidedState(t *testing.T) {
+	dst := t.TempDir()
+	write(t, filepath.Join(dst, "web", "x"), "x")
+	for how, want := range map[string]bool{"keep": false, "backup": true, "replace": true} {
+		d := &deploy{ctx: t.Context(), t: local.New(1), tg: &config.Target{Path: filepath.ToSlash(dst)},
+			cfg: &config.Config{Symlinks: map[string]config.Link{"web": {To: "public", IfExists: how}}}}
+		if _, err := d.planLinks(stateGuard{}, true); errors.Is(err, config.ErrConfig) != want {
+			t.Errorf("%s: %v", how, err)
+		}
 	}
 }

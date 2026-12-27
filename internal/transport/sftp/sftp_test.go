@@ -784,3 +784,21 @@ func TestListSkipsNamesThatGoNowhere(t *testing.T) {
 		}
 	}
 }
+
+// Servidor que lê os argumentos do symlink ao contrário cria o link no lugar errado: ele não pode sobrar.
+func TestLinkSwappedArguments(t *testing.T) {
+	c, _ := passwordTransport(t, srvOpts{onCmd: func(r *psftp.Request) error {
+		if r.Method == "Symlink" {
+			r.Filepath, r.Target = r.Target, r.Filepath
+		}
+		return nil
+	}})
+	if err := c.Mkdir(t.Context(), "/site"); err != nil {
+		t.Fatal(err)
+	}
+	err := c.(transport.Linker).Link(t.Context(), "/fora", "/site/web")
+	l, lerr := c.List(t.Context(), "/", nil)
+	if err == nil || !strings.Contains(err.Error(), "ordem") || lerr != nil || len(l) != 1 {
+		t.Errorf("%v; %v %v", err, l, lerr)
+	}
+}

@@ -17,6 +17,7 @@ type Input struct {
 	Remote map[string]transport.Info // listagem já podada pelo exclude
 	Caps   transport.Caps
 	Mirror bool
+	Keep   []string // fora da listagem, mas o destino pode tê-los com outras maiúsculas: nem eles nem o que está dentro são tocados
 }
 
 type Chmod struct {
@@ -154,7 +155,7 @@ func Build(in Input) Plan {
 			}
 			continue
 		}
-		inPrev = inPrev && pe.Kind == manifest.File
+		inPrev = inPrev && pe.Kind == manifest.File && pe.Hash != "" // sem hash: já estava lá, o deployer não o enviou
 		switch {
 		case inRemote && r.Symlink: // nunca chmod: seguiria o link
 			p.Upload = append(p.Upload, e.Path)
@@ -183,8 +184,22 @@ func Build(in Input) Plan {
 	for path := range local {
 		folded[strings.ToLower(path)] = struct{}{}
 	}
+	kept := make(map[string]struct{}, len(in.Keep))
+	for _, path := range in.Keep {
+		kept[strings.ToLower(path)] = struct{}{}
+	}
+	underKept := func(path string) bool {
+		low := strings.ToLower(path)
+		_, found := kept[low]
+		ancestors(low, func(d string) {
+			if _, ok := kept[d]; ok {
+				found = true
+			}
+		})
+		return found
+	}
 	for path, r := range in.Remote {
-		if _, ok := local[path]; ok {
+		if _, ok := local[path]; ok || underKept(path) {
 			continue
 		}
 		if pe, ok := prev(path); ok && pe.Files { // "files" nunca é apagado, nem com --mirror
@@ -207,6 +222,13 @@ func Build(in Input) Plan {
 	}
 	nonEmpty := map[string]struct{}{}
 	mark := func(d string) { nonEmpty[d] = struct{}{} }
+	if in.Prev != nil {
+		for _, pe := range in.Prev.Entries { // o que nunca é apagado pode estar no exclude, fora da listagem, e segura a pasta dele
+			if pe.Files {
+				ancestors(pe.Path, mark)
+			}
+		}
+	}
 	for path := range in.Remote {
 		_, c := cand[path]
 		_, g := gone[path]

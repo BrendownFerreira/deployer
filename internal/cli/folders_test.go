@@ -57,6 +57,18 @@ func TestUnknownKeyOfOtherProjectStopsPush(t *testing.T) {
 	}
 }
 
+// O alvo que nenhum projeto usa também tem chave.
+func TestUnknownKeyOfUnusedTargetStopsPush(t *testing.T) {
+	x := multiFx(t, func(_ map[string]obj, targets map[string]any) {
+		targets["o"] = obj{"type": "sftp", "host": "o", "user": "u", "path": "/o", "key_file": "../b/seg/${DEP_T_FALTA}.pem"}
+	})
+	write(t, filepath.Join(x.root, "b", "seg", "prod.pem"), "CHAVE")
+	code, _, errs := runHk(t, x.env, "push", "b", "--yes", "-c", x.cfg)
+	if code != 2 || x.has("") || !strings.Contains(errs, "DEP_T_FALTA") || !strings.Contains(errs, `"o"`) {
+		t.Errorf("%d %s", code, errs)
+	}
+}
+
 func fileList(t *testing.T, p map[string]any, key, a, b string) (out []string) {
 	t.Helper()
 	l, ok := p["plan"].(map[string]any)[key].([]any)

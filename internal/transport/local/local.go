@@ -289,16 +289,21 @@ func (l *local) Link(_ context.Context, to, p string) error {
 	if serr := os.Symlink(filepath.FromSlash(to), tmp); serr != nil {
 		return serr
 	}
+	old := ""
 	if err == nil && runtime.GOOS == "windows" { // lá o Rename não substitui um link para pasta
-		err = os.Remove(dst)
-	} else {
-		err = nil
+		if old, err = os.Readlink(dst); err == nil {
+			err = os.Remove(dst)
+		}
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
 	}
-	if err == nil {
-		err = Patient(func() error { return os.Rename(tmp, dst) })
-	}
-	if err != nil {
+	if err = Patient(func() error { return os.Rename(tmp, dst) }); err != nil {
 		os.Remove(tmp)
+		if old != "" {
+			err = errors.Join(err, os.Symlink(old, dst))
+		}
 	}
 	return err
 }

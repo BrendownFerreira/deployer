@@ -78,12 +78,12 @@ func (c *Config) Private() []string {
 	return out
 }
 
-// LostPrivate é o erro de um envio cuja origem pode conter um arquivo de Private de outro projeto que não se sabe
-// qual é, porque falta uma variável no caminho dele: sem isto ele subiria com o próprio nome.
+// LostPrivate é o erro de um envio cuja origem pode conter um arquivo de Private de outro projeto ou alvo que não se
+// sabe qual é, porque falta uma variável no caminho dele: sem isto ele subiria com o próprio nome.
 func (c *Config) LostPrivate() error {
 	home, _ := os.UserHomeDir()
 	for _, s := range c.siblings {
-		if s.Project == "" || s == c {
+		if s == c {
 			continue
 		}
 		for _, n := range slices.Sorted(maps.Keys(s.Targets)) {
@@ -102,7 +102,7 @@ func (c *Config) LostPrivate() error {
 				_, in := paths.Under(c.Source, dir)
 				_, over := paths.Under(dir, c.Source)
 				if in || over {
-					return InProject(s.Project, fmt.Errorf("%s: %q pode estar na pasta que este envio publica, e falta a variável que diz qual arquivo é; defina-a", l.field, l.raw))
+					return InProject(s.Project, fmt.Errorf("%w: alvo %q: %s: %q pode estar na pasta que este envio publica, e falta a variável que diz qual arquivo é; defina-a", ErrConfig, n, l.field, l.raw))
 				}
 			}
 		}

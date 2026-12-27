@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -129,8 +131,19 @@ func (d *deploy) planLinks(guard stateGuard, undecided bool) (out []plan.Link, e
 			if l.Cur, err = lk.Readlink(d.ctx, at(p)); err != nil {
 				return nil, fmt.Errorf("para onde aponta o link %s: %w", p, err)
 			}
-			if l.Action = plan.LinkUpdate; l.Cur == l.To {
+			l.Action = plan.LinkUpdate
+			if l.Cur == l.To || d.tg.Type == "local" && l.Cur == filepath.ToSlash(l.To) {
 				l.Action = plan.LinkSame
+				// no Windows, o link criado antes de o alvo existir não abre a pasta que nasceu depois: é refeito
+				if _, err := d.t.Follow(d.ctx, at(p)); err != nil && runtime.GOOS == "windows" {
+					to := l.To
+					if !path.IsAbs(to) {
+						to = transport.Join(path.Dir(at(p)), to)
+					}
+					if _, err := d.t.Follow(d.ctx, to); err == nil {
+						l.Action = plan.LinkUpdate
+					}
+				}
 			}
 		case c.IfExists == "":
 			return nil, fmt.Errorf(`symlinks: já existe %q no destino, e não é um link; diga o que fazer com if_exists: "backup" (muda o nome), "replace" (apaga) ou "keep" (deixa como está)`, p)
@@ -140,7 +153,7 @@ func (d *deploy) planLinks(guard stateGuard, undecided bool) (out []plan.Link, e
 			return nil, fmt.Errorf("%w: symlinks: não dá para saber se o histórico (state_dir) fica dentro de %q; use caminhos absolutos em path e state_dir", config.ErrConfig, p)
 		default:
 			l.Action, l.Dir = c.IfExists, i.Dir
-			if l.Aside, err = d.freeName(p); err != nil {
+			if l.Aside, err = d.freeName(p, out); err != nil {
 				return nil, err
 			}
 			if l.Action == plan.LinkReplace && i.Dir {
@@ -161,11 +174,24 @@ func (d *deploy) planLinks(guard stateGuard, undecided bool) (out []plan.Link, e
 }
 
 // freeName é o primeiro nome livre entre p.old, p.old-2, p.old-3...
-func (d *deploy) freeName(p string) (string, error) {
+func (d *deploy) freeName(p string, links []plan.Link) (string, error) {
+	used := map[string]bool{} // o que este push ainda vai criar
+	for _, e := range d.entries {
+		used[strings.ToLower(e.Path)] = true
+	}
+	for l := range d.cfg.Symlinks {
+		used[strings.ToLower(l)] = true
+	}
+	for _, l := range links {
+		used[strings.ToLower(l.Aside)] = true
+	}
 	for n := 1; ; n++ {
 		name := p + ".old"
 		if n > 1 {
 			name += fmt.Sprintf("-%d", n)
+		}
+		if used[strings.ToLower(name)] {
+			continue
 		}
 		switch _, err := d.t.Stat(d.ctx, transport.Join(d.tg.Path, name)); {
 		case errors.Is(err, fs.ErrNotExist):
@@ -174,6 +200,28 @@ func (d *deploy) freeName(p string) (string, error) {
 			return "", fmt.Errorf("stat de %s: %w", name, err)
 		}
 	}
+}
+
+// protected são os caminhos fora da listagem que o destino pode ter com outras maiúsculas: --mirror não os apaga.
+func (d *deploy) protected() []string {
+	return slices.Concat(slices.Collect(maps.Keys(d.cfg.Symlinks)), slices.Collect(maps.Keys(d.cfg.KeepFiles)))
+}
+
+// ready tira do plano o link cujo alvo este mesmo push apaga, como uma pasta que hoje é link e o --mirror remove
+// para o próximo push criar de verdade: até lá o que está no lugar do link continua servindo.
+func (d *deploy) ready(links []plan.Link, p plan.Plan) []plan.Link {
+	return slices.DeleteFunc(links, func(l plan.Link) bool {
+		to := path.Join(path.Dir(l.Path), l.To)
+		if path.IsAbs(l.To) {
+			to, _ = below(d.tg.Path, path.Clean(l.To), false)
+		}
+		i := slices.IndexFunc(slices.Concat(p.Delete, p.RemoveDir), func(del string) bool { _, ok := below(del, to, false); return ok })
+		if !l.Todo() || i < 0 {
+			return false
+		}
+		d.warn(fmt.Sprintf("symlinks: %s fica para o próximo push, porque este apaga %s, para onde ele aponta", l.Path, slices.Concat(p.Delete, p.RemoveDir)[i]))
+		return true
+	})
 }
 
 func (d *deploy) hideBackups() {

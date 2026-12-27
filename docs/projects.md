@@ -110,7 +110,7 @@ It is sent again whenever it changes. To send it only once and then leave the se
 "send_as": { ".env.example": { "to": ".env", "if_exists": "keep" } }
 ```
 
-If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push. If the path starts with the variable, it is taken as a path inside the project.
+If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push. If the path starts with the variable, it is taken as a path inside the project. The same goes for `key_file`, `password_file` and `passphrase_file` of every target in the file, including those this push does not use; these start from the folder of `deployer.json`.
 
 ## Create folders on the server
 
@@ -149,7 +149,9 @@ A link that already points there is left alone, and one that points somewhere el
 | `keep` | It stays, and the link is not created |
 
 - Links are created after all the files are sent. If a file fails, no link changes.
-- If the server refuses the link, what was there goes back to its place.
+- If the server refuses the link, or the link leads to something that does not exist, what was there goes back to its place and the push fails. Where there was nothing, a link to something that does not exist yet is created, with a warning.
+- If the same push deletes the place the link points to, which only `--mirror` does, the link waits for the next push, with a warning.
+- If your project has no files at all, `replace` stops the push, as with any other deletion. Use `--allow-empty` if that is what you want.
 - Nothing is sent to the path of the link, even if your project has a folder with that name.
 - `--mirror` does not delete the link, nor the `.old` copies while `if_exists` is `backup`.
 - After you remove a link from the config, it stays on the server, but `--mirror` deletes it.

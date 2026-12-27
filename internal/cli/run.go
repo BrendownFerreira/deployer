@@ -638,8 +638,9 @@ func (d *deploy) plan() error {
 			linked = append(linked, e.Path)
 		}
 	}
-	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror})
+	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror, Keep: d.protected()})
 	guard.filter(&p)
+	links = d.ready(links, p)
 	p.Links = links
 	d.p = p
 	jp := toJSONPlan(p, d.fsrc)
@@ -656,8 +657,14 @@ func (d *deploy) plan() error {
 		shown.Drift = slices.DeleteFunc(slices.Clone(p.Drift), func(d string) bool { return slices.Contains(linked, d) })
 		a.printPlan(d.label, shown, d.cfg.FilesKey(), d.filesShown(), jp.Folders, d.hk, o.verbose)
 	}
-	if d.noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
-		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))
+	del := len(p.Delete)
+	for _, l := range links {
+		if l.Action == plan.LinkReplace {
+			del += max(1, len(l.Items))
+		}
+	}
+	if d.noFiles && del > 0 && !o.allowEmpty { // em geral um build que falhou calado
+		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", del)
 		if o.cmd == "push" {
 			return errors.New(msg)
 		}
@@ -695,7 +702,7 @@ func (d *deploy) apply() error {
 	if !d.todo {
 		d.removeOrphans()
 		d.setResult(newResult(apply.Result{}))
-		return nil
+		return d.saveMarks()
 	}
 	a, o, tg, ctx, t, p := d.a, d.o, d.tg, d.ctx, d.t, d.p
 	d.removeOrphans()
@@ -744,8 +751,9 @@ func (d *deploy) apply() error {
 			}
 			show(op, p)
 		}
-		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: d.cfg.Source, Plan: p, Local: d.entries,
-			Prev: d.prev, Remote: d.remote, Files: d.fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress, Sent: sent})
+		pr := d.params()
+		pr.ForceDelete, pr.Progress, pr.Sent = o.forceDelete, progress, sent
+		ares, man := apply.Run(ctx, pr)
 		d.warn(ares.Warnings...)
 		d.transportWarnings()
 		if tg.Type == "ftp" && !t.Caps().Chmod { // o aviso do transporte é geral; o de um segredo cita o arquivo
@@ -766,12 +774,9 @@ func (d *deploy) apply() error {
 		if d.lockLost() {
 			return errLockLost // o estado agora é do outro push: gravar aqui passaria por cima do dele
 		}
-		host, _ := os.Hostname()
-		man.Hash, man.Origin = hashAlgo, host
-		if err := state.Save(sctx, d.loc, man, tg.Keep); err != nil {
-			saveErr = fmt.Errorf("manifesto não gravado: %w", err)
-		}
+		saveErr = d.save(man)
 	} else {
+		saveErr = d.saveMarks()
 		d.transportWarnings() // plano vazio com hooks: os avisos do transporte também valem
 	}
 
@@ -792,6 +797,41 @@ func (d *deploy) apply() error {
 		return errFailed
 	}
 	return hookErr
+}
+
+func (d *deploy) params() apply.Params {
+	return apply.Params{T: d.t, Root: d.tg.Path, Src: d.cfg.Source, Plan: d.p, Local: d.entries, Prev: d.prev, Remote: d.remote,
+		Files: d.fsrc, Keep: d.cfg.KeepFiles, Concurrency: d.tg.Concurrency}
+}
+
+func (d *deploy) save(man *manifest.Manifest) error {
+	host, _ := os.Hostname()
+	man.Hash, man.Origin = hashAlgo, host
+	if err := state.Save(context.WithoutCancel(d.ctx), d.loc, man, d.tg.Keep); err != nil {
+		return fmt.Errorf("manifesto não gravado: %w", err)
+	}
+	return nil
+}
+
+// saveMarks grava o histórico de um push sem nada a enviar quando ele ainda não sabe que um item nunca pode ser
+// apagado: depois de o item sair do config, só o histórico lembra disso.
+func (d *deploy) saveMarks() error {
+	if d.o.cmd != "push" {
+		return nil
+	}
+	prev := map[string]*manifest.Entry{}
+	if d.prev != nil {
+		prev = d.prev.Index()
+	}
+	marked := func(p string) bool { return prev[p] != nil && prev[p].Files }
+	if !slices.ContainsFunc(d.entries, func(e manifest.Entry) bool { return e.Files && !marked(e.Path) }) &&
+		!slices.ContainsFunc(slices.Collect(maps.Keys(d.cfg.KeepFiles)), func(p string) bool { return !marked(p) }) {
+		return nil
+	}
+	if d.lockLost() {
+		return errLockLost
+	}
+	return d.save(apply.Manifest(d.params()))
 }
 
 // buildResult monta o result do JSON e imprime cada falha em stderr, sem segredos.

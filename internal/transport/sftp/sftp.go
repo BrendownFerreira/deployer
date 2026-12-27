@@ -540,7 +540,11 @@ func (s *client) Link(ctx context.Context, to, p string) error {
 		}
 		tmp = transport.TempName(p)
 		err := l.c.Symlink(to, tmp)
-		if err == nil { // há servidor que lê os dois argumentos na ordem inversa
+		if err == nil { // há servidor que lê os dois argumentos na ordem inversa, e cria em to um link para tmp
+			if cur, rerr := l.c.ReadLink(to); rerr == nil && cur == tmp {
+				l.c.Remove(to)
+				return errors.New("este servidor recebe os dados do link na ordem trocada, e o link não foi criado")
+			}
 			var cur string
 			if cur, err = l.c.ReadLink(tmp); err == nil && cur != to {
 				err = fmt.Errorf("o servidor criou o link para %q", cur)
