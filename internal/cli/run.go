@@ -265,7 +265,7 @@ func (a *app) addSecrets(tg *config.Target, hook []string) {
 	}
 	for _, get := range []func(func(string) string) (string, error){tg.LoginPassword, tg.LoginPassphrase} {
 		if s, err := get(tg.Getenv); err == nil { // o erro de leitura aparece no login
-			a.secrets = append(a.secrets, s)
+			hook = append(slices.Clip(hook), s)
 		}
 	}
 	for _, sec := range hook {

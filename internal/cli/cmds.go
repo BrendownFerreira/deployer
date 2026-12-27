@@ -136,8 +136,14 @@ func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []strin
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		own = append(own, abs)
 	}
+	home, _ := os.UserHomeDir()
 	for _, t := range cfg.Targets {
-		own = append(own, t.PasswordFile, t.PassphraseFile, t.KeyFile)
+		own = append(own, t.PasswordFile, t.PassphraseFile)
+		if t.Key != "" { // Key traz também o key_file; relativa, parte da pasta do comando, como no login
+			if k, err := filepath.Abs(paths.ExpandHome(t.Key, home)); err == nil {
+				own = append(own, k)
+			}
+		}
 	}
 	for _, p := range own {
 		if rel, err := filepath.Rel(cfg.Source, p); p != "" && err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

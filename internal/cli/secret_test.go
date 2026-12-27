@@ -79,3 +79,43 @@ func TestTrustShowsSecretFiles(t *testing.T) {
 		t.Fatalf("código %d: %s %s", code, out, errs)
 	}
 }
+
+// A chave dentro do projeto não sobe, escrita com "~" ou no campo antigo, que parte da pasta do comando.
+func TestKeyInsideSourceNeverSent(t *testing.T) {
+	for name, c := range map[string][2]string{"key_file com ~": {"key_file", "~/id.txt"}, "key com ~": {"key", "~/id.txt"}, "key relativa": {"key", "id.txt"}} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, func(cfg, tg map[string]any) {
+				cfg["targets"].(map[string]any)["vps"] = obj{"type": "sftp", "host": "h", "user": "u", "path": "/p", c[0]: c[1]}
+			})
+			write(t, filepath.Join(f.src, "id.txt"), "x")
+			write(t, filepath.Join(f.src, "b.txt"), "b")
+			trustCfg(t, f.cfg)
+			t.Setenv("HOME", f.src)
+			t.Setenv("USERPROFILE", f.src)
+			t.Chdir(f.src)
+			if code, out, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg); code != 0 {
+				t.Fatalf("código %d: %s %s", code, out, errs)
+			}
+			if _, err := os.Stat(filepath.Join(f.dst, "b.txt")); err != nil {
+				t.Error(err)
+			}
+			if _, err := os.Stat(filepath.Join(f.dst, "id.txt")); err == nil {
+				t.Error("a chave foi enviada")
+			}
+		})
+	}
+}
+
+// O filtro é por linha: cada linha de uma frase com várias também é mascarada.
+func TestMultilineSecretIsMasked(t *testing.T) {
+	f := setup(t, func(cfg, tg map[string]any) {
+		tg["passphrase"] = "vazou-linha1\nvazou-linha2"
+		tg["hooks"] = obj{"local": obj{"before": []string{"sort lida.txt"}}}
+	})
+	write(t, filepath.Join(f.src, "lida.txt"), "vazou-linha1\nvazou-linha2\n")
+	trustCfg(t, f.cfg)
+	code, out, errs := run(t, false, "push", "local", "--yes", "-c", f.cfg)
+	if code != 0 || !strings.Contains(out+errs, "***") || strings.Contains(out+errs, "vazou-linha") {
+		t.Fatalf("código %d: %s\n%s", code, out, errs)
+	}
+}
