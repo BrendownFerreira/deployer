@@ -281,8 +281,10 @@ func TestProjectDestinations(t *testing.T) {
 		"dentro, excluído": {func(p map[string]obj) {
 			p["b"] = obj{"path": "../b", "targets": []string{"s"}, "exclude": []string{"/a/", "/c/"}}
 		}, ""},
-		"nome parecido": {func(p map[string]obj) { p["a"]["to"] = "bb" }, ""},
-		"fundo":         {func(p map[string]obj) { p["a"]["to"] = "b/x/y" }, `"/x/y/"`},
+		"folders dentro do outro": {func(p map[string]obj) { outer(p, "/a/"); p["b"]["folders"] = obj{"a/x": "0755"} }, "folders"},
+		"folders cria a do outro": {func(p map[string]obj) { outer(p, "/a/"); p["b"]["folders"] = obj{"a": "0755"} }, ""},
+		"nome parecido":           {func(p map[string]obj) { p["a"]["to"] = "bb" }, ""},
+		"fundo":                   {func(p map[string]obj) { p["a"]["to"] = "b/x/y" }, `"/x/y/"`},
 	} {
 		x := multiFx(t, func(p map[string]obj, _ map[string]any) { c.edit(p) })
 		for _, cmd := range []string{"validate", "plan"} {
@@ -341,8 +343,7 @@ func TestSendAsOnlyUnderNewName(t *testing.T) {
 // O que esta versão ainda não aplica não pode ser ignorado calado.
 func TestPushRefusesWhatItDoesNotApply(t *testing.T) {
 	for k, v := range map[string]any{
-		"folders": obj{"x": "0755"}, "symlinks": obj{"x": "y"}, "permissions": obj{"owner": obj{"x": ":g"}},
-		"send_as": obj{"a.txt": obj{"to": "z", "if_exists": "keep"}},
+		"symlinks": obj{"x": "y"}, "permissions": obj{"owner": obj{"x": ":g"}},
 	} {
 		x := multiFx(t, func(p map[string]obj, _ map[string]any) { p["a"][k] = v })
 		if code, _, errs := runHk(t, x.env, "push", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, k) || x.has("") {

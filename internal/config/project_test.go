@@ -180,6 +180,7 @@ func TestProjectErrors(t *testing.T) {
 		"var no to":        {p(`"targets":["vps"],"to":"${X}"`), "to"},
 		"mesmo destino":    {p(`"targets":["vps"],"send_as":{"x":"z","y":"z"}`), `"z"`},
 		"destino sobe":     {p(`"targets":["vps"],"send_as":{"x":"../z"}`), "send_as"},
+		"arquivo e pasta":  {p(`"targets":["vps"],"send_as":{"x":"a"},"folders":{"a/b":"0755"}`), "a/b"},
 		"pasta sobe":       {p(`"targets":["vps"],"folders":{"../z":"0755"}`), "folders"},
 		"link sobe":        {p(`"targets":["vps"],"symlinks":{"../z":"x"}`), "symlinks"},
 		"link em ftp":      {p(`"targets":["f"],"symlinks":{"z":"x"}`), "symlinks"},

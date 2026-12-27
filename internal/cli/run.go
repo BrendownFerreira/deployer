@@ -345,7 +345,7 @@ type deploy struct {
 	entries []manifest.Entry
 	noFiles bool              // a origem não tem nenhum arquivo, fora os de files
 	fsrc    map[string]string // files: destino -> origem absoluta
-	fdirs   []string          // pastas de files que a origem não tem
+	fdirs   []string          // pastas de files e folders que a origem não tem
 
 	conn    *conn
 	all     []config.Job        // todos os envios do config, também os que não foram pedidos
@@ -441,6 +441,9 @@ func (d *deploy) check() (err error) {
 	if len(cfg.NotApplied) > 0 {
 		return fmt.Errorf("%w: o push desta versão ainda não aplica: %s", config.ErrConfig, strings.Join(cfg.NotApplied, ", "))
 	}
+	if err := cfg.LostPrivate(); err != nil {
+		return err
+	}
 	if d.m, d.r, err = compileRules(cfg, tg, d.o.config, true); err != nil {
 		return err
 	}
@@ -490,9 +493,11 @@ func (d *deploy) scan() error {
 	}
 	d.warn(sc.Warnings...)
 	d.noFiles = !slices.ContainsFunc(sc.Entries, func(e manifest.Entry) bool { return e.Kind == manifest.File })
-	d.fsrc, d.fdirs, err = addFiles(cfg, tg, d.r, &sc)
+	if d.fsrc, d.fdirs, err = addFiles(cfg, tg, d.r, &sc); err != nil {
+		return err
+	}
 	d.entries = sc.Entries
-	return err
+	return d.addFolders()
 }
 
 func (d *deploy) transportWarnings() {
@@ -589,6 +594,10 @@ func (d *deploy) plan() error {
 	for dest := range d.fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
 		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dest)); {
 		case err == nil:
+			if d.cfg.KeepFiles[dest] { // não é nem comparado: o que está lá é do destino
+				d.entries = slices.DeleteFunc(d.entries, func(e manifest.Entry) bool { return e.Path == dest })
+				continue
+			}
 			i.Path = dest
 			remote[dest] = i
 		case !errors.Is(err, fs.ErrNotExist):
@@ -600,17 +609,21 @@ func (d *deploy) plan() error {
 		case err == nil && i.Dir:
 			i.Path = dir
 			remote[dir] = i
+			if _, ok := d.cfg.Folders[dir]; ok {
+				continue
+			}
 			for k := range d.entries {
 				if d.entries[k].Path == dir {
 					d.entries[k].Mode = ""
 				}
 			}
 		case err == nil: // um link levaria o arquivo, que costuma ser segredo, para fora da raiz do destino
-			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: %s não grava através dela; aponte %[2]s para a pasta real", dir, d.cfg.FilesKey())
+			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: %s não grava através dela; aponte %[2]s para a pasta real", dir, d.dirKey(dir))
 		case !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("stat de %s: %w", dir, err)
 		}
 	}
+	d.keepFolders()
 	if len(d.orphans) > 0 {
 		d.warn(fmt.Sprintf("temporários órfãos no destino: %d", len(d.orphans)))
 	}
@@ -625,6 +638,9 @@ func (d *deploy) plan() error {
 	guard.filter(&p)
 	d.p = p
 	jp := toJSONPlan(p, d.fsrc)
+	if d.cfg.Project != "" {
+		jp.Folders = d.foldersPlan()
+	}
 	jp.Hooks = newJSONHooks(d.hk)
 	d.rep.Plan = jp
 	if !o.json {
@@ -633,7 +649,7 @@ func (d *deploy) plan() error {
 		}
 		shown := p // o link barrado não será sobrescrito, que é o que o título das divergências diz
 		shown.Drift = slices.DeleteFunc(slices.Clone(p.Drift), func(d string) bool { return slices.Contains(linked, d) })
-		a.printPlan(d.label, shown, d.cfg.FilesKey(), d.filesShown(), d.hk, o.verbose)
+		a.printPlan(d.label, shown, d.cfg.FilesKey(), d.filesShown(), jp.Folders, d.hk, o.verbose)
 	}
 	if d.noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
 		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))
@@ -870,7 +886,7 @@ func (d *deploy) filesShown() map[string]string {
 	for dest := range d.fsrc {
 		out[dest] = dest
 		if d.cfg.Project != "" {
-			out[dest] = d.tg.Files[dest] + " → " + dest
+			out[dest] = d.tg.FilesRaw[dest] + " → " + dest
 		}
 	}
 	return out
@@ -909,13 +925,19 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 		out[dest] = src
 		sc.Entries = append(sc.Entries, manifest.Entry{Path: dest, Kind: manifest.File, Size: st.Size(), Hash: h,
 			Mode: manifest.ModeString(r.FilesMode(dest)), Files: true})
-		for d := path.Dir(dest); d != "."; d = path.Dir(d) {
-			if !have[d] {
-				have[d] = true
-				dirs = append(dirs, d)
-				sc.Entries = append(sc.Entries, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: manifest.ModeString(r.Mode(d, true))})
-			}
-		}
+		dirs = append(dirs, addDirs(path.Dir(dest), r, have, &sc.Entries)...)
 	}
 	return out, dirs, nil
+}
+
+// addDirs acrescenta a entries dir e as pastas acima dela que ainda não estão em have, e as devolve.
+func addDirs(dir string, r *perm.Resolver, have map[string]bool, entries *[]manifest.Entry) (dirs []string) {
+	for d := dir; d != "."; d = path.Dir(d) {
+		if !have[d] {
+			have[d] = true
+			dirs = append(dirs, d)
+			*entries = append(*entries, manifest.Entry{Path: d, Kind: manifest.Dir, Mode: manifest.ModeString(r.Mode(d, true))})
+		}
+	}
+	return dirs
 }

@@ -78,6 +78,34 @@ func (c *Config) Private() []string {
 	return out
 }
 
+// LostPrivate é o erro de um envio cuja origem pode conter um arquivo de Private de outro projeto que não se sabe
+// qual é, porque falta uma variável no caminho dele: sem isto ele subiria com o próprio nome.
+func (c *Config) LostPrivate() error {
+	home, _ := os.UserHomeDir()
+	for _, s := range c.siblings {
+		if s.Project == "" || s == c {
+			continue
+		}
+		for _, n := range slices.Sorted(maps.Keys(s.Targets)) {
+			for _, l := range s.Targets[n].lost {
+				dir, _, _ := strings.Cut(l.raw, "${")
+				dir = dir[:strings.LastIndexAny(dir, `/\`)+1] // a parte do caminho que se conhece
+				if l.field == "send_as" {
+					dir = s.FromProject(dir)
+				} else {
+					dir = s.Resolve(paths.ExpandHome(dir, home))
+				}
+				_, in := paths.Under(c.Source, dir)
+				_, over := paths.Under(dir, c.Source)
+				if in || over {
+					return InProject(s.Project, fmt.Errorf("%s: %q pode estar na pasta que este envio publica, e falta a variável que diz qual arquivo é; defina-a", l.field, l.raw))
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // LoadSingle é o Load dos comandos que ainda só tratam um projeto por arquivo.
 // shortcut: recusa projects; sai quando pull e explain aprenderem a percorrer Jobs.
 func LoadSingle(path string) (*Config, error) {
@@ -170,17 +198,33 @@ type projectFields struct {
 	Pull  map[string]*PullSource `json:"pull"`
 }
 
-// toValue lê o valor de send_as e de symlinks: texto, ou objeto com "to".
-func toValue(b json.RawMessage) (string, error) {
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		return s, nil
+// Folder é uma pasta de folders. Keep: se ela já existe, nem o modo muda.
+type Folder struct {
+	Mode string
+	Keep bool
+}
+
+// value lê um valor de send_as, folders ou symlinks: texto, ou objeto com o texto em key.
+func value(b json.RawMessage, key string) (text, ifExists string, err error) {
+	if json.Unmarshal(b, &text) == nil {
+		return text, "", nil
 	}
-	var o struct {
-		To string `json:"to"`
+	var o map[string]string
+	err = json.Unmarshal(b, &o)
+	return o[key], o["if_exists"], err
+}
+
+// apply lê para c as chaves que não existem no formato sem projects; check já as conferiu.
+func (p *projectFields) apply(c *Config) {
+	c.Folders, c.KeepFiles = map[string]Folder{}, map[string]bool{}
+	for k, b := range p.Folders {
+		mode, ifExists, _ := value(b, "mode")
+		c.Folders[k] = Folder{mode, ifExists == "keep"}
 	}
-	err := json.Unmarshal(b, &o)
-	return o.To, err
+	for _, b := range p.SendAs {
+		to, ifExists, _ := value(b, "to")
+		c.KeepFiles[to] = ifExists == "keep"
+	}
 }
 
 // check aplica as regras que o schema não cobre e devolve o send_as como files (destino -> origem).
@@ -204,7 +248,7 @@ func (p *projectFields) check() (map[string]string, error) {
 	}
 	files := map[string]string{}
 	for _, src := range slices.Sorted(maps.Keys(p.SendAs)) {
-		to, err := toValue(p.SendAs[src])
+		to, _, err := value(p.SendAs[src], "to")
 		if err == nil {
 			err = dest("send_as", to)
 		}
@@ -225,12 +269,19 @@ func (p *projectFields) check() (map[string]string, error) {
 		if err := dest("symlinks", k); err != nil {
 			return nil, err
 		}
-		to, err := toValue(p.Symlinks[k])
+		to, _, err := value(p.Symlinks[k], "to")
 		if err != nil {
 			return nil, err
 		}
 		if strings.Contains(to, "${") {
 			return nil, errors.New("symlinks: não aceita ${VAR}")
+		}
+	}
+	for to := range files { // nada cabe dentro de um arquivo
+		for _, o := range slices.Concat(slices.Sorted(maps.Keys(files)), slices.Sorted(maps.Keys(p.Folders))) {
+			if strings.HasPrefix(o+"/", to+"/") && (o != to || p.Folders[o] != nil) {
+				return nil, fmt.Errorf("send_as grava o arquivo %q, e %q precisa que ele seja uma pasta", to, o)
+			}
 		}
 	}
 	return files, nil
@@ -266,20 +317,8 @@ func (p *projectFields) supports(typ string, rootOwner bool) error {
 // notApplied lista o que o schema já aceita e o push ainda não faz: ignorar calado publicaria pela metade.
 // shortcut: some quando as chaves forem aplicadas.
 func (p *projectFields) notApplied(rootOwner bool) (out []string) {
-	if len(p.Folders) > 0 {
-		out = append(out, "folders")
-	}
 	if len(p.Permissions.Owner) > 0 || rootOwner {
 		out = append(out, "permissions.owner")
-	}
-	for _, src := range slices.Sorted(maps.Keys(p.SendAs)) {
-		var v struct {
-			IfExists string `json:"if_exists"`
-		}
-		if json.Unmarshal(p.SendAs[src], &v) == nil && v.IfExists == "keep" {
-			out = append(out, "send_as com if_exists")
-			break
-		}
 	}
 	if len(p.Symlinks) > 0 {
 		out = append(out, "symlinks")
@@ -389,6 +428,7 @@ func (c *Config) loadProject(name string, all map[string]fields, exclude, permis
 		return fmt.Errorf("env_file: %v", err)
 	}
 	env = env.over(root)
+	p.apply(&base)
 	base.NotApplied = p.notApplied(hasOwner(permissions))
 	for _, tn := range p.Targets {
 		conn, ok := targets[tn]

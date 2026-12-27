@@ -304,6 +304,11 @@ func checkDestinations(cfg *config.Config, cfgPath string, trusted bool) error {
 					return fmt.Errorf("%w: o send_as de %s grava %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
 				}
 			}
+			for _, f := range slices.Sorted(maps.Keys(out.j.Config.Folders)) {
+				if sub, ok := below(rel, f, out.fold); ok && sub != "" { // a própria pasta do outro projeto pode ser criada
+					return fmt.Errorf("%w: o folders de %s cria %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
+				}
+			}
 		}
 	}
 	return nil

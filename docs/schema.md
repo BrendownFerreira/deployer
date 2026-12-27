@@ -241,13 +241,14 @@ With `projects`, one file describes several projects. The guide is [Several proj
 | `extends` | no | none | Name of another project to start from. A field written here replaces the inherited one; only `exclude` is added |
 | `env_file` | no | none | Variables of this project, relative to `path`. They win over the `env_file` at the top; the terminal wins over both |
 | `exclude`, `permissions` | no | none | As in a target. Patterns start from `source` |
-| `send_as` | no | none | `local file: destination`. See [Send a file with another name](projects.md#send-a-file-with-another-name) |
+| `send_as` | no | none | `local file: destination`, or `{ "to": destination, "if_exists": "replace" or "keep" }`. `replace` is the default. See [Send a file with another name](projects.md#send-a-file-with-another-name) |
+| `folders` | no | none | `destination folder: mode`, or `{ "mode": mode, "if_exists": "keep" }`. See [Create folders on the server](projects.md#create-folders-on-the-server) |
 | `hooks` | no | none | See [Hooks](#hooks). Local commands run in `path` |
 | `pull` | no | none | Accepted, but `pull` does not read a config with `projects` yet |
 
 Two projects cannot have [the same destination, or one inside the other](projects.md#two-projects-on-the-same-server).
 
-`validate` already accepts `folders`, `symlinks`, `permissions.owner` and the `if_exists` of `send_as`, but this version does not apply them: `plan` and `push` stop with exit code 2 instead of ignoring them.
+`validate` already accepts `symlinks` and `permissions.owner`, but this version does not apply them: `plan` and `push` stop with exit code 2 instead of ignoring them.
 
 ## Variables
 

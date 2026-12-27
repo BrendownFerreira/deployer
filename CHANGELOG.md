@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Several projects in one `deployer.json`, with `projects`: each one has its folder, rules and commands, and `deployer push` sends them all with one question. `deployer push site api` and `--target` choose which. Configs without `projects` work as before. See [Several projects](docs/projects.md).
+- In a project, `send_as` with `"if_exists": "keep"` sends a file only when the server does not have it yet.
+- In a project, `folders` creates folders on the server with the permission you choose, even when they are in `exclude`. See [Create folders on the server](docs/projects.md#create-folders-on-the-server).
 - New ways to give a password or the passphrase of a key: as text in the config (`password`, `passphrase`) or in a file (`password_file`, `passphrase_file`). `password_env` and `passphrase_env` still work. Two ways for the same one is an error. See [Passwords and passphrases](docs/targets.md#passwords-and-passphrases).
 - `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
 - The key, password and passphrase files named in the config are never sent, even when they are inside the project.

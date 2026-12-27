@@ -67,6 +67,14 @@ type jsonPlan struct {
 	UntrackedOverwritten []string    `json:"untracked_overwritten"`
 	Files                []jsonFile  `json:"files"`
 	Hooks                jsonHooks   `json:"hooks"`
+
+	Folders []jsonFolder `json:"folders,omitzero"` // só com projects
+}
+
+type jsonFolder struct {
+	Path   string `json:"path"`
+	Mode   string `json:"mode"`   // como está no config
+	Action string `json:"action"` // "create", "chmod" ou "same"
 }
 
 type jsonHookList struct {
@@ -125,7 +133,8 @@ func toJSONPlan(p plan.Plan, files map[string]string) *jsonPlan {
 		}
 		fl = append(fl, jsonFile{d, act})
 	}
-	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten), fl, newJSONHooks(config.Hooks{})}
+	return &jsonPlan{FirstDeploy: p.FirstDeploy, Mkdir: nz(p.Mkdir), Upload: nz(p.Upload), Chmod: ch, Delete: nz(p.Delete), RemoveDir: nz(p.RemoveDir),
+		Drift: nz(p.Drift), Foreign: nz(p.Foreign), UntrackedOverwritten: nz(p.UntrackedOverwritten), Files: fl, Hooks: newJSONHooks(config.Hooks{})}
 }
 
 func (a *app) writeJSON(r *report) {
@@ -163,7 +172,7 @@ func needsRun(h config.Hooks) bool {
 }
 
 // printPlan mostra o plano. files: destino -> como mostrá-lo.
-func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[string]string, hk config.Hooks, verbose bool) {
+func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[string]string, folders []jsonFolder, hk config.Hooks, verbose bool) {
 	first := ""
 	if p.FirstDeploy {
 		first = " (primeiro deploy)"
@@ -190,6 +199,12 @@ func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[s
 				mark = "+"
 			}
 			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(files[d]))
+		}
+	}
+	if len(folders) > 0 {
+		fmt.Fprintf(a.out, "Pastas de folders (%d):\n", len(folders))
+		for _, f := range folders {
+			fmt.Fprintf(a.out, "  %s %s %s\n", map[string]string{"create": "+", "chmod": "~", "same": "="}[f.Action], f.Mode, esc(f.Path))
 		}
 	}
 	if !hk.Empty() {

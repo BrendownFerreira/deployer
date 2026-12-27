@@ -73,6 +73,7 @@ type Target struct {
 	Permissions    *Permissions
 	Hooks          Hooks             `json:"hooks"`
 	Files          map[string]string `json:"files"`
+	FilesRaw       map[string]string `json:"-"` // Files como está no config: o valor de uma ${VAR} não vai para mensagens
 
 	Pull map[string]*PullSource `json:"pull"`
 
@@ -83,7 +84,11 @@ type Target struct {
 	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
 	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
 	excErr      error    // idem, só no exclude
+	lost        []lostPath
 }
+
+// lostPath é um arquivo que nunca deveria subir e que não se sabe qual é: falta uma variável no caminho dele.
+type lostPath struct{ field, raw string }
 
 // PullSource é uma origem do bloco pull.
 type PullSource struct {
@@ -230,14 +235,16 @@ func (h Hooks) Empty() bool {
 }
 
 type Config struct {
-	EnvFile     string   `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
-	EnvName     string   `json:"-"`        // como está no config, para mensagens
-	EnvData     []byte   `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
-	Dir         string   `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
-	Base        string   `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
-	Project     string   `json:"-"`        // o projeto deste envio; "" sem projects
-	NotApplied  []string `json:"-"`        // o que o projeto pede e o push ainda não faz
-	Projects    []string `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
+	EnvFile     string            `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
+	EnvName     string            `json:"-"`        // como está no config, para mensagens
+	EnvData     []byte            `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
+	Dir         string            `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
+	Base        string            `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
+	Project     string            `json:"-"`        // o projeto deste envio; "" sem projects
+	NotApplied  []string          `json:"-"`        // o que o projeto pede e o push ainda não faz
+	Folders     map[string]Folder `json:"-"`        // pastas do destino a criar
+	KeepFiles   map[string]bool   `json:"-"`        // destinos de Files que, se já existem, ficam como estão
+	Projects    []string          `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
 	jobs        []Job
 	siblings    []*Config // o config e todos os envios dele, para Private
 	to          string    // subpasta do projeto no path do alvo

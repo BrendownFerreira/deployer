@@ -143,6 +143,15 @@ func (r *Resolver) FilesMode(rel string) uint32 {
 	return steps[len(steps)-1].Result
 }
 
+// FolderMode é o modo de uma pasta de folders: value vale por cima das regras, e um relativo ("g+w") parte delas.
+func (r *Resolver) FolderMode(rel, value string) (uint32, error) {
+	o, err := parseOp(value)
+	if err != nil {
+		return 0, err
+	}
+	return o.apply(r.Mode(rel, true)), nil
+}
+
 // ExplainFiles é o Explain de um arquivo de "files", com a base e as regras de FilesMode.
 func (r *Resolver) ExplainFiles(rel string) []Step {
 	mode := uint32(0o600)

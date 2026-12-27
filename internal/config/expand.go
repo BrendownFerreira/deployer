@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -87,6 +88,9 @@ func expandTarget(t *Target, env envVars) error {
 		"password": &t.Password, "password_file": &t.PasswordFile, "passphrase": &t.Passphrase, "passphrase_file": &t.PassphraseFile} {
 		before := *p
 		*p, _ = one(n, *p, &t.connErr)
+		if *p == "" && (n == "key" || n == "key_file" || n == "password_file" || n == "passphrase_file") && before != "" {
+			t.lost = append(t.lost, lostPath{n, before})
+		}
 		if before != "" && *p == "" { // o schema exige não vazio; só o nome do campo, nunca o valor
 			fail(&t.connErr, fmt.Errorf("%s vazio depois de ${...}", n))
 		}
@@ -108,10 +112,12 @@ func expandTarget(t *Target, env envVars) error {
 	for i := range t.Exclude {
 		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i], &t.excErr)
 	}
+	t.FilesRaw = maps.Clone(t.Files)
 	for k, v := range t.Files {
 		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v, &t.err)
 		if v != "" && t.Files[k] == "" {
 			fail(&t.err, fmt.Errorf("files[%q] vazio depois de ${...}", k))
+			t.lost = append(t.lost, lostPath{"send_as", v})
 		}
 	}
 	hooks := func(prefix string, h Hooks, own *error, secrets *[]string) Hooks {

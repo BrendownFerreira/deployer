@@ -8,6 +8,7 @@ For a single project, keep the [simple format](../README.md#quick-start). It doe
 - [Plan and push](#plan-and-push)
 - [What happens in a push](#what-happens-in-a-push)
 - [Send a file with another name](#send-a-file-with-another-name)
+- [Create folders on the server](#create-folders-on-the-server)
 - [Two projects on the same server](#two-projects-on-the-same-server)
 - [Repeat less with `extends`](#repeat-less-with-extends)
 - [Moving from the simple format](#moving-from-the-simple-format)
@@ -102,13 +103,38 @@ The left side is the file on your computer, starting from the project's `path`. 
 - It can be outside the project, such as `../secrets/site.env`.
 - It is never deleted from the server, and arrives with mode `600`, like `files`. The web server must not publish it.
 
+It is sent again whenever it changes. To send it only once and then leave the server's copy alone, use `keep`:
+
+```json
+"send_as": { ".env.example": { "to": ".env", "if_exists": "keep" } }
+```
+
+If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push.
+
+## Create folders on the server
+
+`folders` creates folders that your project does not have, or that are in `exclude`, and sets their permission:
+
+```json
+"folders": {
+  "storage/app": "2775",
+  "uploads": { "mode": "0775", "if_exists": "keep" }
+}
+```
+
+- The left side is the folder on the server. The value is a mode, written as in [`permissions`](permissions.md), and wins over the rules there.
+- A folder that already exists gets the mode. With `keep`, it stays as it is.
+- The folder is never deleted, not with `--mirror` and not after it leaves the config.
+- What is inside follows the normal rules, so `--mirror` deletes files there that `deployer` did not send. To keep them, add the folder to `exclude`; it is still created.
+- Modes need a server that accepts them. A Windows folder has none.
+
 ## Two projects on the same server
 
 Each project deletes and replaces only inside its own destination, so two of them cannot share one. `deployer validate`, `plan` and `push` refuse:
 
 - two projects with the same destination;
 - a project inside the destination of another one, unless the outer one excludes that folder;
-- a `send_as` that writes inside the destination of another project;
+- a `send_as` or `folders` that writes inside the destination of another project;
 - a `local` target over the folder that another project sends.
 
 For a site in `/var/www` with an API in `/var/www/api`, add `"/api/"` to the `exclude` of the site. The message gives the exact line.
