@@ -803,7 +803,7 @@ func (d *deploy) apply() error {
 
 func (d *deploy) params() apply.Params {
 	return apply.Params{T: d.t, Root: d.tg.Path, Src: d.cfg.Source, Plan: d.p, Local: d.entries, Prev: d.prev, Remote: d.remote,
-		Files: d.fsrc, Keep: d.cfg.KeepFiles, Concurrency: d.tg.Concurrency}
+		Files: d.fsrc, Keep: d.cfg.KeepFiles, Concurrency: d.tg.Concurrency, OwnerRules: d.ownerRules()}
 }
 
 func (d *deploy) save(man *manifest.Manifest) error {

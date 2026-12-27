@@ -130,6 +130,16 @@ func TestChownSessionRefused(t *testing.T) {
 	}
 }
 
+// Em csh e tcsh, quebra de linha e "!" não passam intactos ao sh -c.
+func TestChownCommandSurvivesCsh(t *testing.T) {
+	var got string
+	_, o, _ := owned(t, srvOpts{onExec: func(cmd string, _ io.Writer) int { got = cmd; return 1 }})
+	o.Chown(bg, "/", "a", 1, 1)
+	if got == "" || strings.ContainsAny(got, "\r\n!") {
+		t.Errorf("%q", got)
+	}
+}
+
 // shServer roda o exec num sh de verdade, com um chown falso no PATH que anota a pasta e os argumentos.
 func shServer(t *testing.T) (o transport.Owner, root string, calls func() []string, sent *[][2]uint32) {
 	t.Helper()
@@ -278,7 +288,7 @@ func (w *wire) on(p []byte) {
 func TestWriteAsUsesHandle(t *testing.T) {
 	w := &wire{}
 	tr, o, _ := owned(t, srvOpts{onPacket: w.on})
-	refused, err := o.WriteAs(bg, "/s", strings.NewReader("x"), 0o4755, 3, 4)
+	refused, err := o.WriteAs(bg, "/", "s", strings.NewReader("x"), 0o4755, 3, 4)
 	if refused != nil || err != nil {
 		t.Fatal(refused, err)
 	}
@@ -302,7 +312,7 @@ func TestWriteAsRefused(t *testing.T) {
 		}
 		return nil
 	}})
-	refused, err := o.WriteAs(bg, "/s", strings.NewReader("x"), 0o6755, 3, -1)
+	refused, err := o.WriteAs(bg, "/", "s", strings.NewReader("x"), 0o6755, 3, -1)
 	if err != nil || !errors.Is(refused, fs.ErrPermission) {
 		t.Fatal(refused, err)
 	}

@@ -47,7 +47,32 @@ func TestOwnerLinux(t *testing.T) {
 			t.Error("link seguido:", rel)
 		}
 	}
-	refused, err := o.WriteAs(ctx, f+".s", strings.NewReader("x"), 0o4755, -1, i.GID)
+	// o envio não passa por pasta do meio que é link, e o que há em fora não muda
+	if _, err := o.WriteAs(ctx, root, "meio/shadow", strings.NewReader("x"), 0o644, -1, i.GID); err == nil {
+		t.Error("envio seguiu o link")
+	}
+	if b, err := os.ReadFile(filepath.Join(fora, "shadow")); err != nil || len(b) != 0 {
+		t.Error("alvo escrito:", b, err)
+	}
+	// o chmod não segue o link, nem no item nem no meio, e não precisa ler o arquivo
+	c := o.(transport.RootChmoder)
+	for _, rel := range []string{"f.l", "meio/shadow"} {
+		if err := c.ChmodIn(ctx, root, rel, 0o777); err == nil {
+			t.Error("chmod seguiu o link:", rel)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(fora, "shadow")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Error("modo do alvo:", fi.Mode(), err)
+	}
+	for _, mode := range []uint32{0o200, 0o000, 0o4755} {
+		if err := c.ChmodIn(ctx, root, "f", mode); err != nil {
+			t.Error(mode, err)
+		}
+		if i, err := l.Stat(ctx, f); err != nil || i.Mode != mode {
+			t.Error(i.Mode, mode, err)
+		}
+	}
+	refused, err := o.WriteAs(ctx, root, "f.s", strings.NewReader("x"), 0o4755, -1, i.GID)
 	if i, serr := l.Stat(ctx, f+".s"); refused != nil || err != nil || serr != nil || i.Mode != 0o4755 {
 		t.Error(refused, err, serr, i.Mode)
 	}

@@ -53,6 +53,7 @@ type Params struct {
 	Remote      map[string]transport.Info
 	Concurrency int
 	ForceDelete bool // apaga mesmo com falha no envio
+	OwnerRules  bool // o projeto tem permissions.owner: o chmod não segue link, onde o destino sabe (RootChmoder)
 	// Progress é chamado quando cada operação começa. Run serializa as chamadas:
 	// quem passa a função não precisa de lock, mas ela não deve bloquear.
 	Progress func(op, path string)
@@ -218,7 +219,13 @@ func (r *runner) run(ctx context.Context) {
 // chmod aplica um modo do plano.
 func (r *runner) chmod(ctx context.Context, c plan.Chmod) {
 	r.progress(opChmod, c.Path)
-	switch err := r.T.Chmod(ctx, r.remote(c.Path), c.Mode); {
+	var err error
+	if o, ok := r.T.(transport.RootChmoder); ok && r.OwnerRules {
+		err = o.ChmodIn(ctx, r.Root, c.Path, c.Mode)
+	} else {
+		err = r.T.Chmod(ctx, r.remote(c.Path), c.Mode)
+	}
+	switch {
 	case err == nil:
 		r.res.Chmodded = append(r.res.Chmodded, c.Path)
 	case errors.Is(err, transport.ErrUnsupported):
@@ -508,7 +515,7 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 	c, owned := r.owners[p]
 	var refused error
 	if o, ok := r.T.(transport.Owner); ok && owned { // dono e modo no arquivo aberto, antes de ele ter o nome
-		refused, err = o.WriteAs(ctx, r.remote(p), rd, mode, c.UID, c.GID)
+		refused, err = o.WriteAs(ctx, r.Root, p, rd, mode, c.UID, c.GID)
 	} else {
 		err = r.T.Write(ctx, r.remote(p), rd, mode)
 	}

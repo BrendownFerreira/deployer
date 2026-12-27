@@ -213,7 +213,6 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) err
 	return err
 }
 
-// write: chown, se houver, troca o dono do temporário ainda aberto; recusado, o arquivo fica sem setuid e setgid.
 func (l *local) write(p string, r io.Reader, mode uint32, chown func(*os.File) error) (refused, err error) {
 	if err := refuse(p); err != nil {
 		return nil, err
@@ -230,8 +229,21 @@ func (l *local) write(p string, r io.Reader, mode uint32, chown func(*os.File) e
 			os.Remove(tmp)
 		}
 	}()
+	if refused, err = l.fill(f, r, mode, chown); err != nil {
+		return nil, err
+	}
+	return refused, Patient(func() error { return os.Rename(tmp, dst) })
+}
+
+// fill grava r no temporário aberto e o fecha. chown, se houver, troca o dono antes do modo; recusado, o arquivo
+// fica sem setuid e setgid.
+func (l *local) fill(f *os.File, r io.Reader, mode uint32, chown func(*os.File) error) (refused, err error) {
+	defer func() {
+		if err != nil {
+			f.Close()
+		}
+	}()
 	if _, err = io.Copy(f, r); err != nil {
-		f.Close()
 		return nil, err
 	}
 	if chown != nil {
@@ -246,14 +258,10 @@ func (l *local) write(p string, r io.Reader, mode uint32, chown func(*os.File) e
 			perm &^= fs.ModeSetuid | fs.ModeSetgid
 		}
 		if err = f.Chmod(perm); err != nil {
-			f.Close()
 			return nil, err
 		}
 	}
-	if err = f.Close(); err != nil {
-		return nil, err
-	}
-	return refused, Patient(func() error { return os.Rename(tmp, dst) })
+	return refused, f.Close()
 }
 
 // Patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda

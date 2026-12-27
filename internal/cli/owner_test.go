@@ -19,6 +19,7 @@ import (
 
 // ownFake é o fakeRunner com donos e modos em memória, como num servidor Linux. O login é 1000:1000.
 type ownFake struct {
+	confined []string
 	*fakeRunner
 	mu     sync.Mutex
 	owners map[string][2]int
@@ -98,7 +99,8 @@ func (f *ownFake) Chmod(_ context.Context, p string, mode uint32) error {
 }
 
 // WriteAs é o Write com a troca no arquivo ainda aberto: recusada, ele fica sem setuid e setgid.
-func (f *ownFake) WriteAs(ctx context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+func (f *ownFake) WriteAs(ctx context.Context, root, rel string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+	p := transport.Join(root, rel)
 	if f.deny != "" && strings.HasSuffix(p, f.deny) {
 		return fmt.Errorf("chown %s: %w", f.rel(p), fs.ErrPermission), f.Write(ctx, p, r, mode&^0o6000)
 	}
@@ -113,6 +115,12 @@ func (f *ownFake) WriteAs(ctx context.Context, p string, r io.Reader, mode uint3
 	}
 	f.ops = append(f.ops, "writeas "+f.rel(p))
 	return nil, nil
+}
+
+// ChmodIn é o Chmod que não segue link; confined anota quem passou por ele.
+func (f *ownFake) ChmodIn(ctx context.Context, root, rel string, mode uint32) error {
+	f.confined = append(f.confined, rel)
+	return f.Chmod(ctx, transport.Join(root, rel), mode)
 }
 
 // login é o dono o depois de trocar o que uid e gid pedem.
@@ -383,6 +391,23 @@ func TestOwnerChmodsBeforeAnyChown(t *testing.T) {
 	x.send(t, 0)
 	if i, j := slices.Index(x.o.ops, "chmod a/sub/b.txt"), slices.Index(x.o.ops, "chown a/sub"); i < 0 || j < i {
 		t.Error(x.o.ops)
+	}
+}
+
+// Só com regra de dono o chmod do que já existe deixa de ir pelo caminho.
+func TestOwnerChmodConfined(t *testing.T) {
+	for _, c := range []struct {
+		perms obj
+		want  []string
+	}{{obj{"owner": obj{"sub": ":33"}}, []string{"a.txt"}}, {obj{}, nil}} {
+		x := ownerFx(t, "", obj{"permissions": c.perms})
+		x.send(t, 0)
+		x.o.modes[x.path("a.txt")] = 0o600
+		x.o.confined = nil
+		x.send(t, 0)
+		if !slices.Equal(x.o.confined, c.want) || x.o.modes[x.path("a.txt")] != 0o644 {
+			t.Error(c.perms, x.o.confined, x.o.ops)
+		}
 	}
 }
 

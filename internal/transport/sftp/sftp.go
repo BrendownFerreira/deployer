@@ -440,7 +440,8 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 }
 
 // WriteAs: dono e modo vão pelo arquivo aberto (FSETSTAT).
-func (s *client) WriteAs(ctx context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+func (s *client) WriteAs(ctx context.Context, root, rel string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+	p := transport.Join(root, rel)
 	return s.write(ctx, p, r, mode, &[2]int{uid, gid})
 }
 
@@ -662,19 +663,18 @@ const chownMark = "deployer-chown"
 
 // chownScript troca o dono de "$3" na pasta "$2" da raiz "$1". Entra na pasta e confere onde está: daí em diante um
 // link posto no caminho não desvia o chown, que roda no nome, sem seguir link. O "x" guarda a quebra de linha
-// que um nome de pasta tenha no fim.
-const chownScript = `printf '%s\n' ` + chownMark + `
-LC_ALL=C; export LC_ALL; unset CDPATH
-cd -P -- "$1" || exit 1
-r=$(pwd -P && echo x) || exit 1
-r=${r%??}
-want=$r
-[ "$2" = . ] || want=${r%/}/$2
-cd -P -- "./$2" || exit 1
-d=$(pwd -P && echo x) || exit 1
-[ "${d%??}" = "$want" ] || { echo 'há um link no caminho: o dono não é trocado' >&2; exit 1; }
-[ ! -L "./$3" ] || { echo 'é um link: o dono não é trocado' >&2; exit 1; }
-exec chown -h -- "$4" "./$3"`
+// que um nome de pasta tenha no fim. Uma linha só e sem exclamação: o login pode ser csh ou tcsh, que não
+// repassam isso intacto ao sh -c.
+const chownScript = `printf '%s\n' ` + chownMark + `; ` +
+	`LC_ALL=C; export LC_ALL; unset CDPATH; ` +
+	`cd -P -- "$1" || exit 1; ` +
+	`r=$(pwd -P && echo x) || exit 1; r=${r%??}; want=$r; ` +
+	`[ "$2" = . ] || want=${r%/}/$2; ` +
+	`cd -P -- "./$2" || exit 1; ` +
+	`d=$(pwd -P && echo x) || exit 1; ` +
+	`[ "${d%??}" = "$want" ] || { echo 'há um link no caminho: o dono não é trocado' >&2; exit 1; }; ` +
+	`[ -L "./$3" ] && { echo 'é um link: o dono não é trocado' >&2; exit 1; }; ` +
+	`exec chown -h -- "$4" "./$3"`
 
 // Chown troca o dono por um comando (chownScript). Depois da marca, a falha é do item e não há outro caminho:
 // quem ataca provocaria a queda.

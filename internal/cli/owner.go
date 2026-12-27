@@ -81,6 +81,11 @@ func (d *deploy) owners() (map[string]plan.Chown, error) {
 	return out, nil
 }
 
+// ownerRules diz se o projeto tem permissions.owner.
+func (d *deploy) ownerRules() bool {
+	return d.cfg.Permissions != nil && len(d.cfg.Permissions.Owner) > 0 || d.tg.Permissions != nil && len(d.tg.Permissions.Owner) > 0
+}
+
 // ownerID é o número de name, um "usuário" ou "grupo" (kind) do destino.
 func (d *deploy) ownerID(kind, name string) (int, error) {
 	if n, err := strconv.ParseUint(name, 10, 31); err == nil {

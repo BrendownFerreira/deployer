@@ -88,9 +88,16 @@ type Linker interface {
 type Owner interface {
 	// Chown troca o dono de rel dentro de root (que pode ser um link). rel ser um link, ou passar por um, é erro.
 	Chown(ctx context.Context, root, rel string, uid, gid int) error
-	// WriteAs é o Write com o dono e o modo dados ao temporário ainda aberto, antes de renomear, e não pelo
-	// caminho. O temporário é aberto e renomeado pelo caminho: uma pasta trocada por link desvia o envio. Recusa da troca não perde o envio: o arquivo sobe sem setuid e setgid, e o motivo vem em refused.
-	WriteAs(ctx context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error)
+	// WriteAs é o Write de rel dentro de root com o dono e o modo dados ao temporário ainda aberto, antes de
+	// renomear, e não pelo caminho. No local, o envio não passa por pasta que seja link; no SFTP o temporário é
+	// aberto e renomeado pelo caminho, e uma pasta trocada por link o desvia. Recusa da troca não perde o envio: o arquivo sobe sem setuid e setgid, e o motivo vem em refused.
+	WriteAs(ctx context.Context, root, rel string, r io.Reader, mode uint32, uid, gid int) (refused, err error)
+}
+
+// RootChmoder é do destino (local no Linux) que muda o modo de rel dentro de root (que pode ser um link) sem
+// seguir link: rel ser um, ou passar por um, é erro.
+type RootChmoder interface {
+	ChmodIn(ctx context.Context, root, rel string, mode uint32) error
 }
 
 var (
