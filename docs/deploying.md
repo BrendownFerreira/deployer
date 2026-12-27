@@ -63,7 +63,7 @@ Folders in `exclude` are not read at all.
 
 **An excluded file is never uploaded, never replaced and never deleted on the server.** That is how the server's own `.env` and uploads survive every deploy. The only exception is a file you name in [`files`](hooks.md#extra-files-send-the-env): it is sent, and replaces the one there.
 
-`.git/` and `deployer.json` are always excluded. To send only a build folder, set `"source": "dist"`.
+`.git/`, `deployer.json`, and the `env_file`, key and password files it names are always excluded. To send only a build folder, set `"source": "dist"`.
 
 To find out why a file is or is not sent:
 

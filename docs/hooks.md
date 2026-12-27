@@ -143,7 +143,7 @@ DEPLOY_PORT=22
 About `${NAME}`:
 
 - A variable that does not exist is an error, never an empty string.
-- `deployer validate --target prod` checks that every `${NAME}` a push to `prod` uses is set. It does not check the password variable, nor whether the files in `files` exist.
+- `deployer validate --target prod` checks that every `${NAME}` a push to `prod` uses is set. It does not check the variable of `password_env`, nor whether a password file exists, nor whether the files in `files` exist.
 - In a hook, `${NAME}` is the value on **your** computer. For a variable of the server, write `$NAME`.
 - Values used in hooks are shown as `***` in the output.
 - **Do not put a password in a hook with `${NAME}`.** The value becomes part of the command: other users of that machine may see it in the list of processes, and characters such as `&`, `$` or `;` in it are read by the shell. Let your script read the password from a file on the server, such as `~/.my.cnf` or the `.env`. Run `chmod 600 ~/.my.cnf` there, so that only the login user can read it.

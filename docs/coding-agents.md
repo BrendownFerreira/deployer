@@ -1,6 +1,6 @@
 # Coding agents
 
-`deployer` comes with a short guide (a *skill*) that teaches coding agents to use it safely: plan first, show you the deletes before pushing, never write a password in the config, and never force anything without asking.
+`deployer` comes with a short guide (a *skill*) that teaches coding agents to use it safely: plan first, show you the deletes before pushing, never write a password in the config on their own, and never force anything without asking.
 
 ```sh
 deployer skill install                 # for every project, in ~/.claude/skills

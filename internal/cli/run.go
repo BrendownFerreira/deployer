@@ -263,6 +263,11 @@ func (a *app) addSecrets(tg *config.Target, hook []string) {
 			a.secrets = append(a.secrets, a.env.Getenv(e), tg.Getenv(e))
 		}
 	}
+	for _, get := range []func(func(string) string) (string, error){tg.LoginPassword, tg.LoginPassphrase} {
+		if s, err := get(tg.Getenv); err == nil { // o erro de leitura aparece no login
+			a.secrets = append(a.secrets, s)
+		}
+	}
 	for _, sec := range hook {
 		a.secrets = append(a.secrets, sec)
 		if strings.ContainsAny(sec, "\r\n") { // o filtro é por linha: cada linha de um segredo multilinha também vale
@@ -371,6 +376,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		if err := runHooks(hooks.Local(cfg.Dir), "local", "before", hk.Local.Before, tg.Run.Local.Before); err != nil {
 			return err
 		}
+		a.addSecrets(tg, nil) // o hook pode ter acabado de gravar o arquivo da senha
 	}
 
 	// o Load compara só o texto, porque roda antes da confiança; aqui os links já podem ser seguidos

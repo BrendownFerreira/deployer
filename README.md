@@ -14,7 +14,7 @@ $ deployer push prod        # shows the same plan, asks, then applies it
 - **No surprises.** You see every upload and every delete before it happens.
 - **It deletes only what it sent**, unless you ask for [`--mirror`](docs/deploying.md#what-gets-deleted). The `.env`, logs and user uploads on the server stay where they are. A file there with the same name as one of yours is replaced, and the plan lists it first.
 - **Nothing to install on the server.** One binary on your machine, for Windows or Linux, and one `deployer.json` in your project.
-- **No passwords in the config.** They come from environment variables or your SSH keys.
+- **Log in your way.** SSH keys, or a password from a variable, a file or the config itself.
 - **Works both ways.** `deployer pull` brings backups and logs back from the server. New in v0.3.0, now [in beta](docs/install.md#beta-versions).
 
 > The program's messages are in Portuguese. These docs are in English and translate the messages you will meet.

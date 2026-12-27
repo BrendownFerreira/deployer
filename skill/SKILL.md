@@ -25,31 +25,32 @@ Procure `deployer.json` na raiz do projeto. Se não existir, escreva um neste fo
       "host": "example.com",
       "user": "deploy",
       "path": "/var/www/app",
-      "key": "~/.ssh/deploy_key"
+      "key_file": "~/.ssh/deploy_key"
     }
   }
 }
 ```
 
-- Alvo: `type` é `sftp`, `ftp` ou `local`; `path` é a pasta no destino; `host` e `user` só em `sftp` e `ftp`. Em `sftp` e `ftp`, escreva `path` e `state_dir` absolutos; em `local`, um caminho relativo parte da pasta do `deployer.json`, e o `path` não pode conter a origem nem ficar dentro dela. `key`: `~/…` ou caminho absoluto.
+- Alvo: `type` é `sftp`, `ftp` ou `local`; `path` é a pasta no destino; `host` e `user` só em `sftp` e `ftp`. Em `sftp` e `ftp`, escreva `path` e `state_dir` absolutos; em `local`, um caminho relativo parte da pasta do `deployer.json`, e o `path` não pode conter a origem nem ficar dentro dela. `key_file`: `~/…`, absoluto ou a partir da pasta do `deployer.json`.
 - `source` é a pasta enviada, relativa ao `deployer.json` (padrão `.`), e `exclude` parte dela. Site que é só o resultado de um build: `"source": "dist"`, com o build rodado antes do `plan`.
 - Confirme o `path` com o usuário. Se é um app de servidor com pasta pública (no Laravel, `public/`), envie o projeto inteiro e faça o servidor web apontar para `<path>/public`: o `path` do projeto nunca é a raiz web.
 - `pull`, só se pedirem: `"pull": {"banco": {"path": "storage/backups", "to": "backups", "latest": 1}}`. `latest: N` traz só os N arquivos mais novos. `path` é relativo ao `path` do alvo, e `to`, à pasta do `deployer.json`. Ponha cada `to` no `.gitignore` e, se cair dentro de `source`, também no `exclude` da raiz, com o caminho a partir de `source`.
-- Opcionais no alvo: `concurrency` (padrão 8 em `sftp`: arquivos enviados e pastas lidas ao mesmo tempo), `port`, `key`, `passphrase_env`, `password_env`, `state_dir`, `exclude`, `permissions`, `files`, `hooks`. Todos os campos: https://github.com/BrendownFerreira/deployer/blob/main/docs/schema.md
-- Login SFTP, nesta ordem: `key`, o arquivo de chave cujo caminho está na variável DEPLOYER_SSH_KEY, agente SSH, chaves padrão de `~/.ssh`, senha de `password_env`. Chave com passphrase, sem `passphrase_env`, só funciona pelo agente. O `~/.ssh/config` não é lido. Em `ftp`, a senha vem só de `password_env`.
+- Opcionais no alvo: `concurrency` (padrão 8 em `sftp`: arquivos enviados e pastas lidas ao mesmo tempo), `port`, `key_file` (`key` é o nome antigo), os de senha e frase, `state_dir`, `exclude`, `permissions`, `files`, `hooks`. Todos os campos: https://github.com/BrendownFerreira/deployer/blob/main/docs/schema.md
+- Login SFTP, nesta ordem: `key_file`, o arquivo de chave cujo caminho está na variável DEPLOYER_SSH_KEY, agente SSH, chaves padrão de `~/.ssh`, senha. Chave com frase que o config não dá só funciona pelo agente. O `~/.ssh/config` não é lido. Em `ftp`, só senha.
+- Senha: `password` (texto ou `${VAR}`), `password_file` (arquivo só com a senha, a partir da pasta do `deployer.json`; aceita `~`) ou `password_env` (**nome** da variável). Frase da chave: `passphrase`, `passphrase_file` ou `passphrase_env`. Só um de cada grupo; dois são erro.
 - Em `ftp`, o histórico fica nesta máquina: em outra, o push vira primeiro deploy. `state_dir` o guarda no servidor, sempre fora da raiz web.
 - `tls` (`ftp`): `explicit` (padrão), `implicit` ou `none`. `none` manda a senha e os arquivos sem criptografia: nunca use para contornar um erro, só se o usuário pedir.
 - `permissions`, na raiz ou no alvo: `{"preset": "laravel", "rules": {".env": "0640", "storage/**": "g+w"}}`. `preset` é opcional, e `laravel` é o único.
 - `hooks`: `{"local": {"before": [], "after": []}, "remote": {"before": [], "after": []}}`, listas de comandos; `remote` só em `sftp`, dentro do `path` e sem terminal: nada pode pedir senha. Para reiniciar um serviço, `sudo -n systemctl restart <serviço>`, com uma regra de sudo que o usuário cria. `files`: `{"<destino no servidor>": "<arquivo daqui>"}`, para o `.env` de produção, nunca numa pasta que o servidor web publique. Ele chega com modo 600: se o app roda com outro usuário, avise que precisa de uma regra em `permissions` e do grupo certo no servidor.
-- Alvo `local`, `hooks`, `files`, `pull`, `env_file`, `password_env`, `${VAR}`, `source` fora da pasta do config ou `key` em caminho de rede fazem o deployer pedir confiança: veja a seção 3.
-- `exclude` usa a sintaxe do .gitignore. Só `.git/` e o `deployer.json` ficam de fora sozinhos: inclua `.env`, chaves, dumps e pastas de agente, e o que o app grava no servidor: uploads, logs, cache, sessões e banco SQLite (no Laravel, copie a lista de https://github.com/BrendownFerreira/deployer/blob/main/docs/examples/laravel.json; em hospedagem compartilhada com SSH, parta de https://github.com/BrendownFerreira/deployer/blob/main/docs/examples/laravel-shared-hosting.json e confirme com o usuário o caminho do PHP e as migrations). O que está excluído nunca é enviado, apagado nem sobrescrito.
-- Nunca escreva senha nem passphrase no arquivo: `password_env` e `passphrase_env` levam o **nome** de uma variável de ambiente. Se o usuário passar a senha no chat, não a grave em lugar nenhum nem a escreva num comando (`VAR=senha deployer`). A variável tem de existir no ambiente em que você roda o deployer ou no `env_file`.
+- Alvo `local`, `hooks`, `files`, `pull`, `env_file`, `password_env`, `password_file`, `passphrase_file`, `${VAR}`, `source` fora da pasta do config ou chave em caminho de rede fazem o deployer pedir confiança: veja a seção 3.
+- `exclude` usa a sintaxe do .gitignore. Só `.git/`, o `deployer.json` e os arquivos citados em `env_file`, `key_file`, `password_file` e `passphrase_file` ficam de fora sozinhos: inclua `.env`, chaves, dumps e pastas de agente, e o que o app grava no servidor: uploads, logs, cache, sessões e banco SQLite (no Laravel, copie a lista de https://github.com/BrendownFerreira/deployer/blob/main/docs/examples/laravel.json; em hospedagem compartilhada com SSH, parta de https://github.com/BrendownFerreira/deployer/blob/main/docs/examples/laravel-shared-hosting.json e confirme com o usuário o caminho do PHP e as migrations). O que está excluído nunca é enviado, apagado nem sobrescrito.
+- Não ponha senha nem frase em texto por conta própria: prefira arquivo ou variável. Se o usuário pedir em texto, ou se já estiver assim, respeite: não troque nem recuse, e não repita o valor na conversa. Não escreva a senha num comando (`VAR=senha deployer`). A variável de `password_env` tem de existir no ambiente em que você roda o deployer ou no `env_file`.
 - `env_file` (opcional, na raiz): arquivo com linhas `NOME=valor`, como `"env_file": ".env"`, para as `${VAR}` e as variáveis de `password_env` e `passphrase_env`. O terminal vence o arquivo, que nunca é enviado; ponha-o no `.gitignore`. Peça que o usuário preencha as senhas e não leia nem mostre o conteúdo. O `.env` só é lido quando este campo o indica, e só os nomes citados no config.
 - Nunca acrescente `hooks`, `files` nem uma origem em `pull` sem o usuário pedir. Num comando de hook não ponha senha, nem por `${VAR}`: ela fica visível na lista de processos. O script a lê de um arquivo no servidor.
 
 ## 2. Validar
 
-Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os nomes dos alvos: use um deles como `<alvo>`. `deployer validate --target <alvo>` confere também as variáveis `${VAR}` do alvo, mas não a senha de `password_env`.
+Rode `deployer validate` antes de qualquer outra coisa. Em texto, ele lista os nomes dos alvos: use um deles como `<alvo>`. `deployer validate --target <alvo>` confere também as variáveis `${VAR}` do alvo, mas não a variável de `password_env` nem se o arquivo da senha existe.
 
 Se falhar (código 2), corrija o `deployer.json` e valide de novo. Se o erro mandar atualizar o deployer, o arquivo tem uma chave que esta versão não conhece: confira a grafia e, se estiver certa, siga a seção 7. Nunca apague a chave para o comando passar.
 
@@ -76,7 +77,7 @@ Deploy automático (CI), só se pedirem: siga https://github.com/BrendownFerreir
 
 Se o erro trouxer `deployer.json não confiável`, o config tem algo que o usuário ainda não aprovou. Nunca rode `deployer trust` nem responda à pergunta de confiança por iniciativa própria, não use `--yes` (ou `-y`) esperando que resolva e não mude o arquivo para contornar.
 
-Leia o `deployer.json` e mostre ao usuário: para onde vai cada alvo (usuário, host, porta e pasta, ou o caminho local), os `hooks`, os `files` com a origem, cada origem de `pull` como `servidor → destino` com os comandos dela, as variáveis `${VAR}`, o `env_file` (peça que ele confira os valores), o `password_env`, a `key` e o `source`. Depois peça que ele rode o comando ou autorize por escrito que você o rode. A autorização vale só para o arquivo que você mostrou: qualquer edição, sua ou de outro, exige mostrar o que mudou e pedir de novo.
+Leia o `deployer.json` e mostre ao usuário: para onde vai cada alvo (usuário, host, porta e pasta, ou o caminho local), os `hooks`, os `files` com a origem, cada origem de `pull` como `servidor → destino` com os comandos dela, as variáveis `${VAR}`, o `env_file` (peça que ele confira os valores), o `password_env`, os caminhos de `password_file` e `passphrase_file`, a chave e o `source` (senha em texto: diga só que existe). Depois peça que ele rode o comando ou autorize por escrito que você o rode. A autorização vale só para o arquivo que você mostrou: qualquer edição, sua ou de outro, exige mostrar o que mudou e pedir de novo.
 
 ### Host desconhecido
 

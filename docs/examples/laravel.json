@@ -29,7 +29,7 @@
       "host": "${DEPLOY_PROD_HOST}",
       "user": "${DEPLOY_PROD_USER}",
       "path": "${DEPLOY_PROD_PATH}",
-      "key": "~/.ssh/deploy_ed25519",
+      "key_file": "~/.ssh/deploy_ed25519",
       "passphrase_env": "DEPLOY_KEY_PASS",
       "concurrency": 8
     },

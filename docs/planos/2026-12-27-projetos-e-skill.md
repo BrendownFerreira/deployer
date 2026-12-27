@@ -166,7 +166,8 @@ Variáveis: vence o ambiente do processo, depois o `env_file` do projeto, depois
 | Chave SSH | | `key_file` | |
 
 - Todas opcionais e sem aviso sobre a escolha. Mais de uma da mesma linha é erro: não há adivinhação.
-- `key` continua valendo como outro nome de `key_file`; as docs passam a mostrar só `key_file`.
+- `key_file` relativo parte da pasta do `deployer.json`. `key` continua valendo como nome antigo, com o caminho relativo partindo da pasta do comando, como hoje; as docs passam a mostrar `key_file`.
+- Os arquivos de senha, frase e `key_file` nunca são enviados, mesmo dentro do projeto, como já é com o `env_file`.
 - O arquivo de senha é lido só na hora de conectar, depois da confiança. Aceita `~`, parte da pasta do `deployer.json`, até 64 KiB, e perde só a quebra de linha do fim. Ausente é erro com o nome do campo.
 - O valor nunca sai em mensagem, plano, `--json`, resumo da confiança ou log.
 - `type`, `concurrency`, `keep` e `tls` seguem literais.
@@ -319,7 +320,7 @@ A ideia central: transformar cada par projeto e alvo num **trabalho** com a form
 
 Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no Windows, docs, skill e changelog do que mudou.
 
-- [ ] **1. Senha e chave.** Independe do resto. Testes: cada origem chega ao login SFTP e FTP; duas origens juntas dão saída 2; quebra de linha do fim; nenhum valor em saída, `--json`, erro de schema e resumo da confiança; `key` e `*_env` iguais a hoje.
+- [x] **1. Senha e chave.** Independe do resto. Testes: cada origem chega ao login SFTP e FTP; duas origens juntas dão saída 2; quebra de linha do fim; nenhum valor em saída, `--json`, erro de schema e resumo da confiança; `key` e `*_env` iguais a hoje.
 - [ ] **2. Ler o formato novo.** Schema, `extends`, variáveis, `Jobs`, `validate`, `trust`. Testes: o modelo deste plano é válido; todos os configs de teste atuais dão o mesmo resultado e o mesmo hash; ciclo, nome inexistente, `source` com `projects`, chave de projeto no alvo; o mesmo alvo com dois `env_file`; mudança em qualquer `env_file` pede confiança.
 - [ ] **3. Dividir o `exec`.** Só organização, sem mudar comportamento: a suíte atual passa sem editar testes.
 - [ ] **4. Vários projetos no `plan` e no `push`.** Testes: ordem do arquivo; seleção por nome e alvo; build que falha não envia nada; falha no segundo não começa o terceiro, e as travas saem; uma pergunta e uma conexão; destinos iguais e aninhados; `--mirror` de um não toca o outro; `--json`.
@@ -355,5 +356,5 @@ As etapas 1 e 9 são úteis sozinhas e podem sair numa beta antes do resto, se v
 - **Config antigo não pode mudar de comportamento.** A etapa 2 roda todos os configs de teste atuais pelos dois caminhos.
 - **`replace` em `symlinks` apaga uma pasta.** Só com a palavra escrita, e com a contagem no plano.
 - **Conexão parada** enquanto outro projeto sobe: a renovação da trava, a cada minuto, a mantém viva. A etapa 4 mede isso com servidor que derruba conexão ociosa.
-- **Senha fixa curta** (como `abc`) mascarada na saída trocaria texto comum por `***`. A etapa 1 define o tamanho mínimo com teste, sem deixar de proteger as mensagens do próprio `deployer`.
+- **Senha fixa curta** (como `abc`) é mascarada também dentro de texto comum. Fica assim, igual a `password_env`: um tamanho mínimo deixaria a senha aparecer.
 - **Agentes mudam de pasta.** A tabela mora num arquivo só, com a data da conferência.

@@ -72,13 +72,15 @@ O schema é estrito: campo desconhecido é erro, o que pega erro de digitação.
 
 ### 5.3 Autenticação SFTP (em ordem de tentativa)
 
-1. `key` do schema, quando informado (passphrase via `passphrase_env`).
+1. `key_file` (ou `key`) do schema, quando informado, com a frase de `passphrase`, `passphrase_file` ou `passphrase_env`.
 2. Variável de ambiente `DEPLOYER_SSH_KEY` (caminho de uma chave), quando definida.
 3. Agente SSH do sistema: `SSH_AUTH_SOCK` no Unix e o pipe do OpenSSH Agent no Windows.
 4. Chaves padrão em `~/.ssh/` (`id_ed25519`, `id_ecdsa`, `id_rsa`).
-5. Senha via `password_env`, quando informado.
+5. Senha de `password`, `password_file` ou `password_env`, quando informada.
 
-Um arquivo indicado em `key` ou `DEPLOYER_SSH_KEY` que não existe é erro: não passa para a próxima opção. Nada disso é obrigatório no schema. Com o agente SSH ou as chaves padrão, basta `host`, `user` e `path`.
+Um arquivo indicado em `key_file` ou `DEPLOYER_SSH_KEY` que não existe é erro: não passa para a próxima opção. Nada disso é obrigatório no schema. Com o agente SSH ou as chaves padrão, basta `host`, `user` e `path`.
+
+**Uma forma de cada vez:** duas formas do mesmo segredo são erro, em vez de uma ordem escondida. Texto e arquivo têm campos separados para o programa nunca adivinhar se um valor é senha ou caminho. A senha em texto não é recusada nem gera aviso: a escolha é de quem escreve o config.
 
 **Host key:** verificada contra `~/.ssh/known_hosts`. Host desconhecido causa falha com uma mensagem clara. Com `--accept-new-host`, o deployer grava a chave e segue (o mesmo comportamento de `StrictHostKeyChecking=accept-new`). Não existe modo que ignore a verificação.
 
@@ -257,7 +259,7 @@ O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no biná
 - Quem não usa o comando pode baixar o `SKILL.md` da release, que já traz a versão. O do repositório diz só `dev`.
 
 **O que a skill ensina** (curta, voltada à execução):
-1. Procurar `deployer.json` na raiz do projeto; se não existir, `deployer init` e preencher, sem nunca colocar senha (usar `*_env`).
+1. Procurar `deployer.json` na raiz do projeto; se não existir, `deployer init` e preencher, sem escrever senha por conta própria.
 2. `deployer validate` antes de qualquer coisa.
 3. Sempre `deployer plan <alvo> --json` antes de `deployer push <alvo> --yes --json`. Mostrar ao usuário as deleções, as divergências e os arquivos não rastreados sobrescritos antes do `push`. Nunca usar `--mirror` nem `--accept-new-host` sem pedido explícito do usuário.
 4. Os códigos de saída e o que fazer em cada um (ex.: `3` = lock ocupado, não forçar sem perguntar).

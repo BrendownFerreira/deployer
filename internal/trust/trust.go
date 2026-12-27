@@ -44,6 +44,8 @@ type TargetSummary struct {
 	LocalPath string
 	// RemoteKey: key que mora em outra máquina (UNC); só ler o arquivo já entrega a conta do Windows ao host
 	RemoteKey string
+	// SecretFiles: password_file e passphrase_file, como estão no config (Name é o caminho)
+	SecretFiles []Var
 }
 
 type Summary struct {
@@ -169,7 +171,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				base = home // a própria home pode morar na rede: não é isso que o config escolheu
 			}
 			if paths.Remote(base, k) {
-				g.RemoteKey, _ = fields["key"].(string)
+				if g.RemoteKey, _ = fields["key_file"].(string); g.RemoteKey == "" {
+					g.RemoteKey, _ = fields["key"].(string)
+				}
 			}
 		}
 		for name := range t.Files {
@@ -197,6 +201,12 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		for _, k := range keys {
 			switch k {
 			case "tls": // não é expandido
+			case "password_file", "passphrase_file":
+				r, _ := fields[k].(string)
+				g.SecretFiles = append(g.SecretFiles, Var{k, r})
+				if err := walk(k, r, &g.Vars); err != nil {
+					return Summary{}, err
+				}
 			case "files":
 				files, _ := fields[k].(map[string]any)
 				fk := make([]string, 0, len(files))
@@ -218,7 +228,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
 			s.Targets = append(s.Targets, g)
 		}
 	}

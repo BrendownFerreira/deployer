@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- New ways to give a password or the passphrase of a key: as text in the config (`password`, `passphrase`) or in a file (`password_file`, `passphrase_file`). `password_env` and `passphrase_env` still work. Two ways for the same one is an error. See [Passwords and passphrases](docs/targets.md#passwords-and-passphrases).
+- `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
+- The key, password and passphrase files named in the config are never sent, even when they are inside the project.
+
 ## [0.3.0-beta.2] - 2026-12-26
 
 ### Added

@@ -14,7 +14,7 @@ The schema is strict: **an unknown field is an error**, which catches typos, and
 
 Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/laravel-shared-hosting.json](examples/laravel-shared-hosting.json), [examples/node.json](examples/node.json), [examples/node-hooks.json](examples/node-hooks.json), [examples/static.json](examples/static.json).
 
-**Never put a password, passphrase or token in this file.** There is no field for one. Use `password_env` / `passphrase_env`, which hold the *name* of an environment variable.
+A password or passphrase can be text here, a file, or a variable: see [Passwords and passphrases](targets.md#passwords-and-passphrases).
 
 ## Top level
 
@@ -38,8 +38,13 @@ Ready-made configs: [examples/laravel.json](examples/laravel.json), [examples/la
 | `host` | sftp, ftp | **yes** | | Server name or address |
 | `user` | sftp, ftp | **yes** | | Login name |
 | `port` | sftp, ftp | no | 22 (sftp); 21 (ftp); 990 (ftp with `tls: "implicit"`) | TCP port, 1 to 65535, or a string with `${VAR}` (such as `"${DEPLOY_SSH_PORT}"`) that expands to one. A value you set always wins |
-| `key` | sftp | no | | Path of the private key. `~` is expanded, and a relative path starts from the folder where you run the command, not from the one of `deployer.json` |
+| `key_file` | sftp | no | | Path of the private key. `~` is expanded, and a relative path starts from the folder of `deployer.json` |
+| `key` | sftp | no | | Older name of `key_file`, which still works. The one difference: a relative path starts from the folder where you run the command. Not together with `key_file` |
+| `passphrase` | sftp | no | | The key's passphrase, as text or `${VAR}` |
+| `passphrase_file` | sftp | no | | File with the passphrase. Same rules as `password_file` |
 | `passphrase_env` | sftp | no | | Name of the environment variable holding the key's passphrase |
+| `password` | sftp, ftp | no | | The password, as text or `${VAR}` |
+| `password_file` | sftp, ftp | no | | File with only the password: UTF-8, up to 64 KiB. `~` is expanded, and a relative path starts from the folder of `deployer.json`. One line break at the end is ignored. It is read when `deployer` connects, never by `validate` |
 | `password_env` | sftp, ftp | no | | Name of the environment variable holding the password |
 | `tls` | ftp | no | `explicit` | `explicit`, `implicit` or `none`. `none` is plain text and warns on every run |
 | `state_dir` | all | no | see [State](#where-the-state-lives) | Folder for deploy state, on the destination |
@@ -70,9 +75,9 @@ On Windows, a `local` target refuses to write, create or delete through a path w
 
 ### Authentication
 
-Which login SFTP tries first is in [Targets and login](targets.md#sftp). `passphrase_env` serves both `key` and the `DEPLOYER_SSH_KEY` key. The server's host key is checked against `~/.ssh/known_hosts`; use `push --accept-new-host` once to trust a new host (`push --dry-run --accept-new-host` trusts it without pushing; `plan` has no such flag).
+Which login SFTP tries first is in [Targets and login](targets.md#sftp). Only one of `password`, `password_file` and `password_env` may be set, and only one of `passphrase`, `passphrase_file` and `passphrase_env`; otherwise the config is refused (exit 2). The passphrase serves both `key_file` and the `DEPLOYER_SSH_KEY` key. The files named by `key_file`, `password_file` and `passphrase_file`, of any target, are never sent, not even with a `!` in `exclude`. The server's host key is checked against `~/.ssh/known_hosts`; use `push --accept-new-host` once to trust a new host (`push --dry-run --accept-new-host` trusts it without pushing; `plan` has no such flag).
 
-FTP logs in with `user` and the password from `password_env`. If `password_env` names a variable that is empty or unset, the connection fails with an error that names the variable.
+FTP logs in with `user` and the password. If `password_env` names a variable that is empty or unset, the connection fails with an error that names the variable.
 
 ### Where the state lives
 
@@ -225,13 +230,13 @@ Where it works:
 | Place | Fields |
 |---|---|
 | Root | `source` |
-| Target | `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env`, `exclude`, `port`, the **values** of `files`, the commands of `hooks` |
+| Target | `host`, `user`, `path`, `key_file`, `key`, `state_dir`, the `password` and `passphrase` fields, `exclude`, `port`, the **values** of `files`, the commands of `hooks` |
 | Source of `pull` | only the commands of its `hooks`; a variable used only there does not stop `plan` or `push` |
 | Nowhere else | `keep`, `concurrency`, `tls` and the **keys** of `files` are literal, because the schema checks them before expansion |
 
 - **`port`**: the expanded value must be a whole number from 1 to 65535, otherwise using the target is a configuration error that names the field, not the value. A quoted number such as `"22"` is refused: write it without quotes.
 - **When**: after the schema check and before the other checks, which therefore see the expanded values.
-- **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key`, `state_dir`, `passphrase_env`, `password_env` and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
+- **Undefined is an error** (exit 2) that names the variable. Defined and empty is accepted, except in `host`, `user`, `path`, `key_file`, `key`, `state_dir`, the `password` and `passphrase` fields and the values of `files`, which the schema requires non-empty: an empty result is a configuration error naming the field. A malformed expression is an error that names the field, for example `files[".env"]: ${...} inválido`, never the value.
 - `pull` needs the target's connection variables and those of the hooks of the requested sources. When something it brings would fall inside `source`, it also needs the variables used in the `exclude` of **every** target (otherwise exit 2, naming the target and the variable).
 - `plan` and `push` expand only `source` and the chosen target: a variable used only by another target need not exist. `source` is expanded when the file is loaded, so every command (`validate` included) requires the variables it uses. `validate` checks the syntax of every `${...}` in the targets but does not require their variables (it runs in CI, where they are usually missing); `validate --target <name>` expands that target and requires the variables `push` uses; a variable used only in the `hooks` of a `pull` source is required by `pull`, not by `validate`.
 - **`env_file`** gives values to `${VAR}` and to the variables named by `password_env` and `passphrase_env`. The environment of the process wins over the file, and the file does not change the environment that hooks see. A file that does not exist is not an error; a missing variable still is. It must be a regular UTF-8 file of up to 1 MiB, not on another machine, and `env_file` itself does not accept `${VAR}`.

@@ -35,7 +35,7 @@
       "port": "${DEPLOY_PROD_PORT}",
       "user": "${DEPLOY_PROD_USER}",
       "path": "${DEPLOY_PROD_PATH}",
-      "key": "${DEPLOY_PROD_KEY}",
+      "key_file": "${DEPLOY_PROD_KEY}",
       "concurrency": 8,
       "files": {
         ".env": ".env.production"

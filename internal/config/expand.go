@@ -83,7 +83,8 @@ func expandTarget(t *Target, env envVars) error {
 		return out, used
 	}
 	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
-		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
+		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv, "key_file": &t.KeyFile,
+		"password": &t.Password, "password_file": &t.PasswordFile, "passphrase": &t.Passphrase, "passphrase_file": &t.PassphraseFile} {
 		before := *p
 		*p, _ = one(n, *p, &t.connErr)
 		if before != "" && *p == "" { // o schema exige não vazio; só o nome do campo, nunca o valor

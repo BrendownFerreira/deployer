@@ -20,11 +20,11 @@ A config needs trust when it has any of these:
 
 - `hooks`, `files` or `pull`
 - `${VAR}` in `source` or in a field of a target
-- `password_env`
+- `password_env`, `password_file` or `passphrase_file`
 - `env_file`
 - a target of type `local`
 - a `source` outside the folder of `deployer.json`
-- a `key` on a network path, on Windows
+- a `key_file` or `key` on a network path, on Windows
 
 A plain SFTP target, like the one in the [quick start](../README.md#quick-start), needs none.
 

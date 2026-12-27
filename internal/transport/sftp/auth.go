@@ -29,11 +29,15 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 			continue
 		}
 		p = paths.ExpandHome(p, o.HomeDir)
-		s, perr := loadKey(p, o.Getenv(tg.PassphraseEnv))
+		phrase, err := tg.LoginPassphrase(o.Getenv)
+		if err != nil {
+			return nil, nil, err
+		}
+		s, perr := loadKey(p, phrase)
 		var missing *ssh.PassphraseMissingError
 		switch {
 		case errors.As(perr, &missing):
-			o.Warn(fmt.Sprintf("chave %s pede passphrase e a variável de ambiente não está definida; pulando", p))
+			o.Warn(fmt.Sprintf("chave %s pede passphrase e nenhuma foi dada; pulando", p))
 		case perr != nil:
 			return nil, nil, perr
 		default:
@@ -63,10 +67,12 @@ func buildAuth(tg *config.Target, o Options) (methods []ssh.AuthMethod, closers 
 		methods = append(methods, ssh.PublicKeysCallback(signerList(explicit, ag, defaults)))
 	}
 	// 5: senha
-	if tg.PasswordEnv != "" {
-		if pw := o.Getenv(tg.PasswordEnv); pw != "" {
-			methods = append(methods, ssh.Password(pw))
-		}
+	pw, err := tg.LoginPassword(o.Getenv)
+	if err != nil {
+		return nil, closers, err
+	}
+	if pw != "" {
+		methods = append(methods, ssh.Password(pw))
 	}
 	return methods, closers, nil
 }

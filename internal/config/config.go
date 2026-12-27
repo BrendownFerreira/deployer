@@ -48,25 +48,30 @@ type Permissions struct {
 }
 
 type Target struct {
-	Name          string          `json:"-"`
-	Type          string          `json:"type"`
-	Host          string          `json:"host"`
-	User          string          `json:"user"`
-	Path          string          `json:"path"`
-	Key           string          `json:"key"`
-	PassphraseEnv string          `json:"passphrase_env"`
-	PasswordEnv   string          `json:"password_env"`
-	TLS           string          `json:"tls"`
-	StateDir      string          `json:"state_dir"`
-	Port          int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
-	PortRaw       json.RawMessage `json:"port"` // como está no arquivo
-	Keep          int             `json:"keep"`
-	Concurrency   int             `json:"concurrency"`
-	Exclude       []string
-	ExcludeVar    []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
-	Permissions   *Permissions
-	Hooks         Hooks             `json:"hooks"`
-	Files         map[string]string `json:"files"`
+	Name           string          `json:"-"`
+	Type           string          `json:"type"`
+	Host           string          `json:"host"`
+	User           string          `json:"user"`
+	Path           string          `json:"path"`
+	Key            string          `json:"key"`
+	PassphraseEnv  string          `json:"passphrase_env"`
+	PasswordEnv    string          `json:"password_env"`
+	Password       string          `json:"password"`
+	PasswordFile   string          `json:"password_file"`
+	Passphrase     string          `json:"passphrase"`
+	PassphraseFile string          `json:"passphrase_file"`
+	KeyFile        string          `json:"key_file"` // depois de Load, igual a Key
+	TLS            string          `json:"tls"`
+	StateDir       string          `json:"state_dir"`
+	Port           int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
+	PortRaw        json.RawMessage `json:"port"` // como está no arquivo
+	Keep           int             `json:"keep"`
+	Concurrency    int             `json:"concurrency"`
+	Exclude        []string
+	ExcludeVar     []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
+	Permissions    *Permissions
+	Hooks          Hooks             `json:"hooks"`
+	Files          map[string]string `json:"files"`
 
 	Pull map[string]*PullSource `json:"pull"`
 
@@ -351,6 +356,9 @@ func Load(path string) (*Config, error) {
 	}
 	for name, t := range c.Targets {
 		t.Name, t.env = name, env
+		if err := t.checkSecrets(); err != nil {
+			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+		}
 		pathVar := strings.Contains(t.Path, "${")
 		t.ExcludeVar = make([]bool, len(t.Exclude))
 		for i, e := range t.Exclude {
@@ -368,6 +376,7 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 		applyDefaults(t)
+		c.resolveSecrets(t)
 		for k := range t.Files {
 			if !validDest(k) {
 				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)

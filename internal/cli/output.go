@@ -340,6 +340,9 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		if t.RemoteKey != "" {
 			fmt.Fprintf(w, "  key em outra máquina: %s\n", esc(t.RemoteKey))
 		}
+		for _, f := range t.SecretFiles {
+			fmt.Fprintf(w, "  %s: %s\n", esc(f.Field), esc(f.Name))
+		}
 		printHooks(w, "", t.Hooks)
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))

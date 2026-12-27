@@ -303,7 +303,7 @@ func TestSkillJSONContract(t *testing.T) {
 		"untracked_overwritten", "foreign", "result.failed", "plan.hooks", "plan.files", "result.hooks", "current", "latest", "url",
 		"plan.sources", "download_files", "download_bytes", "result.downloaded", "result.verified", "result.deleted",
 		"upload", "chmod", "first_deploy"}
-	cfgRequired := []string{"concurrency", "env_file", "password_env", "passphrase_env", "exclude", "permissions", "hooks", "files", "source", "key",
+	cfgRequired := []string{"concurrency", "env_file", "password_env", "passphrase_env", "password", "password_file", "passphrase", "passphrase_file", "key_file", "exclude", "permissions", "hooks", "files", "source", "key",
 		"type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "created_by_hook": true,

@@ -127,7 +127,8 @@ func inTarget(name string, err error) error {
 	return fmt.Errorf("alvo %q: %w", name, err)
 }
 
-// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config e o env_file, quando moram dentro da origem.
+// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, o env_file e os
+// arquivos de segredo de todos os alvos, quando moram dentro da origem.
 func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []string {
 	pats := cfg.Excludes(tg)
 	add := func(rel string) { pats = append(pats, match.Literal(filepath.ToSlash(rel))) }
@@ -135,15 +136,23 @@ func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []strin
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		own = append(own, abs)
 	}
+	for _, t := range cfg.Targets {
+		own = append(own, t.PasswordFile, t.PassphraseFile, t.KeyFile)
+	}
 	for _, p := range own {
 		if rel, err := filepath.Rel(cfg.Source, p); p != "" && err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			add(rel)
 		}
 	}
 	// o env_file pode ter senha: vale também o nome real, se o config o escreve com outras maiúsculas ou por um link
-	if cfg.EnvFile != "" && !paths.Remote(cfg.Dir, cfg.Source) {
-		if rel, ok := paths.Under(cfg.Source, cfg.EnvFile); ok && rel != "." && rel != "" {
-			add(rel)
+	if !paths.Remote(cfg.Dir, cfg.Source) {
+		for _, p := range own {
+			if p == "" || paths.Remote(cfg.Dir, p) {
+				continue
+			}
+			if rel, ok := paths.Under(cfg.Source, p); ok && rel != "." && rel != "" {
+				add(rel)
+			}
 		}
 	}
 	return pats

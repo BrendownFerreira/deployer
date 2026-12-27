@@ -23,10 +23,12 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 |---|---|
 | `não está no known_hosts` | First connection to this server. See [The first connection](targets.md#the-first-connection-to-a-server) |
 | `knownhosts: key mismatch` | The server's key changed. If you reinstalled the server, or your provider confirms the change, run `ssh-keygen -R example.com` (`ssh-keygen -R "[example.com]:2222"` for another port) and connect again as the first time. Otherwise stop: someone may be intercepting the connection |
-| `ssh: no key found` | The file in `key` is not an OpenSSH private key. A PuTTY key (`.ppk`) must be [converted](targets.md#sftp) first |
-| `lendo chave:` | The file in `key` or `DEPLOYER_SSH_KEY` does not exist on this computer |
-| `pede passphrase ... pulando` | The key has a passphrase. Set `passphrase_env` and its variable, or load the key in the SSH agent |
-| `ssh: unable to authenticate` | The SFTP server refused your login. Check `user`, and the key. A default key with a passphrase is skipped without a warning: load it in the SSH agent, or set `key` and `passphrase_env`. With `password_env`, also check that the variable is set in this terminal: on SFTP the message does not say when it is empty |
+| `ssh: no key found` | The file in `key_file` is not an OpenSSH private key. A PuTTY key (`.ppk`) must be [converted](targets.md#sftp) first |
+| `lendo chave:` | The file in `key_file` or `DEPLOYER_SSH_KEY` does not exist on this computer |
+| `pede passphrase ... pulando` | The key has a passphrase. [Give the passphrase](targets.md#passwords-and-passphrases), or load the key in the SSH agent |
+| `ssh: unable to authenticate` | The SFTP server refused your login. Check `user`, and the key. A default key with a passphrase is skipped without a warning: load it in the SSH agent, or set `key_file` and the passphrase. With `password_env`, also check that the variable is set in this terminal: on SFTP the message does not say when it is empty |
+| `password_file:` or `passphrase_file:` | The file does not exist, is empty, or is not UTF-8 text. In Windows PowerShell 5, `>` writes another format: use `Set-Content -Encoding ascii`, or save it as UTF-8 in an editor |
+| `use só um destes campos` | The target gives the same password, passphrase or key in two ways. Keep one |
 | `(password_env) vazia ou ausente` | FTP only: the password variable is not set in this terminal. See [Targets and login](targets.md) |
 | `ftp: login em`, with `530` | The FTP server refused the user or the password |
 | `tls: failed to verify certificate` | Read the end of the message. `is valid for ..., not ...`: use as `host` the server name your provider gives. `has expired` or `unknown authority`: ask the provider to fix the certificate; if they say it is fine, stop, because someone may be intercepting the connection. Do not use `tls: none` to get around it. The message usually starts with `ftp: login em`, but the password is not the problem |

@@ -16,10 +16,10 @@ deployer push prod --yes
 
 ## Secrets and server key
 
-Give the CI job the password or key as a secret, never in the config:
+Give the CI job the password or key as a secret:
 
-- **Password:** put it in the variable named by `password_env`.
-- **Key:** write it to a file and put the path in `DEPLOYER_SSH_KEY`. If the target has `key`, write the file at that path instead: a `key` file that does not exist is an error.
+- **Password:** put it in the variable named by `password_env`, or write it to the file in `password_file`.
+- **Key:** write it to a file and put the path in `DEPLOYER_SSH_KEY`. If the target has `key_file`, write the file at that path instead: a key file that does not exist is an error.
 - **Server key:** connect once from your computer and check the fingerprint. Then save the output of `ssh-keygen -F example.com` as a secret (`ssh-keygen -F "[example.com]:2222"` for another port), and write it to `~/.ssh/known_hosts` in the job. Avoid `--accept-new-host` in CI: a fresh machine would accept any server.
 
 For FTP, set [`state_dir`](deploying.md#where-the-history-is-kept). A CI machine starts empty, so without it every push would be a first deploy.

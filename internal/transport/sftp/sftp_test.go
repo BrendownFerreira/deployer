@@ -211,6 +211,46 @@ func TestAuthKeyWithPassphrase(t *testing.T) {
 	}
 }
 
+func TestAuthSecretForms(t *testing.T) {
+	signer, priv := newSigner(t)
+	dir := t.TempDir()
+	key, file := filepath.Join(dir, "k"), filepath.Join(dir, "segredo")
+	writeKey(t, key, priv, "frase-secreta")
+	if err := os.WriteFile(file, []byte("frase-secreta\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withKey := srvOpts{keys: []ssh.PublicKey{signer.PublicKey()}}
+	withPass := srvOpts{password: "frase-secreta"}
+	for name, c := range map[string]struct {
+		srv srvOpts
+		mut func(*config.Target)
+	}{
+		"passphrase":      {withKey, func(tg *config.Target) { tg.Key, tg.Passphrase = key, "frase-secreta" }},
+		"passphrase_file": {withKey, func(tg *config.Target) { tg.Key, tg.PassphraseFile = key, file }},
+		"password":        {withPass, func(tg *config.Target) { tg.Password = "frase-secreta" }},
+		"password_file":   {withPass, func(tg *config.Target) { tg.PasswordFile = file }},
+	} {
+		s := startServer(t, c.srv)
+		tg := target(s)
+		c.mut(tg)
+		op, _ := env(t, s, nil)
+		tr, err := Dial(bg, tg, op)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		tr.Close()
+	}
+
+	// arquivo que falta é erro com o nome do campo, mesmo com outra forma de entrar
+	s := startServer(t, withPass)
+	tg := target(s)
+	tg.PasswordFile = filepath.Join(dir, "falta")
+	op, _ := env(t, s, nil)
+	if _, err := Dial(bg, tg, op); err == nil || !strings.Contains(err.Error(), "password_file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestAuthEnvKey(t *testing.T) {
 	signer, priv := newSigner(t)
 	s := startServer(t, srvOpts{keys: []ssh.PublicKey{signer.PublicKey()}})
