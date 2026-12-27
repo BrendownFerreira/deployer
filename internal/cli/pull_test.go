@@ -726,7 +726,7 @@ func TestPullLeakCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	check := func() error {
-		return checkLeaks(ctx, &config.Config{Dir: dir, Source: dir}, []*pull.Source{src}, []pull.PushExclude{{Target: "x", M: m}}, false)
+		return checkLeaks(ctx, &config.Config{Dir: dir, Source: dir}, []*pull.Source{src}, []pushRules{{source: dir, targets: []pull.PushExclude{{Target: "x", M: m}}}}, false)
 	}
 	if err := check(); !errors.Is(err, config.ErrConfig) {
 		t.Fatalf("sem cancelar: %v", err)

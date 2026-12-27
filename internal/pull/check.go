@@ -22,7 +22,10 @@ func badDest(tg *config.Target, src *config.PullSource, why string) error {
 	return fmt.Errorf("%w: alvo %q: origem %q: destino %q: %s", config.ErrConfig, tg.Name, src.Name, src.To, why)
 }
 
-const isConfig = "é o próprio arquivo de configuração"
+const (
+	isConfig  = "é o próprio arquivo de configuração"
+	hasConfig = "contém o arquivo de configuração"
+)
 
 // CheckTo confere o destino só pelo texto: não segue link, e por isso o validate o usa sem confiança.
 func CheckTo(cfg *config.Config, cfgPath string, tg *config.Target, src *config.PullSource) error {
@@ -33,6 +36,10 @@ func CheckTo(cfg *config.Config, cfgPath string, tg *config.Target, src *config.
 	abs, err := filepath.Abs(cfgPath)
 	if err == nil && (to == abs || runtime.GOOS == "windows" && strings.EqualFold(to, abs)) {
 		return badDest(tg, src, isConfig)
+	}
+	// um projeto acima da pasta do config pode ter um to que o contém: um arquivo do servidor cairia por cima dele
+	if rel, e := filepath.Rel(to, abs); err == nil && e == nil && filepath.IsLocal(rel) {
+		return badDest(tg, src, hasConfig)
 	}
 	return nil
 }
@@ -53,6 +60,12 @@ func CheckDest(cfg *config.Config, cfgPath string, tg *config.Target, src *confi
 	}
 	if why := Refuse(filepath.ToSlash(rel)); why != "" { // .git alcançado por link ou nome curto
 		return bad(why)
+	}
+	if abs, err := filepath.Abs(cfgPath); err == nil { // a pasta do nome e a do arquivo, se ele é um link
+		_, named := paths.Under(real, filepath.Dir(abs))
+		if at, ok := paths.Under(real, abs); named || ok && at != "" && at != "." {
+			return bad(hasConfig)
+		}
 	}
 	if fi, err := os.Stat(real); err == nil {
 		if ci, err := os.Stat(cfgPath); err == nil && os.SameFile(fi, ci) {

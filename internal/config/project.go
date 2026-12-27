@@ -110,16 +110,6 @@ func (c *Config) LostPrivate() error {
 	return nil
 }
 
-// LoadSingle é o Load dos comandos que ainda só tratam um projeto por arquivo.
-// shortcut: recusa projects; sai quando pull e explain aprenderem a percorrer Jobs.
-func LoadSingle(path string) (*Config, error) {
-	c, err := Load(path)
-	if err == nil && len(c.Projects) > 0 {
-		return nil, fmt.Errorf("%w: este comando ainda não aceita projects; por enquanto, só validate, trust, plan e push", ErrConfig)
-	}
-	return c, err
-}
-
 // InProject põe o nome do projeto em err; "" devolve err como veio.
 func InProject(name string, err error) error {
 	at := fmt.Sprintf("projeto %q", name)
@@ -474,7 +464,7 @@ func (c *Config) loadProject(name string, all map[string]fields, exclude, permis
 			return err
 		}
 		tg := jc.Targets[tn]
-		for _, e := range []*error{&tg.err, &tg.connErr, &tg.excErr, &tg.overlapErr} {
+		for _, e := range []*error{&tg.err, &tg.connErr, &tg.excErr, &tg.filesErr, &tg.overlapErr} {
 			*e = InProject(name, *e)
 		}
 		for _, s := range tg.Pull {

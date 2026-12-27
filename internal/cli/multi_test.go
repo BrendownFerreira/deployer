@@ -163,7 +163,7 @@ func TestPushSelectsProjects(t *testing.T) {
 // --target é dos projetos: no formato com um projeto só, o alvo continua sendo o argumento.
 func TestTargetOptionNeedsProjects(t *testing.T) {
 	f := setup(t, nil)
-	for _, args := range [][]string{{"push", "--target", "local"}, {"push", "local", "outro"}, {"plan"}} {
+	for _, args := range [][]string{{"push", "--target", "local"}, {"push", "local", "outro"}, {"plan"}, {"pull", "local", "--target", "local"}} {
 		code, _, errs := run(t, false, append(args, "-c", f.cfg)...)
 		if code != 2 || !strings.Contains(errs, "uso: deployer "+args[0]+" <alvo>") {
 			t.Errorf("%v: %d %s", args, code, errs)
@@ -337,15 +337,6 @@ func TestSendAsOnlyUnderNewName(t *testing.T) {
 	os.Remove(filepath.Join(x.root, "a", ".env.production"))
 	if code, _, errs := runHk(t, x.env, "push", "a", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, "send_as") {
 		t.Errorf("origem ausente: %d %s", code, errs)
-	}
-}
-
-func TestPullAndExplainRefuseProjects(t *testing.T) {
-	x := multiFx(t, nil)
-	for _, args := range [][]string{{"pull", "a", "--yes"}, {"explain", "a.txt"}} {
-		if code, _, errs := runHk(t, x.env, append(args, "-c", x.cfg)...); code != 2 || !strings.Contains(errs, "projects") {
-			t.Errorf("%v: %d %s", args, code, errs)
-		}
 	}
 }
 

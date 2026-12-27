@@ -327,7 +327,7 @@ Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no 
 - [x] **5. `send_as` e `folders`.** Testes: arquivo excluído é enviado com o nome novo e só com ele; `keep`; pasta excluída criada com o modo; `--mirror` preserva os dois.
 - [x] **6. `symlinks`.** Aparecem no resumo da confiança. Testes: repetir três vezes não muda nada; link errado é trocado; pasta real em cada `if_exists`; `backup` com `.old` ocupado; `--mirror` preserva; erro em FTP no `validate`.
 - [x] **7. `owner`.** Aparece no resumo da confiança. Testes: só o que difere entra no plano; nome desconhecido para antes de enviar; `2775` continua depois da troca; recusa do servidor aparece por item.
-- [ ] **8. `pull` e `explain` por projeto.** Testes: destino na pasta do projeto; a regra "o que volta não pode ser enviado" confere todos os projetos.
+- [x] **8. `pull` e `explain` por projeto.** Testes: destino na pasta do projeto; a regra "o que volta não pode ser enviado" confere todos os projetos.
 - [ ] **9. Instalador da skill.** Independe das etapas 2 a 8. Testes, com home e projeto temporários: detecção de cada agente; escolha por número, "todos" e Enter; duas instalações deixam um bloco; CRLF, BOM e resto do arquivo iguais; link; sem terminal não pergunta; `update` só onde já existe; aviso em cada pasta.
 - [ ] **10. `init`, exemplos e docs.** Tabela abaixo.
 - [ ] **11. Fechamento.** Suíte no Windows e no Linux, corrida (`-race`) no push de vários projetos, e um teste num servidor SFTP real, **com autorização antes**. Este arquivo sai; as decisões vão para `docs/design/projects.md`.

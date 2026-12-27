@@ -43,7 +43,7 @@ func ParseAsks(args []string) (names []string, asks map[string]Ask) {
 	return names, asks
 }
 
-// Params é o que Read precisa além da origem. Root é o path do alvo; Project, a pasta do deployer.json.
+// Params é o que Read precisa além da origem. Root é o path do alvo; Project, a pasta do projeto.
 type Params struct {
 	T             transport.Transport
 	Root, Project string

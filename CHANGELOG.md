@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Several projects in one `deployer.json`, with `projects`: each one has its folder, rules and commands, and `deployer push` sends them all with one question. `deployer push site api` and `--target` choose which. Configs without `projects` work as before. See [Several projects](docs/projects.md).
+- With `projects`, `deployer pull <project>` brings files into the folder of that project, and `deployer explain <path> --project <name>` shows its rules. See [Bring files back and explain a path](docs/projects.md#bring-files-back-and-explain-a-path).
 - In a project, `send_as` with `"if_exists": "keep"` sends a file only when the server does not have it yet.
 - In a project, `folders` creates folders on the server with the permission you choose, even when they are in `exclude`. See [Create folders on the server](docs/projects.md#create-folders-on-the-server).
 - In a project, `symlinks` creates links on the server, such as `public_html` to `public`. `if_exists` says what to do with a real folder in the way: keep it, rename it or delete it. Not on FTP. See [Create links on the server](docs/projects.md#create-links-on-the-server).
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `push --mirror` no longer deletes the history that another target of the same config keeps inside the destination, in a `state_dir`.
+- `pull` refuses a destination that holds the config file, as when `deployer.json` is a link to a file inside `to`: a file from the server could overwrite it.
 
 ## [0.3.0-beta.2] - 2026-12-26
 

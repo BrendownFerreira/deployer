@@ -191,11 +191,7 @@ func pickJobs(cfg *config.Config, o opts) ([]config.Job, error) {
 	}
 	for _, n := range o.args {
 		if !slices.Contains(cfg.Projects, n) {
-			hint := ""
-			if cfg.Targets[n] != nil {
-				hint = fmt.Sprintf("; %s é um alvo: use --target %s", n, n)
-			}
-			return nil, fmt.Errorf("%w: projeto %q não existe (projetos: %s)%s", config.ErrConfig, n, strings.Join(cfg.Projects, ", "), hint)
+			return nil, noProject(cfg, n)
 		}
 	}
 	if o.tname != "" && cfg.Targets[o.tname] == nil {
@@ -214,6 +210,41 @@ func pickJobs(cfg *config.Config, o opts) ([]config.Job, error) {
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%w: nenhum dos projetos pedidos usa o alvo %q", config.ErrConfig, o.tname)
+	}
+	return out, nil
+}
+
+func noProject(cfg *config.Config, n string) error {
+	hint := ""
+	if cfg.Targets[n] != nil {
+		hint = fmt.Sprintf("; %s é um alvo: use --target %s", n, n)
+	}
+	return fmt.Errorf("%w: projeto %q não existe (projetos: %s)%s", config.ErrConfig, n, strings.Join(cfg.Projects, ", "), hint)
+}
+
+// projectJobs são os envios do projeto name, só o do alvo target se escrito. Não cobra as variáveis: cada comando
+// cobra as suas.
+func projectJobs(cfg *config.Config, name, target string) ([]config.Job, error) {
+	if !slices.Contains(cfg.Projects, name) {
+		return nil, noProject(cfg, name)
+	}
+	if target != "" && cfg.Targets[target] == nil {
+		_, err := cfg.Target(target)
+		return nil, err
+	}
+	var out []config.Job
+	var names []string
+	for _, j := range cfg.Jobs() {
+		if j.Config.Project != name {
+			continue
+		}
+		names = append(names, j.Target.Name)
+		if target == "" || j.Target.Name == target {
+			out = append(out, j)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: projeto %q não usa o alvo %q (alvos dele: %s)", config.ErrConfig, name, target, strings.Join(names, ", "))
 	}
 	return out, nil
 }

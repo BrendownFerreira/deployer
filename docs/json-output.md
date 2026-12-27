@@ -12,7 +12,7 @@ Every command except `skill` and `help` accepts `--json`, but not all of them wr
 |---|---|
 | `plan <target>` | Always: on success and on failure |
 | `push <target>` | Always: on success and on failure |
-| `pull <target>` | Always: on success and on failure |
+| `pull <target>` (or `pull <project>`) | Always: on success and on failure |
 | `validate` | Always: on success and on failure. The object has no `plan` and no `result` (both `null`) |
 | `init` | Only when it fails (for example the file already exists). On success it prints `deployer.json criado` as text |
 | `explain <path>` | Only when it fails. On success it prints text |
@@ -43,6 +43,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | `format` | integer | Always `1` |
 | `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `trust`, `version`, `skill`, `skill install`, `skill show`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
 | `target` | string | The target name; `""` for commands that take none and in some usage errors |
+| `project` | string, optional | Only for `pull` of a config with `projects`: the project that was asked for. If the config cannot be read as JSON, `deployer` cannot tell that it has `projects`: `project` is absent and `target` holds the first argument |
 | `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
 | `projects` | array, optional | Only for `plan` and `push` of a config with `projects`. `target` is then `""`, and `plan` and `result` are `null`. See [`projects`](#projects) |
 | `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |
@@ -160,7 +161,7 @@ For a config with [several projects](projects.md), one item for each project and
 | `state` | string | `ok`; `created_by_hook` (not there yet, its `before` creates it); or `error` |
 | `error` | string, optional | Only with `state: "error"`. Its numbers are then all zero |
 | `path` | string | Path on the server, relative to the target's `path` |
-| `to` | string | Destination, relative to the folder of `deployer.json` |
+| `to` | string | Destination, relative to the folder of `deployer.json` (with `projects`, to the `path` of the project) |
 | `available_files`, `available_bytes` | integer | Everything in the source after `exclude`. An empty source is `ok` with 0 (and a warning) |
 | `same` | integer | Asked files already up to date |
 | `hooks` | object | The source's commands as written, same shape as `plan.hooks` above |
@@ -186,7 +187,7 @@ With `--dry-run`, a source in `error` makes the exit code 1; the others are stil
 
 | Field | Type | Meaning |
 |---|---|---|
-| `downloaded` | object[] | `{ "source", "path", "local", "bytes" }`, `local` relative to the folder of `deployer.json`. `"grew": true` when the file grew during the copy: it holds the listed size, and the next `pull` fetches it again |
+| `downloaded` | object[] | `{ "source", "path", "local", "bytes" }`, `local` relative to the folder of `deployer.json` (with `projects`, to the folder of the project). `"grew": true` when the file grew during the copy: it holds the listed size, and the next `pull` fetches it again |
 | `verified` | object[] | Same shape: files that were already identical here and were only recorded |
 | `failed` | object[] | `{ "path", "op", "error" }`, as in `push`; `path` starts with the source name (a `source` failure is just the name). `op` is `conflict` (changed on this machine), `refused` (name that cannot be written here), `download` (the file did not come, or grew in a source with `after`) or `source` (the whole source: missing or unreadable, a failed hook, a destination that cannot be used or that `push` would send back, something found after `before`, or a source that changed on the server during the copy, which keeps its `after` hooks from running) |
 | `hooks` | object[] | Like `result.hooks` of `push`, plus `source`. Unlike `push`, a hook that fails does not set `error`: it is a `source` item in `failed` |

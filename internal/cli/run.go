@@ -61,6 +61,7 @@ type opts struct {
 	sources                                                                           []string // origem[/caminho] do pull
 	args                                                                              []string // plan e push: o alvo ou, com projects, os projetos
 	tname                                                                             string   // --target
+	proj                                                                              string   // explain --project
 	dir                                                                               string   // skill install --dir
 	project                                                                           bool     // skill install --project
 }

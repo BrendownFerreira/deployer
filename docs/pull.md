@@ -14,7 +14,7 @@
 
 ## Set it up
 
-Inside a target, name each thing you want to bring. Each one is a *source*:
+Inside a target, or a [project](projects.md#bring-files-back-and-explain-a-path), name each thing you want to bring. Each one is a *source*:
 
 ```json
 "pull": {
@@ -26,7 +26,7 @@ Inside a target, name each thing you want to bring. Each one is a *source*:
 | Field | Meaning |
 |---|---|
 | `path` | The file or folder on the server, inside the target's `path` |
-| `to` | Where to put it, starting from the folder of `deployer.json`. If missing, the same as `path` |
+| `to` | Where to put it, starting from the folder of `deployer.json` (in a [project](projects.md#bring-files-back-and-explain-a-path), from its `path`). If missing, the same as `path` |
 | `latest` | How many files to bring, starting from the newest |
 | `exclude` | Leave these out, with the same patterns as in a push |
 

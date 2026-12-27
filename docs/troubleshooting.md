@@ -19,7 +19,8 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `projeto "..." não existe` | The message lists the projects of the config. For a target, use `--target` |
 | `vão para o mesmo destino`, `fica dentro do de`, `dentro do destino de`, `é, ou contém, a pasta` | A project would write over another one. See [Two projects on the same server](projects.md#two-projects-on-the-same-server) |
 | `enviam a mesma pasta com hooks.local.before diferentes` | Push these projects one at a time. See [What happens in a push](projects.md#what-happens-in-a-push) |
-| `este comando ainda não aceita projects` | `pull` and `explain` work only with the simple format for now |
+| `tem mais de um alvo: use --target` | `pull` brings from one target at a time |
+| `use --project` | `explain` needs to know which project's rules to show |
 | `já existe "..." no destino, e não é um link` | `symlinks` found a real file or folder where the link goes. Look at what is there, then choose with [`if_exists`](projects.md#create-links-on-the-server) |
 | `permissions.owner: o usuário ... não existe no destino` (or `o grupo`) | Check the name on the server with `id` or `getent group`. If the server does not run commands, write [numbers](permissions.md#owner-and-group) |
 | `falha (chown)` with `trocar o usuário costuma exigir root` | The login user may not give a file away. Change only the group, to one the login user is in, or remove the rule |

@@ -175,6 +175,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	},
 	"pull": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
+		fs.StringVar(&o.tname, "target", "", "com projects, de qual `alvo` do projeto trazer")
 		o.bindYes(fs, "não pergunta antes de baixar")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
 		fs.BoolVar(&o.all, "all", false, "ignora latest e traz todos os arquivos")
@@ -185,6 +186,7 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	"explain": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		fs.StringVar(&o.tname, "target", "", "`alvo` cujas regras somam às da raiz")
+		fs.StringVar(&o.proj, "project", "", "com projects, o `projeto` cujas regras valem")
 	},
 	"version": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)

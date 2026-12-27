@@ -117,7 +117,7 @@ What exclusion means here:
 - `folder/*` excludes the contents but **not the folder**, so the folder is created on the destination. This is how `storage/logs/` and `storage/framework/cache/` exist after the first Laravel deploy. Write `folder/` to exclude the folder itself.
 - Folders are tracked like files. Empty source folders, and folders whose contents are all excluded, are created. They are deleted by the same rule as files (only ones `deployer` created, and only once empty), unless they match an `exclude` pattern.
 
-`deployer explain <path>` shows whether a path is excluded and which pattern decided it. Add `--target <name>` to include that target's patterns.
+`deployer explain <path>` shows whether a path is excluded and which pattern decided it. Add `--target <name>` to include that target's patterns. With `projects`, see [explain a path](projects.md#bring-files-back-and-explain-a-path).
 
 ## Permissions
 
@@ -207,12 +207,12 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 }
 ```
 
-`pull` lives inside a target; each key is a **source**. A source name is not empty, has no `/`, `\` or control character and does not start with `-`. At least one source when the key is present. See [Bringing files back](pull.md) for how the command behaves.
+`pull` lives inside a target, or inside a [project](#projects); each key is a **source**. A source name is not empty, has no `/`, `\` or control character and does not start with `-`. At least one source when the key is present. See [Bringing files back](pull.md) for how the command behaves.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `path` | **yes** | File or folder on the server, relative to the target's `path`, with `/`, without `..`, no trailing `/` and no `.` segment |
-| `to` | no | Destination, relative to the folder of `deployer.json`, same rules; default: equal to `path`. A file source becomes a file, a folder a folder. If `source` is not the root and the files should land in it, write it: `"to": "public/uploads"` |
+| `to` | no | Destination, relative to the folder of `deployer.json` (in a project, to its `path`), same rules; default: equal to `path`. A file source becomes a file, a folder a folder. If `source` is not the root and the files should land in it, write it: `"to": "public/uploads"` |
 | `latest` | no | Integer of at least 1: only the N files with the newest date (tie: the greatest name) |
 | `exclude` | no | Same syntax as `exclude`, relative to the source, **without the fixed exclusions of `push`**: a `deployer.json` in the source is an ordinary file, and `.git` shows up as refused |
 | `hooks` | no | Same shape as the target's [`hooks`](#hooks); `remote` only on `sftp` |
@@ -221,7 +221,7 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - `latest` and `exclude` have no effect when the source is a file.
 - Two destinations of one target cannot be equal or contain one another (exit 2, naming both).
 - On Windows, a segment of `to` ending in a dot or a space is an error (exit 2) for every command, also when `to` comes from `path`: a source whose `path` ends like that needs a written `to`. Linux accepts it.
-- **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target, by the `exclude` written in the config (root and target) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines. Only `exclude` is checked: a `files` entry, of any target, whose local file is inside the `to` of a source sends what came from the server on the next push.
+- **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target (and of every project), by the `exclude` written in the config (root and target or project) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines. Only `exclude` is checked: a `files` or `send_as` entry, of any target or project, whose local file is inside the `to` of a source sends what came from the server on the next push.
 
 ## Projects
 
@@ -246,7 +246,7 @@ With `projects`, one file describes several projects. The guide is [Several proj
 | `folders` | no | none | `destination folder: mode`, or `{ "mode": mode, "if_exists": "keep" }`. See [Create folders on the server](projects.md#create-folders-on-the-server) |
 | `symlinks` | no | none | `link: where it points`, or `{ "to": where it points, "if_exists": "keep", "backup" or "replace" }`. Not on FTP. See [Create links on the server](projects.md#create-links-on-the-server) |
 | `hooks` | no | none | See [Hooks](#hooks). Local commands run in `path` |
-| `pull` | no | none | Accepted, but `pull` does not read a config with `projects` yet |
+| `pull` | no | none | As in a [target](#pull); `to` starts from `path`. See [Bring files back](projects.md#bring-files-back-and-explain-a-path) |
 
 Two projects cannot have [the same destination, or one inside the other](projects.md#two-projects-on-the-same-server).
 

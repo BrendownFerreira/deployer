@@ -314,55 +314,206 @@ func (a *app) cmdExplain(args []string) int {
 	g, tname := o.global, o.tname
 	rep := newReport("explain", tname)
 	a.skillHint(rep, g.json)
-	err := a.explain(g, tname, pos[0])
+	err := a.explain(g, tname, o.proj, pos[0])
 	if err != nil {
 		return a.finish(rep, g, err)
 	}
 	return 0
 }
 
-func (a *app) explain(g global, tname, arg string) error {
-	cfg, err := config.LoadSingle(g.config)
+func (a *app) explain(g global, tname, proj, arg string) error {
+	cfg, tg, err := explainRules(g.config, tname, proj)
 	if err != nil {
 		return err
-	}
-	var tg *config.Target
-	if tname != "" {
-		if tg, err = cfg.Target(tname); err != nil {
-			return err
-		}
 	}
 	m, r, err := compileRules(cfg, tg, g.config, false)
 	if err != nil {
-		return err
+		return config.InProject(cfg.Project, err)
+	}
+	owner := func(rel string, isDir bool) { // vale para o que é enviado e para folders
+		u, gr := r.Owner(rel, isDir)
+		if gr != "" {
+			u += ":" + gr
+		}
+		if u != "" {
+			fmt.Fprintf(a.out, "  dono: %s\n", esc(u))
+		}
+	}
+	perms := func(steps []perm.Step) {
+		fmt.Fprintln(a.out, "  permissão:")
+		for _, s := range steps {
+			fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)
+		}
+		fmt.Fprintf(a.out, "  modo final: %04o\n", steps[len(steps)-1].Result)
+	}
+	// a origem de um send_as sobe só com o nome do destino, e pode ficar fora do source
+	if cfg.Project != "" {
+		full := arg
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(cfg.Source, full)
+		}
+		sent := false
+		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
+			// só pelo texto, sem ir ao disco: o explain não passa pelo gate
+			if same, err := filepath.Rel(cfg.FromProject(tg.Files[dest]), full); tg.Files[dest] == "" || err != nil || same != "." {
+				continue
+			}
+			if !sent {
+				sent = true
+				fmt.Fprintln(a.out, esc(arg))
+			}
+			keep := ""
+			if cfg.KeepFiles[dest] {
+				keep = " (só se não existir no destino)"
+			}
+			fmt.Fprintf(a.out, "  enviado por send_as como %s%s\n", esc(dest), keep)
+			perms(r.ExplainFiles(dest))
+			owner(dest, false)
+		}
+		if sent {
+			return nil
+		}
 	}
 	rel, isDir, err := relToSource(cfg.Base, cfg.Source, cfg.SourceVar, arg)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(a.out, esc(rel))
+	for _, l := range slices.Sorted(maps.Keys(cfg.Symlinks)) { // o caminho do link fica fora do envio
+		switch in, ok := below(l, rel, false); {
+		case !ok:
+		case in == "":
+			fmt.Fprintf(a.out, "  link para %s (symlinks)\n", esc(cfg.Symlinks[l].To))
+			return nil
+		default:
+			fmt.Fprintf(a.out, "  excluído: fica dentro de %s, que é um link (symlinks)\n", esc(l))
+			return nil
+		}
+	}
+	if f, ok := cfg.Folders[rel]; ok { // criada mesmo que esteja no exclude ou não exista na origem
+		mode, err := r.FolderMode(rel, f.Mode)
+		if err != nil {
+			return fmt.Errorf("%w: folders: %q: %v", config.ErrConfig, rel, err)
+		}
+		keep := ""
+		if f.Keep {
+			keep = " (se já existir, fica como está)"
+		}
+		fmt.Fprintf(a.out, "  criada por folders%s\n", keep)
+		perms(append(r.Explain(rel, true), perm.Step{Source: "folders", Value: f.Mode, Result: mode}))
+		owner(rel, true)
+		return nil
+	}
+	// pasta que o scan não traz, excluída ou ausente daqui, e que o push cria porque algo fica dentro dela
+	if child, key := neededBy(cfg, tg, rel); child != "" && (m.Excluded(rel, true) || !localDir(cfg, rel)) {
+		fmt.Fprintf(a.out, "  criada por ser pai de %s, de %s (se já existir, fica como está)\n", esc(child), key)
+		perms(r.Explain(rel, true))
+		owner(rel, true)
+		return nil
+	}
 	steps := r.Explain(rel, isDir)
 	fromFiles := false
 	if tg != nil && !isDir {
 		_, fromFiles = tg.Files[rel]
 	}
+	sent := true
 	switch rule := m.Rule(rel, isDir); {
 	case fromFiles: // está no exclude só para nunca ser apagado
-		fmt.Fprintln(a.out, "  enviado por files")
 		steps = r.ExplainFiles(rel)
+		if cfg.Project == "" {
+			fmt.Fprintln(a.out, "  enviado por files")
+			break
+		}
+		keep := ""
+		if cfg.KeepFiles[rel] {
+			keep = " (só se não existir no destino)"
+		}
+		fmt.Fprintf(a.out, "  enviado por send_as, de %s%s\n", esc(tg.FilesRaw[rel]), keep) // cru: o valor de ${VAR} pode ser segredo
+		if full := filepath.Join(cfg.Source, filepath.FromSlash(rel)); !paths.Remote(cfg.Base, full) {
+			if fi, err := os.Lstat(full); err == nil && !fi.IsDir() { // se ele fosse a origem, teria saído acima
+				fmt.Fprintln(a.out, "  o arquivo daqui com este nome não é enviado")
+			}
+		}
 	case m.Excluded(rel, isDir):
 		fmt.Fprintf(a.out, "  excluído por %q\n", rule)
+		sent = false
 	case !isDir && transport.IsTemp(rel): // o scan o pula
 		fmt.Fprintln(a.out, "  excluído (temporário do deployer)")
+		sent = false
 	default:
 		fmt.Fprintln(a.out, "  incluído")
 	}
-	fmt.Fprintln(a.out, "  permissão:")
-	for _, s := range steps {
-		fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)
+	perms(steps)
+	if sent {
+		owner(rel, isDir)
 	}
-	fmt.Fprintf(a.out, "  modo final: %04o\n", steps[len(steps)-1].Result)
 	return nil
+}
+
+// neededBy é a primeira entrada de folders, send_as ou symlinks que fica dentro de dir, e a chave dela. Sem
+// projects o explain não a procura.
+func neededBy(cfg *config.Config, tg *config.Target, dir string) (child, key string) {
+	if cfg.Project == "" {
+		return "", ""
+	}
+	for _, k := range []struct {
+		key   string
+		paths []string
+	}{
+		{"folders", slices.Sorted(maps.Keys(cfg.Folders))},
+		{"send_as", slices.Sorted(maps.Keys(tg.Files))},
+		{"symlinks", slices.Sorted(maps.Keys(cfg.Symlinks))},
+	} {
+		for _, p := range k.paths {
+			if in, ok := below(dir, p, false); ok && in != "" {
+				return p, k.key
+			}
+		}
+	}
+	return "", ""
+}
+
+// localDir diz se rel é uma pasta da origem; em outra máquina, não consulta.
+func localDir(cfg *config.Config, rel string) bool {
+	full := filepath.Join(cfg.Source, filepath.FromSlash(rel))
+	if paths.Remote(cfg.Base, full) {
+		return false
+	}
+	fi, err := os.Stat(full)
+	return err == nil && fi.IsDir()
+}
+
+// explainRules é o config e o alvo cujas regras o explain mostra. Sem projects, o alvo é o de --target, ou nenhum;
+// com projects, os do projeto, no --target ou no primeiro alvo dele.
+func explainRules(cfgPath, tname, proj string) (cfg *config.Config, tg *config.Target, err error) {
+	if cfg, err = config.Load(cfgPath); err != nil {
+		return nil, nil, err
+	}
+	if len(cfg.Projects) == 0 {
+		if proj != "" {
+			return nil, nil, usageError{"--project só vale com projects"}
+		}
+		if tname != "" {
+			tg, err = cfg.Target(tname)
+		}
+		return cfg, tg, err
+	}
+	if proj == "" {
+		if len(cfg.Projects) > 1 {
+			return nil, nil, usageError{fmt.Sprintf("há mais de um projeto: use --project (projetos: %s)", strings.Join(cfg.Projects, ", "))}
+		}
+		proj = cfg.Projects[0]
+	}
+	jobs, err := projectJobs(cfg, proj, tname)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg, tg = jobs[0].Config, jobs[0].Target
+	if tname == "" {
+		return cfg, tg, tg.RulesErr()
+	}
+	_, err = cfg.Target(tg.Name)
+	return cfg, tg, err
 }
 
 // relToSource converte o argumento (relativo à origem, ou absoluto dentro dela) em caminho "/" e diz se é pasta.

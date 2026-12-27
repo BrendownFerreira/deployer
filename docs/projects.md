@@ -6,6 +6,7 @@ For a single project, keep the [simple format](../README.md#quick-start). It doe
 
 - [The config](#the-config)
 - [Plan and push](#plan-and-push)
+- [Bring files back and explain a path](#bring-files-back-and-explain-a-path)
 - [What happens in a push](#what-happens-in-a-push)
 - [Send a file with another name](#send-a-file-with-another-name)
 - [Create folders on the server](#create-folders-on-the-server)
@@ -62,7 +63,13 @@ They always go in the order of the file, whatever the order in the command. If o
 
 The options of `push`, such as `--mirror`, apply to every project in the command. To use one on a single project, name it: `deployer push site --mirror`.
 
-`pull` and `explain` do not accept a config with `projects` yet.
+## Bring files back and explain a path
+
+[`pull`](pull.md) is written in a project, and you name one project at a time: `deployer pull site`, or `deployer pull site logs/app.log`. If the project has several targets, add `--target`.
+
+Everything on your computer starts from the project's `path`: `to`, local commands, `.gitignore`. On the server, the source starts from the target's `path` plus the project's `to`. What comes back must not be sent again by **any** project, because the folder of one may be inside the `source` of another; the message says which project needs the `exclude` line.
+
+`deployer explain <path> --project site` shows the rules of a project: whether a path is sent, under which name, its mode, its owner and whether it is a link. The path starts from the project's `source`. With a single project, `--project` is not needed. `--target` must be one of its targets; without it, the first one is used.
 
 ## What happens in a push
 

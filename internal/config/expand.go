@@ -114,9 +114,9 @@ func expandTarget(t *Target, env envVars) error {
 	}
 	t.FilesRaw = maps.Clone(t.Files)
 	for k, v := range t.Files {
-		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v, &t.err)
+		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v, &t.filesErr)
 		if v != "" && t.Files[k] == "" {
-			fail(&t.err, fmt.Errorf("files[%q] vazio depois de ${...}", k))
+			fail(&t.filesErr, fmt.Errorf("files[%q] vazio depois de ${...}", k))
 			t.lost = append(t.lost, lostPath{"send_as", v})
 		}
 	}

@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,7 @@ type Target struct {
 	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
 	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
 	excErr      error    // idem, só no exclude
+	filesErr    error    // idem, só em files e send_as
 	lost        []lostPath
 }
 
@@ -146,6 +148,10 @@ func (t *Target) Getenv(name string) string {
 
 // ExcludeErr diz se algum exclude do alvo usa variável não definida.
 func (t *Target) ExcludeErr() error { return t.excErr }
+
+// RulesErr é a variável não definida no que decide o que sobe: exclude e send_as. Com projects, o explain sem
+// --target não cobra as de conexão.
+func (t *Target) RulesErr() error { return cmp.Or(t.excErr, t.filesErr) }
 
 // OverlapErr diz se path e source do alvo local se sobrepõem quando Target só mostraria a variável que falta.
 func (t *Target) OverlapErr() error { return t.overlapErr }
@@ -411,7 +417,7 @@ func (c *Config) finish(env envVars) (err error) {
 		if err := expandTarget(t, env); err != nil {
 			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
-		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {
+		for _, e := range []*error{&t.err, &t.connErr, &t.excErr, &t.filesErr} {
 			if *e != nil {
 				*e = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, *e)
 			}

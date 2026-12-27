@@ -33,13 +33,15 @@ var commandGroups = []struct {
 	{"Deploy", []command{
 		{"plan", "<alvo>", "mostra o que seria enviado e apagado, sem alterar nada", []string{"deployer plan prod", "deployer plan site --target prod"}, projectsNote},
 		{"push", "<alvo>", "envia as mudanças para o alvo, depois de mostrar o plano", []string{"deployer push prod", "deployer push prod --yes --json", "deployer push site api"}, projectsNote},
-		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o alvo declara em pull", []string{"deployer pull prod", "deployer pull prod backups --dry-run"}, ""},
+		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o alvo declara em pull", []string{"deployer pull prod", "deployer pull prod backups --dry-run", "deployer pull site logs --target prod"},
+			"Com projects no deployer.json, o primeiro argumento é o projeto; com mais de um alvo, diga qual:\n  deployer %s <projeto> [origem[/caminho]...] [--target <alvo>]"},
 	}},
 	{"Configuração", []command{
 		{"init", "", "cria um deployer.json de exemplo", []string{"deployer init"}, ""},
 		{"validate", "", "confere o deployer.json", []string{"deployer validate", "deployer validate --target prod"}, ""},
 		{"trust", "", "confia no deployer.json atual, o que plan, push e pull podem exigir", []string{"deployer trust"}, ""},
-		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php --target prod"}, ""},
+		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php --target prod", "deployer explain .env --project site"},
+			"Com projects e mais de um projeto, diga de qual são as regras:\n  deployer %s <caminho> --project <projeto> [--target <alvo>]"},
 	}},
 	{"Outros", []command{
 		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project"}, ""},
