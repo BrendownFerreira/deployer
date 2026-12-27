@@ -208,15 +208,21 @@ func refuse(p string) error {
 	return nil
 }
 
-func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (err error) {
+func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) error {
+	_, err := l.write(p, r, mode, nil)
+	return err
+}
+
+// write: chown, se houver, troca o dono do temporário ainda aberto; recusado, o arquivo fica sem setuid e setgid.
+func (l *local) write(p string, r io.Reader, mode uint32, chown func(*os.File) error) (refused, err error) {
 	if err := refuse(p); err != nil {
-		return err
+		return nil, err
 	}
 	dst := filepath.FromSlash(p)
 	// CreateTemp usa O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
 	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.deployer-tmp")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tmp := f.Name()
 	defer func() {
@@ -226,22 +232,28 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 	}()
 	if _, err = io.Copy(f, r); err != nil {
 		f.Close()
-		return err
+		return nil, err
+	}
+	if chown != nil {
+		refused = chown(f)
 	}
 	if l.caps.Chmod {
 		perm := fs.FileMode(0o644) // mode 0 = padrão
 		if mode != 0 {
 			perm = transport.FileMode(mode)
 		}
+		if refused != nil {
+			perm &^= fs.ModeSetuid | fs.ModeSetgid
+		}
 		if err = f.Chmod(perm); err != nil {
 			f.Close()
-			return err
+			return nil, err
 		}
 	}
 	if err = f.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return Patient(func() error { return os.Rename(tmp, dst) })
+	return refused, Patient(func() error { return os.Rename(tmp, dst) })
 }
 
 // Patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda

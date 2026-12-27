@@ -2,10 +2,9 @@ package local
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"syscall"
 
 	"github.com/BrendownFerreira/deployer/internal/transport"
@@ -17,15 +16,17 @@ func setOwner(i *transport.Info, fi fs.FileInfo) {
 	}
 }
 
-// Chown troca o dono; -1 deixa o usuário ou o grupo como está.
-func (l *local) Chown(_ context.Context, p string, uid, gid int) error {
-	dst := filepath.FromSlash(p)
-	fi, err := os.Lstat(dst)
+// WriteAs: dono e modo vão pelo arquivo aberto (fchown e fchmod).
+func (l *local) WriteAs(_ context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+	return l.write(p, r, mode, func(f *os.File) error { return f.Chown(uid, gid) })
+}
+
+// Chown troca o dono a partir da pasta aberta do item (openItem).
+func (l *local) Chown(_ context.Context, root, rel string, uid, gid int) error {
+	rt, name, err := openItem(root, rel)
 	if err != nil {
 		return err
 	}
-	if isLink(dst, fi) {
-		return fmt.Errorf("%s é um link: o dono não é trocado", p)
-	}
-	return os.Lchown(dst, uid, gid)
+	defer rt.Close()
+	return rt.Lchown(name, uid, gid)
 }

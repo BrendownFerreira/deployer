@@ -78,7 +78,7 @@ type runner struct {
 }
 
 // Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chown → Chmod → Links → Delete → RemoveDir.
-// O arquivo enviado troca de dono logo depois do envio.
+// O arquivo enviado troca de dono dentro do envio, e a pasta que troca de dono recebe o modo antes.
 // Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
 func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
 	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}, kept: map[string]bool{}, owners: map[string]plan.Chown{}, chowned: map[string]bool{}}
@@ -179,13 +179,9 @@ func (r *runner) run(ctx context.Context) {
 	}
 
 	r.upload(ctx)
-	r.chowns(ctx) // antes do chmod: trocar o dono apaga os bits especiais
 
 	for _, c := range r.Plan.Chmod {
 		if r.cancelled(ctx, c.Path, opChmod) {
-			continue
-		}
-		if !c.Dir && c.Mode&0o6000 != 0 && r.pending(c.Path) { // setuid e setgid nunca no dono errado; a troca já falhou
 			continue
 		}
 		if by, ok := r.blocked(c.Path); ok {
@@ -195,19 +191,9 @@ func (r *runner) run(ctx context.Context) {
 			}
 			continue
 		}
-		r.progress(opChmod, c.Path)
-		switch err := r.T.Chmod(ctx, r.remote(c.Path), c.Mode); {
-		case err == nil:
-			r.res.Chmodded = append(r.res.Chmodded, c.Path)
-		case errors.Is(err, transport.ErrUnsupported):
-			if !r.chmodWarned {
-				r.chmodWarned = true
-				r.warn("o destino não aplica permissões (chmod): modos não aplicados")
-			}
-		default:
-			r.fail(c.Path, opChmod, err)
-		}
+		r.chmod(ctx, c)
 	}
+	r.chowns(ctx) // depois de todo chmod: nada é mexido pelo caminho em algo já entregue
 
 	r.links(ctx) // antes de apagar: a pasta antiga só sai depois de o link apontar para a nova
 
@@ -229,17 +215,33 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
-// chowns troca o dono do que não foi enviado agora: pastas novas e o que já existia.
+// chmod aplica um modo do plano.
+func (r *runner) chmod(ctx context.Context, c plan.Chmod) {
+	r.progress(opChmod, c.Path)
+	switch err := r.T.Chmod(ctx, r.remote(c.Path), c.Mode); {
+	case err == nil:
+		r.res.Chmodded = append(r.res.Chmodded, c.Path)
+	case errors.Is(err, transport.ErrUnsupported):
+		if !r.chmodWarned {
+			r.chmodWarned = true
+			r.warn("o destino não aplica permissões (chmod): modos não aplicados")
+		}
+	default:
+		r.fail(c.Path, opChmod, err)
+	}
+}
+
+// chowns troca o dono do que não foi enviado agora: pastas novas e o que já existia. Vai dos filhos para os pais,
+// para nenhuma pasta ser entregue antes do que está dentro dela. A troca só apaga setuid e setgid de arquivo, e
+// esses são reenviados, então os modos já entraram.
 func (r *runner) chowns(ctx context.Context) {
 	sent := make(map[string]bool, len(r.Plan.Upload))
 	for _, p := range r.Plan.Upload {
 		sent[p] = true
 	}
-	modes := make(map[string]string, len(r.Local))
-	for _, e := range r.Local {
-		modes[e.Path] = e.Mode
-	}
-	for _, c := range r.Plan.Chown {
+	deep := slices.Clone(r.Plan.Chown)
+	slices.SortStableFunc(deep, func(a, b plan.Chown) int { return strings.Count(b.Path, "/") - strings.Count(a.Path, "/") })
+	for _, c := range deep {
 		if sent[c.Path] || r.cancelled(ctx, c.Path, opChown) {
 			continue
 		}
@@ -250,9 +252,26 @@ func (r *runner) chowns(ctx context.Context) {
 			continue
 		}
 		r.progress(opChown, c.Path)
-		mode, _ := manifest.ParseMode(modes[c.Path]) // sem modo pedido fica 0, sem bits a repor
-		r.chown(ctx, c, mode)
+		err := transport.ErrUnsupported
+		if o, ok := r.T.(transport.Owner); ok {
+			err = o.Chown(ctx, r.Root, c.Path, c.UID, c.GID)
+		}
+		r.chownDone(c.Path, err)
 	}
+}
+
+// chownDone registra a troca de dono de path, ou a recusa dela.
+func (r *runner) chownDone(path string, err error) {
+	if errors.Is(err, fs.ErrPermission) {
+		err = fmt.Errorf("%w; trocar o usuário costuma exigir root, e trocar o grupo exige que o login esteja nele", err)
+	}
+	if err != nil {
+		r.fail(path, opChown, err)
+		return
+	}
+	r.mu.Lock()
+	r.chowned[path] = true
+	r.mu.Unlock()
 }
 
 // pending diz se path tem troca de dono pedida e não feita.
@@ -261,29 +280,6 @@ func (r *runner) pending(path string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return want && !r.chowned[path]
-}
-
-// chown troca o dono e repõe o modo com bits especiais, que a troca apaga.
-func (r *runner) chown(ctx context.Context, c plan.Chown, mode uint32) {
-	err := transport.ErrUnsupported
-	if o, ok := r.T.(transport.Owner); ok {
-		err = o.Chown(ctx, r.remote(c.Path), c.UID, c.GID)
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		err = fmt.Errorf("%w; trocar o usuário costuma exigir root, e trocar o grupo exige que o login esteja nele", err)
-	}
-	if err != nil {
-		r.fail(c.Path, opChown, err)
-		return
-	}
-	r.mu.Lock()
-	r.chowned[c.Path] = true
-	r.mu.Unlock()
-	if mode&0o7000 != 0 && r.T.Caps().Chmod {
-		if err := r.T.Chmod(ctx, r.remote(c.Path), mode); err != nil {
-			r.fail(c.Path, opChmod, err)
-		}
-	}
 }
 
 // postponer devolve a regra de quais exclusões esperam: com falha no envio, o que ficou no destino
@@ -510,18 +506,20 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		defer func() { r.sent(e.Size-m.pos, true) }()
 	}
 	c, owned := r.owners[p]
-	send := mode
-	if owned { // setuid e setgid só depois da troca, em chown: antes dela valeriam para o dono errado
-		send &^= 0o6000
+	var refused error
+	if o, ok := r.T.(transport.Owner); ok && owned { // dono e modo no arquivo aberto, antes de ele ter o nome
+		refused, err = o.WriteAs(ctx, r.remote(p), rd, mode, c.UID, c.GID)
+	} else {
+		err = r.T.Write(ctx, r.remote(p), rd, mode)
 	}
-	if err := r.T.Write(ctx, r.remote(p), rd, send); err != nil {
+	if err != nil {
 		r.fail(p, opUpload, err)
 		return
 	}
 	if owned {
-		r.chown(ctx, c, mode)
+		r.chownDone(p, refused)
 	}
-	withheld := send != mode && r.pending(p)
+	withheld := refused != nil && mode&0o6000 != 0 // o transporte não deu os bits ao dono errado
 	info, err := r.T.Stat(ctx, r.remote(p))
 	if err != nil {
 		r.warn("stat de %s após o envio falhou: %v", p, err)

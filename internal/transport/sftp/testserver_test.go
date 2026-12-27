@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/pem"
 	"io"
 	"net"
@@ -32,6 +33,8 @@ type srvOpts struct {
 	noRDWR    bool                                   // recusa abrir para ler e gravar ao mesmo tempo (InMem)
 	onAuth    func()                                 // chamado a cada tentativa de senha
 	onExec    func(cmd string, stdout io.Writer) int // pedidos "exec"; devolve o exit-status
+	onPacket  func(packet []byte)                    // cada pacote SFTP que o cliente manda (InMem), sem o tamanho
+	refuse    ssh.RejectionReason                    // se não for 0, recusa as sessões depois da primeira (a do sftp)
 }
 
 type testServer struct {
@@ -149,7 +152,12 @@ func serveConn(c net.Conn, cfg *ssh.ServerConfig, o srvOpts, h psftp.Handlers) {
 		return
 	}
 	go ssh.DiscardRequests(reqs)
+	sessions := 0
 	for nc := range chans {
+		if sessions++; o.refuse != 0 && sessions > 1 {
+			nc.Reject(o.refuse, "não")
+			continue
+		}
 		if nc.ChannelType() != "session" {
 			nc.Reject(ssh.UnknownChannelType, "só session")
 			continue
@@ -183,7 +191,11 @@ func serveConn(c net.Conn, cfg *ssh.ServerConfig, o srvOpts, h psftp.Handlers) {
 						s.Serve()
 					}
 				} else {
-					psftp.NewRequestServer(ch, h).Serve()
+					var rw io.ReadWriteCloser = ch
+					if o.onPacket != nil {
+						rw = &tap{Channel: ch, on: o.onPacket}
+					}
+					psftp.NewRequestServer(rw, h).Serve()
 				}
 				ch.Close()
 			}
@@ -225,4 +237,25 @@ type writeOnly struct{ psftp.FileWriter }
 
 func (writeOnly) OpenFile(*psftp.Request) (psftp.WriterAtReaderAt, error) {
 	return nil, psftp.ErrSSHFxOpUnsupported
+}
+
+// tap separa os pacotes SFTP (tamanho de 4 bytes e conteúdo) do que o cliente manda.
+type tap struct {
+	ssh.Channel
+	on  func([]byte)
+	buf []byte
+}
+
+func (t *tap) Read(b []byte) (int, error) {
+	n, err := t.Channel.Read(b)
+	t.buf = append(t.buf, b[:n]...)
+	for len(t.buf) >= 4 {
+		size := int(binary.BigEndian.Uint32(t.buf))
+		if len(t.buf) < 4+size {
+			break
+		}
+		t.on(t.buf[4 : 4+size])
+		t.buf = t.buf[4+size:]
+	}
+	return n, err
 }

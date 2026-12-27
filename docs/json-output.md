@@ -63,7 +63,7 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 |---|---|---|
 | `first_deploy` | boolean | No earlier manifest exists for this target (or the newest one cannot be read, which is also a warning): everything in the source is uploaded and nothing is deleted unless `--mirror` |
 | `mkdir` | string[] | Folders to create, shallowest first |
-| `upload` | string[] | Files to upload |
+| `upload` | string[] | Files to upload. A file with an [owner](permissions.md#owner-and-group) rule that asks for setuid or setgid is sent again when its owner or mode is wrong, so it is here and not in `chmod` |
 | `chmod` | object[] | `{ "path": "storage/app", "mode": "0775" }`: entries whose mode must change without being re-uploaded. `mode` is four octal digits |
 | `delete` | string[] | Files (and symlinks) to delete. With `--mirror` this also holds the foreign files |
 | `remove_dir` | string[] | Folders to remove once empty, deepest first |

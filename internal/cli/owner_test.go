@@ -97,8 +97,42 @@ func (f *ownFake) Chmod(_ context.Context, p string, mode uint32) error {
 	return nil
 }
 
-// Chown apaga setuid e setgid, como o Linux faz.
-func (f *ownFake) Chown(_ context.Context, p string, uid, gid int) error {
+// WriteAs é o Write com a troca no arquivo ainda aberto: recusada, ele fica sem setuid e setgid.
+func (f *ownFake) WriteAs(ctx context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+	if f.deny != "" && strings.HasSuffix(p, f.deny) {
+		return fmt.Errorf("chown %s: %w", f.rel(p), fs.ErrPermission), f.Write(ctx, p, r, mode&^0o6000)
+	}
+	if err := f.Write(ctx, p, r, mode&^0o6000); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owners[p] = login(uid, gid, [2]int{1000, 1000})
+	if mode != 0 {
+		f.modes[p] = mode
+	}
+	f.ops = append(f.ops, "writeas "+f.rel(p))
+	return nil, nil
+}
+
+// login é o dono o depois de trocar o que uid e gid pedem.
+func login(uid, gid int, o [2]int) [2]int {
+	if uid >= 0 {
+		o[0] = uid
+	}
+	if gid >= 0 {
+		o[1] = gid
+	}
+	return o
+}
+
+// Chown apaga setuid e setgid do que não é pasta, como o Linux faz.
+func (f *ownFake) Chown(ctx context.Context, root, rel string, uid, gid int) error {
+	p := transport.Join(root, rel)
+	i, err := f.fakeRunner.Stat(ctx, p)
+	if err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.deny != "" && strings.HasSuffix(p, f.deny) {
@@ -108,14 +142,8 @@ func (f *ownFake) Chown(_ context.Context, p string, uid, gid int) error {
 	if !ok {
 		o = [2]int{1000, 1000}
 	}
-	if uid >= 0 {
-		o[0] = uid
-	}
-	if gid >= 0 {
-		o[1] = gid
-	}
-	f.owners[p] = o
-	if m, ok := f.modes[p]; ok {
+	f.owners[p] = login(uid, gid, o)
+	if m, ok := f.modes[p]; ok && !i.Dir {
 		f.modes[p] = m &^ 0o6000
 	}
 	f.ops = append(f.ops, "chown "+f.rel(p))
@@ -297,18 +325,78 @@ func TestOwnerKeepsSpecialBits(t *testing.T) {
 		}
 		x.want(t, "a.txt", 1000, 33)
 		x.want(t, "up", 1000, 33)
+		if slices.Contains(x.o.ops, "chmod a/a.txt") || slices.Contains(x.o.ops, "chown a/a.txt") {
+			t.Errorf("setuid mexido pelo caminho: %v", x.o.ops)
+		}
 	}
 	x.send(t, 0)
 	check()
-	if i, j := slices.Index(x.o.ops, "chown a/up"), slices.Index(x.o.ops, "chmod a/up"); i < 0 || j < i {
-		t.Errorf("chown antes do chmod: %v", x.o.ops)
+	// a pasta recebe o modo antes de ser entregue
+	if i, j := slices.Index(x.o.ops, "chmod a/up"), slices.Index(x.o.ops, "chown a/up"); i < 0 || j < i {
+		t.Errorf("chmod da pasta antes do chown: %v", x.o.ops)
 	}
-	clear(x.o.owners) // só o dono difere: o plano não tem chmod, e os bits precisam voltar depois da troca
+	clear(x.o.owners) // só o dono difere: o setuid que já existe não volta pelo caminho, e o arquivo é reenviado
+	x.o.ops = nil
 	p, owners, _ := x.send(t, 0)
-	if len(p["plan"].(map[string]any)["chmod"].([]any)) != 0 || len(owners) != 2 {
-		t.Fatal(p["plan"], owners)
+	plan := p["plan"].(map[string]any)
+	if len(plan["chmod"].([]any)) != 0 || len(plan["drift"].([]any)) != 0 || len(owners) != 2 || !slices.Equal(plan["upload"].([]any), []any{"a.txt"}) {
+		t.Fatal(plan, owners)
 	}
 	check()
+}
+
+// Modo do setuid mudado à mão e dono errado: o reenvio dá os dois, sem chmod pelo caminho.
+func TestOwnerResendsInsteadOfChmod(t *testing.T) {
+	x := ownerFx(t, "", obj{"permissions": obj{"rules": obj{"a.txt": "4755"}, "owner": obj{"a.txt": "33"}}})
+	x.send(t, 0)
+	clear(x.o.owners)
+	x.o.modes[x.path("a.txt")] = 0o755
+	p, _, _ := x.send(t, 0)
+	if plan := p["plan"].(map[string]any); len(plan["chmod"].([]any)) != 0 || !slices.Equal(plan["upload"].([]any), []any{"a.txt"}) {
+		t.Error(plan)
+	}
+}
+
+// Só o modo difere num setuid com regra de dono: o reenvio, e não um chmod pelo caminho.
+func TestOwnerResendsOnModeOnly(t *testing.T) {
+	x := ownerFx(t, "", obj{"permissions": obj{"rules": obj{"a.txt": "4755"}, "owner": obj{"a.txt": "33"}}})
+	x.send(t, 0)
+	x.o.modes[x.path("a.txt")] = 0o755
+	x.o.ops = nil
+	p, owners, _ := x.send(t, 0)
+	plan := p["plan"].(map[string]any)
+	if len(plan["chmod"].([]any)) != 0 || !slices.Equal(plan["upload"].([]any), []any{"a.txt"}) || !slices.Equal(plan["drift"].([]any), []any{"a.txt"}) || !slices.Equal(owners, []string{"a.txt 33"}) {
+		t.Error(plan, owners)
+	}
+	if slices.Contains(x.o.ops, "chmod a/a.txt") {
+		t.Error(x.o.ops)
+	}
+}
+
+// Todos os modos entram antes de qualquer troca: depois de entregue a pasta, nada dentro dela é mexido pelo caminho.
+func TestOwnerChmodsBeforeAnyChown(t *testing.T) {
+	x := ownerFx(t, "", obj{"permissions": obj{"owner": obj{"sub": ":33"}}})
+	x.send(t, 0)
+	clear(x.o.owners)
+	x.o.modes[x.path("sub/b.txt")] = 0o600
+	x.o.ops = nil
+	x.send(t, 0)
+	if i, j := slices.Index(x.o.ops, "chmod a/sub/b.txt"), slices.Index(x.o.ops, "chown a/sub"); i < 0 || j < i {
+		t.Error(x.o.ops)
+	}
+}
+
+// Dos filhos para os pais: nenhuma pasta é entregue antes do que está dentro dela. O plano segue alfabético.
+func TestOwnerChildrenFirst(t *testing.T) {
+	x := ownerFx(t, "", obj{"folders": obj{"d": "755", "d/e": "755", "d/e/f": "755"}, "permissions": obj{"owner": obj{"d": "33", "d/e": "33", "d/e/f": "33"}}})
+	_, owners, _ := x.send(t, 0)
+	if !slices.Equal(owners, []string{"d 33", "d/e 33", "d/e/f 33"}) {
+		t.Error(owners)
+	}
+	got := slices.DeleteFunc(slices.Clone(x.o.ops), func(s string) bool { return !strings.HasPrefix(s, "chown ") })
+	if !slices.Equal(got, []string{"chown a/d/e/f", "chown a/d/e", "chown a/d"}) {
+		t.Error(got)
+	}
 }
 
 func TestOwnerRefused(t *testing.T) {

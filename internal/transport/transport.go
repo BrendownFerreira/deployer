@@ -83,10 +83,14 @@ type Linker interface {
 	Rename(ctx context.Context, from, to string) error
 }
 
-// Owner é do destino que sabe trocar o dono.
+// Owner é do destino que sabe trocar o dono. -1 deixa o usuário ou o grupo como está.
+// Com o login root e pastas de outra conta, essa conta pode trocar um item por um link durante o push.
 type Owner interface {
-	// Chown nunca segue um link: p sendo um link é erro. -1 deixa o usuário ou o grupo como está.
-	Chown(ctx context.Context, p string, uid, gid int) error
+	// Chown troca o dono de rel dentro de root (que pode ser um link). rel ser um link, ou passar por um, é erro.
+	Chown(ctx context.Context, root, rel string, uid, gid int) error
+	// WriteAs é o Write com o dono e o modo dados ao temporário ainda aberto, antes de renomear, e não pelo
+	// caminho. O temporário é aberto e renomeado pelo caminho: uma pasta trocada por link desvia o envio. Recusa da troca não perde o envio: o arquivo sobe sem setuid e setgid, e o motivo vem em refused.
+	WriteAs(ctx context.Context, p string, r io.Reader, mode uint32, uid, gid int) (refused, err error)
 }
 
 var (

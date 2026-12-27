@@ -202,9 +202,25 @@ func Build(in Input) Plan {
 		if !ok || underLink(e.Path) {
 			continue
 		}
-		if r, found := in.Remote[e.Path]; born[e.Path] || found && c.differs(r) {
-			p.Chown = append(p.Chown, c)
+		r, found := in.Remote[e.Path]
+		if !born[e.Path] {
+			if !found {
+				continue
+			}
+			// Setuid e setgid de arquivo não se repõem pelo caminho (a troca os apaga, e o chmod seguiria um link
+			// posto no meio): com o dono ou o modo a mudar, o arquivo é reenviado e recebe os dois antes do nome.
+			same := func(x Chmod) bool { return x.Path == e.Path }
+			m, err := manifest.ParseMode(e.Mode)
+			setid := err == nil && in.Caps.Chmod && e.Kind == manifest.File && m&0o6000 != 0
+			if !c.differs(r) && !(setid && slices.ContainsFunc(p.Chmod, same)) {
+				continue
+			}
+			if setid {
+				p.Upload = append(p.Upload, e.Path)
+				p.Chmod = slices.DeleteFunc(p.Chmod, same)
+			}
 		}
+		p.Chown = append(p.Chown, c)
 	}
 	slices.SortFunc(p.Chown, func(a, b Chown) int { return strings.Compare(a.Path, b.Path) })
 

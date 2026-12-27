@@ -67,9 +67,10 @@ In a config with [`projects`](projects.md), `owner` also sets who the files belo
 - The value is `"user"`, `"user:group"` or `":group"`, with names or numbers. The patterns and their order are the same as in `rules`. User and group are decided apart: the last rule that sets each one wins, and what no rule sets stays as it is.
 - It applies to what `deployer` sends, `send_as` and `folders` included, never to what is in `exclude`. A folder that already exists with `if_exists` as `keep`, and a `send_as` file kept the same way, are not touched.
 - Names are turned into numbers with `id` and `getent` on the server before anything is sent, also the names of rules that match nothing today. An unknown name stops the push with exit code 2. If the server does not run commands, use numbers.
-- The plan lists under **Dono** what will change. Changing the owner happens before the permissions, and `2775` or `4755` stay.
+- The plan lists under **Dono** what will change. `2775` and `4755` stay: a file that is sent gets its owner and mode before it takes its name, and every mode change on what is already there runs before any owner change. A file that asks for setuid or setgid and has the wrong owner or mode is sent again. Folders and files are handed over from the deepest one up.
 - Changing the user usually needs `root`, and changing the group needs the login user to be in it. A refusal is a failure of that item: the other files, links and deletions go on, but the push ends with failure (exit code 1), so the `after` hooks and the next projects do not run. The next push tries again, and until it works the file does not get its setuid or setgid bits.
 - A `send_as` file with `if_exists` as `keep` whose change was refused is not tried again: the next push finds it on the server and does not touch it.
+- With a `root` login and a folder that another account can write to, that account can swap a folder for a link during the push. The upload and the permission changes follow the link, and the uploaded file gets the owner you asked for. The owner change of what is already there does not follow it, except on a server that does not run commands.
 - It works on SFTP, and on a local folder on Linux. On FTP and on a local folder on Windows it is an error.
 
 ## Check the result
