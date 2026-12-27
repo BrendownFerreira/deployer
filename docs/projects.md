@@ -1,0 +1,136 @@
+# Several projects in one config
+
+One `deployer.json` can deploy several projects, such as a site and its API, even from separate repositories. One command sends them all, with one plan and one question.
+
+For a single project, keep the [simple format](../README.md#quick-start). It does not change.
+
+- [The config](#the-config)
+- [Plan and push](#plan-and-push)
+- [What happens in a push](#what-happens-in-a-push)
+- [Send a file with another name](#send-a-file-with-another-name)
+- [Two projects on the same server](#two-projects-on-the-same-server)
+- [Repeat less with `extends`](#repeat-less-with-extends)
+- [Moving from the simple format](#moving-from-the-simple-format)
+
+## The config
+
+```json
+{
+  "exclude": [".env", ".env.*", "node_modules/"],
+  "projects": {
+    "api": {
+      "path": "../my-api",
+      "to": "api",
+      "targets": ["vps"],
+      "send_as": { ".env.production": ".env" },
+      "hooks": { "remote": { "after": ["npm ci --omit=dev", "sudo -n systemctl restart api"] } }
+    },
+    "site": {
+      "path": "../my-site",
+      "source": "dist",
+      "to": "site",
+      "targets": ["vps"],
+      "hooks": { "local": { "before": ["npm run build"] } }
+    }
+  },
+  "targets": {
+    "vps": { "type": "sftp", "host": "example.com", "user": "deploy", "path": "/var/www" }
+  }
+}
+```
+
+- A *project* says what to send: its folder, its rules and its commands. A *target* says only where: the server, the login and the base folder.
+- `path` is the folder of the project, from the folder of `deployer.json`. Local commands run there.
+- `source` is the folder to send, inside `path`. Here, the build runs in `../my-site` and only `dist` is sent.
+- `to` is a folder inside the `path` of the target. The API above goes to `/var/www/api`.
+- `exclude` and `permissions` at the top apply to every project, before its own.
+
+Every field is in the [config reference](schema.md#projects).
+
+## Plan and push
+
+| Command | Projects |
+|---|---|
+| `deployer plan` | All |
+| `deployer push` | All |
+| `deployer push site api` | Only these two |
+| `deployer push --target vps` | Only the ones that use this target, and only to it |
+
+They always go in the order of the file, whatever the order in the command. If one depends on another, write it after.
+
+The options of `push`, such as `--mirror`, apply to every project in the command. To use one on a single project, name it: `deployer push site --mirror`.
+
+`pull` and `explain` do not accept a config with `projects` yet.
+
+## What happens in a push
+
+1. The whole config is checked.
+2. The `hooks.local.before` commands of every project run. A project with several targets builds only once.
+3. `deployer` connects, locks every target and shows every plan.
+4. It asks one question for all of them.
+5. Each project is sent, with its remote commands before and after.
+6. The `hooks.local.after` commands of a project run after its last target.
+
+If something fails before step 5, such as a build, **nothing is sent**.
+
+If a project fails during step 5 or 6, the push stops there, with exit code 1, and says where it stopped:
+
+```
+concluído: api → vps
+falhou: site → vps
+não começou: docs → vps
+```
+
+"Done, failed, not started." What was already sent stays online. Fix the problem and push again: it continues from there.
+
+Projects with the same server and login share one connection.
+
+Every build runs before any file is read. So two projects that send the same folder, with different `hooks.local.before`, cannot go in the same command: both would get the last build. `deployer` refuses, and you push one at a time. For the same reason, a `hooks.local.after` should not clean a folder that another project sends.
+
+## Send a file with another name
+
+`send_as` sends a file under another name, usually the production `.env`:
+
+```json
+"send_as": { ".env.production": ".env" }
+```
+
+The left side is the file on your computer, starting from the project's `path`. The right side is the name on the server. This is the opposite order of [`files`](hooks.md#extra-files-send-the-env), which `send_as` replaces in this format.
+
+- `send_as` always sends the file, even if it is in `exclude`.
+- It is not sent under its own name too, not even by another project that has the same file.
+- It can be outside the project, such as `../secrets/site.env`.
+- It is never deleted from the server, and arrives with mode `600`, like `files`. The web server must not publish it.
+
+## Two projects on the same server
+
+Each project deletes and replaces only inside its own destination, so two of them cannot share one. `deployer validate`, `plan` and `push` refuse:
+
+- two projects with the same destination;
+- a project inside the destination of another one, unless the outer one excludes that folder;
+- a `send_as` that writes inside the destination of another project;
+- a `local` target over the folder that another project sends.
+
+For a site in `/var/www` with an API in `/var/www/api`, add `"/api/"` to the `exclude` of the site. The message gives the exact line.
+
+The check compares the servers, users and folders as they are written. If one server has two names, two users reach the same folder, or a folder on the server is a link to another one, `deployer` cannot tell that they are the same.
+
+## Repeat less with `extends`
+
+A project can start from another one and change only what is different:
+
+```json
+"site-test": { "extends": "site", "to": "site-test", "send_as": { ".env.test": ".env" } }
+```
+
+A field written here replaces the whole inherited one. Only `exclude` is added to it.
+
+Each project can also have its own `env_file`, whose values win over the one at the top of the file. So the same target can point to a different server for each project, with [`${VAR}`](hooks.md#variables).
+
+## Moving from the simple format
+
+1. Move `source`, `exclude`, `permissions`, `files`, `hooks` and `pull` from the target, or from the top, into a project. In the target, leave only the connection.
+2. Turn each `files` entry around and call it `send_as`.
+3. Paths in the project start from its `path`, not from the folder of `deployer.json`.
+
+If the server, the user and the final folder stay the same, the [history](deploying.md#where-the-history-is-kept) is still found, and nothing is sent again.

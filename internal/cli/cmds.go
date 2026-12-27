@@ -105,6 +105,9 @@ func validateConfig(cfg *config.Config, cfgPath, target string) (what string, er
 			return "", config.InProject(j.Config.Project, err)
 		}
 	}
+	if err = checkDestinations(cfg, cfgPath, false); err != nil {
+		return "", err
+	}
 	if len(cfg.Projects) > 0 {
 		return fmt.Sprintf("%d projeto(s): %s", len(cfg.Projects), strings.Join(cfg.Projects, ", ")), nil
 	}

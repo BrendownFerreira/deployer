@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,20 +50,6 @@ func TestTrustProjects(t *testing.T) {
 		if code != 0 || !strings.Contains(out, s) {
 			t.Errorf("código %d, falta %q: %s %s", code, s, out, errs)
 		}
-	}
-}
-
-// Enquanto o envio de projetos não existe, nenhum comando pode enviar nada nem rodar um hook.
-func TestProjectsNotSentYet(t *testing.T) {
-	f := projectSetup(t)
-	for _, args := range [][]string{{"plan", "local"}, {"push", "local", "--yes"}, {"pull", "local", "--yes"}, {"explain", "a.txt"}} {
-		code, out, errs := run(t, false, append(args, "-c", f.cfg)...)
-		if code != 2 || !strings.Contains(errs, "projects") || strings.Contains(out, "echo oi") {
-			t.Errorf("%v: %d %s %s", args, code, out, errs)
-		}
-	}
-	if _, err := os.Stat(f.dst); err == nil {
-		t.Error("algo foi enviado")
 	}
 }
 

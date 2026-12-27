@@ -164,6 +164,7 @@ Backups must not be where the web server publishes them. If yours are outside th
 | Understand plans, deletes and state | [How deploys work](docs/deploying.md) |
 | Connect with a key, password or FTP | [Targets and login](docs/targets.md) |
 | Run commands, or send the `.env` | [Hooks, extra files and variables](docs/hooks.md) |
+| Deploy several projects at once | [Several projects](docs/projects.md) |
 | Bring back backups, logs or uploads | [Bringing files back](docs/pull.md) |
 | Look up a field of `deployer.json` | [Config reference](docs/schema.md) |
 | Use it in scripts or CI | [Automation](docs/automation.md) |

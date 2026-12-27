@@ -31,6 +31,7 @@ Procure `deployer.json` na raiz do projeto. Se não existir, escreva um neste fo
 }
 ```
 
+- Vários projetos num arquivo só (site e API, por exemplo): use `projects`, na seção 8. O formato acima serve a um projeto.
 - Alvo: `type` é `sftp`, `ftp` ou `local`; `path` é a pasta no destino; `host` e `user` só em `sftp` e `ftp`. Em `sftp` e `ftp`, escreva `path` e `state_dir` absolutos; em `local`, um caminho relativo parte da pasta do `deployer.json`, e o `path` não pode conter a origem nem ficar dentro dela. `key_file`: `~/…`, absoluto ou a partir da pasta do `deployer.json`.
 - `source` é a pasta enviada, relativa ao `deployer.json` (padrão `.`), e `exclude` parte dela. Site que é só o resultado de um build: `"source": "dist"`, com o build rodado antes do `plan`.
 - Confirme o `path` com o usuário. Se é um app de servidor com pasta pública (no Laravel, `public/`), envie o projeto inteiro e faça o servidor web apontar para `<path>/public`: o `path` do projeto nunca é a raiz web.
@@ -131,3 +132,29 @@ Antes de mudar `exclude` ou `permissions` no `deployer.json`, rode `deployer exp
 ## 7. Versão nova
 
 Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria: as releases ficam em https://github.com/BrendownFerreira/deployer/releases. Depois de atualizar o binário, `deployer skill install` renova este arquivo (repita `--project` ou `--dir`, se foi assim que ele foi instalado).
+
+## 8. Vários projetos (`projects`)
+
+Se o `deployer.json` tem `projects`, `plan` e `push` funcionam assim:
+
+```json
+{
+  "exclude": [".env", ".env.*", "node_modules/"],
+  "projects": {
+    "api": { "path": "../minha-api", "to": "api", "targets": ["vps"], "send_as": { ".env.production": ".env" } },
+    "site": { "path": "../meu-site", "source": "dist", "to": "site", "targets": ["vps"], "hooks": { "local": { "before": ["npm run build"] } } }
+  },
+  "targets": { "vps": { "type": "sftp", "host": "example.com", "user": "deploy", "path": "/var/www" } }
+}
+```
+
+- O argumento é o projeto, e não o alvo: `deployer plan --json` planeja todos, na ordem do arquivo; `deployer plan api --json`, só esse; `--target vps`, só os que usam o alvo, e só nele. `push` aceita o mesmo, mais as opções dele. Peça no `push` os mesmos projetos do plano que o usuário aprovou.
+- O alvo só tem a conexão. `source`, `exclude`, `permissions`, `hooks` e `send_as` ficam no projeto; `exclude` e `permissions` na raiz valem para todos. `path` parte da pasta do `deployer.json`; `source`, `env_file`, a origem do `send_as` e os hooks locais partem de `path`; `to` é a subpasta no `path` do alvo. `extends` herda de outro projeto: a chave escrita substitui a herdada, e só o `exclude` soma.
+- `send_as` é `{"<arquivo daqui>": "<destino no servidor>"}`, a ordem inversa de `files`. Ele sempre envia o arquivo, mesmo que esteja no `exclude`, e só com o nome novo. Valem os mesmos cuidados: nunca acrescente sem o usuário pedir, nem numa pasta que o servidor web publique.
+- No `--json`, `plan` e `result` da raiz vêm nulos: leia `projects`, uma lista de `project`, `target`, `status`, `plan`, `result`, `warnings` e `error`. Mostre ao usuário o plano de **cada** item, com os campos da seção 3 (no `plan.files` entram os do `send_as`), e também os `warnings` da raiz.
+- `status` é `planned`, `done`, `failed` ou `not_started`. Falha antes do envio (um build, uma trava ocupada) não envia nada. Falha durante o envio para ali: o que está `done` já está no ar. Diga ao usuário o estado de cada um; repetir o push continua de onde parou.
+- `--mirror`, `--force-delete` e `--allow-empty` valem para todos os projetos pedidos: nomeie só o que o usuário aprovou.
+- Todos os builds rodam antes de ler os arquivos: dois projetos que enviam a mesma pasta com builds diferentes (hooks locais em `before`) são recusados juntos. Envie um de cada vez, com plano e aprovação de cada um.
+- Dois projetos no mesmo destino, ou um dentro do outro, são erro. Se a mensagem sugerir uma linha de `exclude`, mostre ao usuário antes de acrescentar.
+- `pull` e `explain` ainda não aceitam `projects`. `folders`, `symlinks`, `permissions.owner` e `if_exists` passam no `validate`, mas `plan` e `push` ainda os recusam: não os use nem os apague sem perguntar.
+- Na confiança (seção 3), mostre também a pasta de cada projeto, os `send_as` e todos os `env_file`.

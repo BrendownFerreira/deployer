@@ -2,7 +2,7 @@
 
 Every field and rule. For a gentler start, see the [quick start](../README.md#quick-start) and the [guides](README.md).
 
-On this page: [Top level](#top-level) · [Targets](#targets) · [Paths](#paths) · [Authentication](#authentication) · [State](#where-the-state-lives) · [Exclude](#exclude-semantics) · [Permissions](#permissions) · [Files](#files) · [Hooks](#hooks) · [Pull](#pull) · [Variables](#variables) · [Complete example](#complete-example)
+On this page: [Top level](#top-level) · [Targets](#targets) · [Paths](#paths) · [Authentication](#authentication) · [State](#where-the-state-lives) · [Exclude](#exclude-semantics) · [Permissions](#permissions) · [Files](#files) · [Hooks](#hooks) · [Pull](#pull) · [Projects](#projects) · [Variables](#variables) · [Complete example](#complete-example)
 
 `deployer.json` sits at the root of the project you deploy. The machine-readable schema is [`schema/deployer.schema.json`](../schema/deployer.schema.json); put this line at the top of the file and most editors will validate and autocomplete it:
 
@@ -22,6 +22,7 @@ A password or passphrase can be text here, a file, or a variable: see [Passwords
 |---|---|---|---|
 | `$schema` | no | | Schema URL, for editors. Ignored by `deployer` |
 | `env_file` | no | none | File with `NAME=value` lines, relative to the folder of `deployer.json`. See [Variables](#variables) |
+| `projects` | no | none | Several projects in one file. It changes where some fields go: see [Projects](#projects) |
 | `source` | no | `.` | Folder to deploy, relative to the folder that holds `deployer.json` (an absolute path is used as is) |
 | `exclude` | no | `[]` | gitignore-style patterns. See [Exclude semantics](#exclude-semantics) |
 | `permissions` | no | none | File and folder modes. See [Permissions](#permissions) |
@@ -220,6 +221,33 @@ The manifest records each entry's mode, so a changed rule appears in the plan as
 - Two destinations of one target cannot be equal or contain one another (exit 2, naming both).
 - On Windows, a segment of `to` ending in a dot or a space is an error (exit 2) for every command, also when `to` comes from `path`: a source whose `path` ends like that needs a written `to`. Linux accepts it.
 - **What comes back must not be pushed again.** Every file and folder `pull` would create inside `source` must be excluded from the push of **every** target, by the `exclude` written in the config (root and target) or the fixed exclusions; the implicit exclusion of `files` does not count. Otherwise nothing is downloaded (exit 2) and the message gives the `exclude` lines. Only `exclude` is checked: a `files` entry, of any target, whose local file is inside the `to` of a source sends what came from the server on the next push.
+
+## Projects
+
+With `projects`, one file describes several projects. The guide is [Several projects in one config](projects.md); this section lists the fields.
+
+- `source` at the top is an error: it goes inside each project.
+- A target holds only the connection. `exclude`, `permissions`, `files`, `hooks` and `pull` inside it are an error: they go inside the project.
+- `exclude` and `permissions` at the top apply to every project, before its own.
+
+`projects.<name>` is an object:
+
+| Field | Required | Default | Meaning |
+|---|---|---|---|
+| `targets` | **yes**, or inherited | | Names of the targets, in the order to send |
+| `path` | no | `.` | Folder of the project, relative to the folder of `deployer.json`. No `${VAR}` |
+| `source` | no | `.` | Folder to deploy, relative to `path` |
+| `to` | no | none | Folder inside the `path` of the target. Relative, with `/`, without `..` |
+| `extends` | no | none | Name of another project to start from. A field written here replaces the inherited one; only `exclude` is added |
+| `env_file` | no | none | Variables of this project, relative to `path`. They win over the `env_file` at the top; the terminal wins over both |
+| `exclude`, `permissions` | no | none | As in a target. Patterns start from `source` |
+| `send_as` | no | none | `local file: destination`. See [Send a file with another name](projects.md#send-a-file-with-another-name) |
+| `hooks` | no | none | See [Hooks](#hooks). Local commands run in `path` |
+| `pull` | no | none | Accepted, but `pull` does not read a config with `projects` yet |
+
+Two projects cannot have [the same destination, or one inside the other](projects.md#two-projects-on-the-same-server).
+
+`validate` already accepts `folders`, `symlinks`, `permissions.owner` and the `if_exists` of `send_as`, but this version does not apply them: `plan` and `push` stop with exit code 2 instead of ignoring them.
 
 ## Variables
 

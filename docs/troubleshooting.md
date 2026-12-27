@@ -8,13 +8,19 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 |---|---|
 | `open deployer.json` | There is no `deployer.json` in this folder. Go to your project folder, or use `-c <file>` |
 | `a pasta de source não existe` | If `source` is a build folder, run your build first. Otherwise, correct the path |
-| `arquivo de files para` | The file on the right side of `files` does not exist. Its path starts from the folder of `deployer.json` |
+| `arquivo de files para`, `arquivo de send_as para` | The local file does not exist. In `files` it is the right side, and its path starts from the folder of `deployer.json`. In `send_as` it is the left side, and starts from the `path` of the project |
 | `fora do formato do deployer.json` | The file has a wrong or missing field. Each line below the message is one problem. If the field is new, update `deployer` |
 | `só vale em alvo sftp` | `remote` hooks need SFTP. Remove them from this target |
 | `alvo "..." não existe` | The name in the command is not in the config. The message lists the ones that are |
 | `deployer.json não confiável` | The config needs your review. See [Trust](trust.md) |
 | `invalid character` | The JSON is broken, usually by a comma missing between two fields or left after the last one |
 | `está em source e em files` | The same file is in the project and in `files`. Add it to `exclude` |
+| `espera 1 argumento(s), recebeu 0` | Name the target: `deployer push prod`. Only a config with [`projects`](projects.md) goes without it |
+| `projeto "..." não existe` | The message lists the projects of the config. For a target, use `--target` |
+| `vão para o mesmo destino`, `fica dentro do de`, `dentro do destino de`, `é, ou contém, a pasta` | A project would write over another one. See [Two projects on the same server](projects.md#two-projects-on-the-same-server) |
+| `enviam a mesma pasta com hooks.local.before diferentes` | Push these projects one at a time. See [What happens in a push](projects.md#what-happens-in-a-push) |
+| `este comando ainda não aceita projects` | `pull` and `explain` work only with the simple format for now |
+| `ainda não aplica` | The project uses a field that this version checks but does not apply. Remove it, or wait for the version that does |
 | `chave duplicada` | The same field appears twice in the file. Remove one |
 
 ## Connection

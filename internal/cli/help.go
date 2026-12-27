@@ -13,6 +13,7 @@ import (
 type command struct {
 	name, args, sum string
 	examples        []string
+	note            string // depois do uso
 }
 
 func (c command) usage() string {
@@ -22,26 +23,28 @@ func (c command) usage() string {
 	return "deployer " + c.name + " " + c.args
 }
 
+const projectsNote = "Com projects no deployer.json, os argumentos são os nomes dos projetos; sem nenhum, vão todos:\n  deployer %s [projeto...] [--target <alvo>]"
+
 // commandGroups está na ordem em que o help geral mostra.
 var commandGroups = []struct {
 	title string
 	cmds  []command
 }{
 	{"Deploy", []command{
-		{"plan", "<alvo>", "mostra o que seria enviado e apagado, sem alterar nada", []string{"deployer plan prod"}},
-		{"push", "<alvo>", "envia as mudanças para o alvo, depois de mostrar o plano", []string{"deployer push prod", "deployer push prod --yes --json"}},
-		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o alvo declara em pull", []string{"deployer pull prod", "deployer pull prod backups --dry-run"}},
+		{"plan", "<alvo>", "mostra o que seria enviado e apagado, sem alterar nada", []string{"deployer plan prod", "deployer plan site --target prod"}, projectsNote},
+		{"push", "<alvo>", "envia as mudanças para o alvo, depois de mostrar o plano", []string{"deployer push prod", "deployer push prod --yes --json", "deployer push site api"}, projectsNote},
+		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o alvo declara em pull", []string{"deployer pull prod", "deployer pull prod backups --dry-run"}, ""},
 	}},
 	{"Configuração", []command{
-		{"init", "", "cria um deployer.json de exemplo", []string{"deployer init"}},
-		{"validate", "", "confere o deployer.json", []string{"deployer validate", "deployer validate --target prod"}},
-		{"trust", "", "confia no deployer.json atual, o que plan, push e pull podem exigir", []string{"deployer trust"}},
-		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php --target prod"}},
+		{"init", "", "cria um deployer.json de exemplo", []string{"deployer init"}, ""},
+		{"validate", "", "confere o deployer.json", []string{"deployer validate", "deployer validate --target prod"}, ""},
+		{"trust", "", "confia no deployer.json atual, o que plan, push e pull podem exigir", []string{"deployer trust"}, ""},
+		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php --target prod"}, ""},
 	}},
 	{"Outros", []command{
-		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project"}},
-		{"skill show", "", "imprime a skill", nil},
-		{"version", "", "mostra a versão; com --check, procura uma mais nova", []string{"deployer version --check"}},
+		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project"}, ""},
+		{"skill show", "", "imprime a skill", nil, ""},
+		{"version", "", "mostra a versão; com --check, procura uma mais nova", []string{"deployer version --check"}, ""},
 	}},
 }
 
@@ -94,6 +97,9 @@ Documentação: https://github.com/BrendownFerreira/deployer
 
 func printCommandHelp(w io.Writer, c command) {
 	fmt.Fprintf(w, "deployer %s: %s\n\nUso:\n  %s\n", c.name, c.sum, c.usage()+" [opções]")
+	if c.note != "" {
+		fmt.Fprintf(w, "\n"+c.note+"\n", c.name)
+	}
 	fs := flag.NewFlagSet(c.name, flag.ContinueOnError)
 	bindFlags(c.name, fs, &opts{})
 	base := flag.NewFlagSet("", flag.ContinueOnError)

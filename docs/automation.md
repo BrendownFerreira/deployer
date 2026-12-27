@@ -12,6 +12,7 @@ deployer push prod --yes
 
 - `--yes`, or `-y`, answers the `push` or `pull` question. Without a terminal and without `--yes`, they stop with an error instead of waiting.
 - `deployer trust` is needed only for [some configs](trust.md#which-configs-need-it). Never run it on pull requests from other people.
+- With [several projects](projects.md), there is no target in the command: `deployer push --yes` sends them all.
 - The update check is off when the `CI` variable is set.
 
 ## Secrets and server key

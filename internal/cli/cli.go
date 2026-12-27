@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"slices"
@@ -142,6 +143,10 @@ func (o *opts) bindYes(fs *flag.FlagSet, usage string) {
 	}
 }
 
+func (o *opts) bindTarget(fs *flag.FlagSet) {
+	fs.StringVar(&o.tname, "target", "", "com projects, só os projetos que usam este `alvo`, e só nele")
+}
+
 // flagBinders é a única definição das flags de cada comando: os comandos e Commands usam a mesma.
 var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	"init": func(fs *flag.FlagSet, o *opts) {
@@ -152,10 +157,14 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 		o.bind(fs)
 		fs.StringVar(&o.tname, "target", "", "`alvo` cujas variáveis de ambiente do push precisam existir")
 	},
-	"plan": func(fs *flag.FlagSet, o *opts) { o.bind(fs) },
+	"plan": func(fs *flag.FlagSet, o *opts) {
+		o.bind(fs)
+		o.bindTarget(fs)
+	},
 	"push": func(fs *flag.FlagSet, o *opts) {
 		o.bind(fs)
 		o.bindYes(fs, "não pergunta antes de aplicar")
+		o.bindTarget(fs)
 		fs.BoolVar(&o.mirror, "mirror", false, "apaga também o que não é do deployer")
 		fs.BoolVar(&o.acceptNewHost, "accept-new-host", false, "grava a chave de um host SFTP desconhecido")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "só mostra o plano")
@@ -231,8 +240,10 @@ func parse(fs *flag.FlagSet, args []string) (pos []string, err error) {
 	}
 }
 
+const anyArgs = math.MinInt
+
 // parseCmd devolve (posicionais, código, continuar). Flag inválida é uso incorreto (2); -h não é erro.
-// wantPos negativo quer dizer "ao menos -wantPos".
+// wantPos negativo quer dizer "ao menos -wantPos"; anyArgs não confere.
 func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, int, bool) {
 	pos, err := parse(fs, args)
 	switch {
@@ -243,6 +254,7 @@ func (a *app) parseCmd(fs *flag.FlagSet, args []string, wantPos int) ([]string, 
 		fmt.Fprintf(a.err, "erro: %s\nveja: deployer %s --help\n", esc(msg), fs.Name())
 		a.usageJSON(append([]string{fs.Name()}, args...), msg)
 		return nil, 2, false
+	case wantPos == anyArgs:
 	case wantPos >= 0 && len(pos) != wantPos, len(pos) < -wantPos:
 		want := fmt.Sprint(wantPos)
 		if wantPos < 0 {

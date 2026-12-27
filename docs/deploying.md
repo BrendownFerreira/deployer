@@ -21,7 +21,7 @@ A plan starts with one line of totals, followed by sections. Only the sections w
 | `Pastas a remover` ⚠ | Empty folders to delete |
 | `Estrangeiros` | Files on the server that `deployer` did not send. They are left alone. The title mentions `--mirror`, which would **delete** them: ignore it unless you want that |
 | `Não rastreados que serão sobrescritos` ⚠ | Files that were already on the server and that yours will replace. Common on the first deploy to a site that is already online |
-| `Arquivos de files` | Your [extra files](hooks.md#extra-files-send-the-env): `+` will be sent, `=` did not change |
+| `Arquivos de files`, `Arquivos de send_as` | Your [extra files](hooks.md#extra-files-send-the-env): `+` will be sent, `=` did not change |
 | `Comandos` | The [hooks](hooks.md) that the push will run |
 
 `Nada a fazer.` means there is nothing to do, and `push` ends without asking.
@@ -129,6 +129,7 @@ A push locks its target, and a second one stops with exit code 3 and says who is
 The lock is kept with the [history](#where-the-history-is-kept), so it only works between pushes that share the same history:
 
 - With FTP or a local folder and no `state_dir`, it only sees pushes from your own computer.
+- With [several projects](projects.md), a push locks all of its targets before sending anything.
 - With different users, or a different `host`, `port` or `path`, each one has its own history and its own lock.
 
 If a push dies, for example because its terminal was closed, the next one takes over by itself: after 3 minutes when both run on the same computer, after 30 when the dead one ran on another. To continue sooner, make sure the other push is really dead and run `deployer push prod --force-unlock`.

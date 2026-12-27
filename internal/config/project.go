@@ -41,8 +41,8 @@ func (c *Config) Jobs() []Job {
 	return out
 }
 
-// Private são os arquivos citados no config que nunca sobem: env_file, chave, senha e frase, de todos os
-// projetos e alvos, porque um projeto pode ter na origem o segredo de outro.
+// Private são os arquivos citados no config que nunca sobem com o próprio nome: env_file, chave, senha, frase e
+// origens de send_as, de todos os projetos e alvos, porque um projeto pode ter na origem o segredo de outro.
 func (c *Config) Private() []string {
 	all := c.siblings
 	if all == nil {
@@ -61,6 +61,13 @@ func (c *Config) Private() []string {
 			t := s.Targets[n]
 			add(t.PasswordFile)
 			add(t.PassphraseFile)
+			if s.Project != "" {
+				for _, dest := range slices.Sorted(maps.Keys(t.Files)) {
+					if f := t.Files[dest]; f != "" { // vazia: variável ausente
+						add(s.FromProject(f))
+					}
+				}
+			}
 			if t.Key != "" { // Key traz também o key_file; relativa, parte da pasta do comando, como no login
 				if k, err := filepath.Abs(paths.ExpandHome(t.Key, home)); err == nil {
 					add(k)
@@ -72,11 +79,11 @@ func (c *Config) Private() []string {
 }
 
 // LoadSingle é o Load dos comandos que ainda só tratam um projeto por arquivo.
-// shortcut: recusa projects; sai quando plan, push, pull e explain aprenderem a percorrer Jobs.
+// shortcut: recusa projects; sai quando pull e explain aprenderem a percorrer Jobs.
 func LoadSingle(path string) (*Config, error) {
 	c, err := Load(path)
 	if err == nil && len(c.Projects) > 0 {
-		return nil, fmt.Errorf("%w: este comando ainda não aceita projects; por enquanto, só validate e trust", ErrConfig)
+		return nil, fmt.Errorf("%w: este comando ainda não aceita projects; por enquanto, só validate, trust, plan e push", ErrConfig)
 	}
 	return c, err
 }
@@ -256,6 +263,30 @@ func (p *projectFields) supports(typ string, rootOwner bool) error {
 	return nil
 }
 
+// notApplied lista o que o schema já aceita e o push ainda não faz: ignorar calado publicaria pela metade.
+// shortcut: some quando as chaves forem aplicadas.
+func (p *projectFields) notApplied(rootOwner bool) (out []string) {
+	if len(p.Folders) > 0 {
+		out = append(out, "folders")
+	}
+	if len(p.Permissions.Owner) > 0 || rootOwner {
+		out = append(out, "permissions.owner")
+	}
+	for _, src := range slices.Sorted(maps.Keys(p.SendAs)) {
+		var v struct {
+			IfExists string `json:"if_exists"`
+		}
+		if json.Unmarshal(p.SendAs[src], &v) == nil && v.IfExists == "keep" {
+			out = append(out, "send_as com if_exists")
+			break
+		}
+	}
+	if len(p.Symlinks) > 0 {
+		out = append(out, "symlinks")
+	}
+	return out
+}
+
 func hasOwner(permissions json.RawMessage) bool {
 	var p struct {
 		Owner fields `json:"owner"`
@@ -358,6 +389,7 @@ func (c *Config) loadProject(name string, all map[string]fields, exclude, permis
 		return fmt.Errorf("env_file: %v", err)
 	}
 	env = env.over(root)
+	base.NotApplied = p.notApplied(hasOwner(permissions))
 	for _, tn := range p.Targets {
 		conn, ok := targets[tn]
 		if !ok {

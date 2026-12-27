@@ -33,7 +33,21 @@ type report struct {
 	Error    string       `json:"error,omitempty"`
 	Version  string       `json:"version,omitempty"` // só em version --check
 
+	Projects []jsonProject `json:"projects,omitempty"` // só com projects no config; Plan e Result da raiz ficam null
+
+	label  string          // na frente de cada aviso em modo texto
 	warned map[string]bool // os de Warnings: procurar na lista seria quadrático
+}
+
+// jsonProject é o envio de um projeto a um alvo.
+type jsonProject struct {
+	Project  string   `json:"project"`
+	Target   string   `json:"target"`
+	Status   string   `json:"status"`
+	Plan     any      `json:"plan"`
+	Result   any      `json:"result"`
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type jsonChmod struct {
@@ -148,7 +162,8 @@ func needsRun(h config.Hooks) bool {
 	return len(h.Remote.Before)+len(h.Remote.After)+len(h.Local.After) > 0
 }
 
-func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Hooks, verbose bool) {
+// printPlan mostra o plano. files: destino -> como mostrá-lo.
+func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[string]string, hk config.Hooks, verbose bool) {
 	first := ""
 	if p.FirstDeploy {
 		first = " (primeiro deploy)"
@@ -168,13 +183,13 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 	a.section("Estrangeiros (no destino, desconhecidos; use --mirror para apagar)", "?", p.Foreign, verbose)
 	a.section("Não rastreados que serão sobrescritos", "!", p.UntrackedOverwritten, verbose)
 	if len(files) > 0 {
-		fmt.Fprintf(a.out, "Arquivos de files (%d):\n", len(files))
-		for _, d := range files {
+		fmt.Fprintf(a.out, "Arquivos de %s (%d):\n", filesKey, len(files))
+		for _, d := range slices.Sorted(maps.Keys(files)) {
 			mark := "="
 			if slices.Contains(p.Upload, d) {
 				mark = "+"
 			}
-			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(d))
+			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(files[d]))
 		}
 	}
 	if !hk.Empty() {

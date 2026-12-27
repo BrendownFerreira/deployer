@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,12 +54,13 @@ var errLockLost = errors.New("outro push assumiu o lock deste alvo (ou o arquivo
 // opts guarda os valores das flags de todos os comandos; bindFlags (cli.go) diz quais flags cada comando tem.
 type opts struct {
 	global
-	cmd, target                                                                       string
+	name, cmd, target                                                                 string
 	yes, mirror, acceptNewHost, dryRun, forceUnlock, noHooks, allowEmpty, forceDelete bool
 	force, check                                                                      bool     // init e pull --force, version --check
 	all                                                                               bool     // pull --all
 	sources                                                                           []string // origem[/caminho] do pull
-	tname                                                                             string   // explain --target
+	args                                                                              []string // plan e push: o alvo ou, com projects, os projetos
+	tname                                                                             string   // --target
 	dir                                                                               string   // skill install --dir
 	project                                                                           bool     // skill install --project
 }
@@ -69,14 +71,32 @@ func newReport(cmd, target string) *report {
 
 // finish traduz err em código de saída e imprime o erro e, com --json, o objeto único.
 func (a *app) finish(rep *report, g global, err error) int {
-	code := 0
+	code, msg := errText(err)
+	if msg != "" {
+		if je := (jobError{}); errors.As(err, &je) && !strings.Contains(msg, je.label) && !strings.Contains(msg, fmt.Sprintf("projeto %q", je.project())) {
+			msg = je.label + ": " + msg
+		}
+		msg = a.scrub(msg)
+		rep.Error = msg
+		fmt.Fprintln(a.err, "erro: "+escErr(err, msg))
+	}
+	if g.json {
+		a.writeJSON(rep)
+	}
+	return code
+}
+
+// errText é o código de saída e a mensagem de err; "" quando o detalhe já foi impresso.
+func errText(err error) (code int, msg string) {
 	var locked state.ErrLocked
 	var busy busyError
-	msg := ""
+	var use usageError
 	switch {
 	case err == nil:
 	case errors.Is(err, errFailed):
 		code = 1
+	case errors.As(err, &use):
+		code, msg = 2, use.msg
 	case errors.Is(err, config.ErrConfig):
 		code, msg = 2, err.Error()
 	case errors.As(err, &locked):
@@ -86,15 +106,7 @@ func (a *app) finish(rep *report, g global, err error) int {
 	default:
 		code, msg = 1, err.Error()
 	}
-	if msg != "" {
-		msg = a.scrub(msg)
-		rep.Error = msg
-		fmt.Fprintln(a.err, "erro: "+escErr(err, msg))
-	}
-	if g.json {
-		a.writeJSON(rep)
-	}
-	return code
+	return code, msg
 }
 
 // joinErr é o errors.Join numa linha só: a quebra dele sairia escapada (\x0a) no terminal.
@@ -130,10 +142,10 @@ func lockedMsg(li state.LockInfo) string {
 }
 
 func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
-	o := opts{cmd: cmd}
+	o := opts{name: cmd, cmd: cmd}
 	f := a.newFlagSet(cmd)
 	bindFlags(cmd, f, &o)
-	want, run := 1, a.exec
+	want, run := anyArgs, a.exec // quantos, só o config diz
 	if cmd == "pull" {
 		want, run = -1, a.pull
 	}
@@ -141,7 +153,10 @@ func (a *app) cmdRun(ctx context.Context, cmd string, args []string) int {
 	if !ok {
 		return code
 	}
-	o.target, o.sources = pos[0], pos[1:]
+	o.args = pos
+	if len(pos) > 0 {
+		o.target, o.sources = pos[0], pos[1:]
+	}
 	if o.dryRun && cmd == "push" {
 		o.cmd = "plan"
 	}
@@ -182,7 +197,7 @@ func (a *app) warn(rep *report, jsonMode bool, msgs ...string) {
 		rep.warned[m] = true
 		rep.Warnings = append(rep.Warnings, m)
 		if !jsonMode {
-			fmt.Fprintln(a.err, "aviso: "+esc(m))
+			fmt.Fprintln(a.err, "aviso: "+rep.label+esc(m))
 		}
 	}
 }
@@ -316,6 +331,8 @@ type deploy struct {
 	cfg      *config.Config
 	tg       *config.Target
 	hk       config.Hooks // o que o plano mostra e o push executa
+	label    string       // o alvo; com projects, "projeto → alvo"
+	status   string
 	useHooks bool
 
 	ctx    context.Context // cancelado quando a trava é perdida
@@ -330,7 +347,9 @@ type deploy struct {
 	fsrc    map[string]string // files: destino -> origem absoluta
 	fdirs   []string          // pastas de files que a origem não tem
 
-	t       transport.Transport
+	conn    *conn
+	all     []config.Job        // todos os envios do config, também os que não foram pedidos
+	t       transport.Transport // o de conn
 	loc     state.Location
 	prev    *manifest.Manifest
 	remote  map[string]transport.Info
@@ -343,8 +362,13 @@ type deploy struct {
 	res  *jsonResult
 }
 
-func (a *app) newDeploy(ctx context.Context, o opts, rep *report, cfg *config.Config, tg *config.Target) *deploy {
-	d := &deploy{a: a, o: o, rep: rep, cfg: cfg, tg: tg, hk: tg.Hooks, useHooks: o.cmd == "push" && !o.noHooks}
+// newDeploy prepara o envio de j. Com projects, ele escreve num relatório próprio, que vira um item de rep.Projects.
+func (a *app) newDeploy(ctx context.Context, o opts, rep *report, j config.Job) *deploy {
+	d := &deploy{a: a, o: o, rep: rep, cfg: j.Config, tg: j.Target, hk: j.Target.Hooks, useHooks: o.cmd == "push" && !o.noHooks, label: jobLabel(j), status: statusNotStarted}
+	if j.Config.Project != "" {
+		d.rep = newReport(o.cmd, d.tg.Name)
+		d.rep.label = esc(d.label) + ": "
+	}
 	if o.noHooks {
 		d.hk = config.Hooks{}
 	}
@@ -357,6 +381,9 @@ func (d *deploy) warn(msgs ...string) { d.a.warn(d.rep, d.o.json, msgs...) }
 func (d *deploy) setResult(res *jsonResult) { d.res, d.rep.Result = res, res }
 
 func (d *deploy) runHooks(ex hooks.Exec, where, phase string, shown, run []string) error {
+	if len(shown) == 0 { // tirados deste envio: rodam em outro alvo do mesmo projeto
+		return nil
+	}
 	res, err := d.a.runHooks(d.ctx, ex, d.o.json, where, phase, shown, run)
 	d.hres = append(d.hres, res...)
 	return err
@@ -391,53 +418,6 @@ func (d *deploy) end(err error) error {
 	return err
 }
 
-func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
-	cfg, err := config.LoadSingle(o.config)
-	if err != nil {
-		return err
-	}
-	if err := a.gate(ctx, o, cfg); err != nil {
-		return err
-	}
-	tg, err := cfg.Target(o.target)
-	if err != nil {
-		return err
-	}
-	a.addSecrets(tg, tg.HookSecrets)
-	defer a.startStatus(o.json)()
-	d := a.newDeploy(ctx, o, rep, cfg, tg)
-	defer func() {
-		if d.t != nil {
-			d.t.Close()
-		}
-	}()
-	defer func() { err = d.end(err) }()
-	if err := d.check(); err != nil {
-		return err
-	}
-	if err := d.before(); err != nil {
-		return err
-	}
-	if err := d.scan(); err != nil {
-		return err
-	}
-	a.status.stage("Conectando em " + tg.Name + "...")
-	t, err := a.env.Connect(d.ctx, tg, o.acceptNewHost)
-	if err != nil {
-		return err
-	}
-	d.t = t
-	if err := d.plan(); err != nil || o.cmd == "plan" {
-		return err
-	}
-	if d.todo {
-		if err := a.confirm(d.ctx, o); err != nil {
-			return err
-		}
-	}
-	return d.apply()
-}
-
 // confirm pergunta antes de aplicar, a menos que --yes já tenha respondido.
 func (a *app) confirm(ctx context.Context, o opts) error {
 	if !o.yes {
@@ -458,6 +438,9 @@ func (a *app) confirm(ctx context.Context, o opts) error {
 // check confere as regras e a origem de files, sem conectar nem rodar nada.
 func (d *deploy) check() (err error) {
 	cfg, tg := d.cfg, d.tg
+	if len(cfg.NotApplied) > 0 {
+		return fmt.Errorf("%w: o push desta versão ainda não aplica: %s", config.ErrConfig, strings.Join(cfg.NotApplied, ", "))
+	}
 	if d.m, d.r, err = compileRules(cfg, tg, d.o.config, true); err != nil {
 		return err
 	}
@@ -514,7 +497,9 @@ func (d *deploy) scan() error {
 
 func (d *deploy) transportWarnings() {
 	if w, ok := d.t.(interface{ Warnings() []string }); ok {
-		d.warn(w.Warnings()...)
+		l := w.Warnings()
+		d.warn(l[min(d.conn.seen, len(l)):]...)
+		d.conn.seen = len(l)
 	}
 }
 
@@ -530,6 +515,13 @@ func (d *deploy) plan() error {
 		d.warn(loc.Warning)
 	}
 	guard, undecided := newStateGuard(ctx, t, tg, loc)
+	for _, j := range d.all { // o histórico dos outros envios também não é lixo do destino
+		if o := j.Target; o != tg && o.StateDir != "" && server(o) == server(tg) {
+			g, u := newStateGuard(ctx, t, tg, state.Location{Dir: transport.Join(o.StateDir, state.TargetID(o)), Remote: true})
+			guard.rels = append(guard.rels, g.rels...)
+			undecided = undecided || u && d.cfg.Project != ""
+		}
+	}
 	if undecided {
 		const msg = "não dá para saber se a pasta de estado fica dentro de path (um é relativo e o destino não informa a home); use caminhos absolutos em path e state_dir"
 		if o.cmd == "push" && o.mirror {
@@ -614,7 +606,7 @@ func (d *deploy) plan() error {
 				}
 			}
 		case err == nil: // um link levaria o arquivo, que costuma ser segredo, para fora da raiz do destino
-			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: files não grava através dela; aponte files para a pasta real", dir)
+			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: %s não grava através dela; aponte %[2]s para a pasta real", dir, d.cfg.FilesKey())
 		case !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("stat de %s: %w", dir, err)
 		}
@@ -636,9 +628,12 @@ func (d *deploy) plan() error {
 	jp.Hooks = newJSONHooks(d.hk)
 	d.rep.Plan = jp
 	if !o.json {
+		if d.cfg.Project != "" {
+			fmt.Fprintln(a.out)
+		}
 		shown := p // o link barrado não será sobrescrito, que é o que o título das divergências diz
 		shown.Drift = slices.DeleteFunc(slices.Clone(p.Drift), func(d string) bool { return slices.Contains(linked, d) })
-		a.printPlan(o.target, shown, slices.Sorted(maps.Keys(d.fsrc)), d.hk, o.verbose)
+		a.printPlan(d.label, shown, d.cfg.FilesKey(), d.filesShown(), d.hk, o.verbose)
 	}
 	if d.noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
 		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))
@@ -646,6 +641,9 @@ func (d *deploy) plan() error {
 			return errors.New(msg)
 		}
 		d.warn(msg)
+	}
+	if o.cmd == "plan" {
+		d.status = statusPlanned
 	}
 	d.todo = o.cmd == "push" && (!p.Empty() || d.useHooks && needsRun(d.hk))
 	if !d.todo {
@@ -699,7 +697,7 @@ func (d *deploy) apply() error {
 			Hooks    int    `json:"hooks"`
 			HooksOK  bool   `json:"hooks_ok"`
 			OK       bool   `json:"ok"`
-		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(d.res.Uploaded), len(d.res.Deleted), len(d.res.Chmodded), len(d.res.Failed), len(d.hres), hooksOK, len(d.res.Failed) == 0 && hooksOK}
+		}{a.env.Now().UTC().Format(time.RFC3339), host, tg.Name, len(d.res.Uploaded), len(d.res.Deleted), len(d.res.Chmodded), len(d.res.Failed), len(d.hres), hooksOK, len(d.res.Failed) == 0 && hooksOK}
 		if err := state.AppendLog(sctx, d.loc, line); err != nil {
 			saveErr = joinErr(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
 		}
@@ -797,7 +795,7 @@ func newResult(ares apply.Result) *jsonResult {
 // (senão o --mirror apagaria manifestos e lock) e as pastas acima dela, que nunca estão vazias de verdade,
 // saem de RemoveDir e Foreign do plano.
 type stateGuard struct {
-	rel  string // pasta do estado relativa a tg.Path; "" = fora de path
+	rels []string // pastas de estado relativas a tg.Path; vazia = fora de path
 	fold func(string) string
 }
 
@@ -829,13 +827,13 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 	root, dir = g.fold(path.Clean(root)), g.fold(path.Clean(dir))
 	if root == "." { // a raiz é o login (caso comum no FTP): contém tudo que não sobe com ".."
 		if dir != "." && dir != ".." && !strings.HasPrefix(dir, "../") && !path.IsAbs(dir) {
-			g.rel = dir
+			g.rels = []string{dir}
 		}
 	} else if rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, "/")+"/"); ok {
-		g.rel = rel
+		g.rels = []string{rel}
 	} else if tg.Type == "local" { // path ou state_dir pode ser um link que leva para dentro do outro
 		if rel, ok := paths.Under(tg.Path, loc.Dir); ok && rel != "." {
-			g.rel = g.fold(filepath.ToSlash(rel))
+			g.rels = []string{g.fold(filepath.ToSlash(rel))}
 		}
 	}
 	return g, false
@@ -844,25 +842,45 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 // prune é o filtro da listagem do destino: exclude e a pasta do estado.
 func (g stateGuard) prune(m *match.Matcher) func(string, bool) bool {
 	return func(rel string, dir bool) bool {
-		return m.Excluded(rel, dir) || (g.rel != "" && g.fold(rel) == g.rel)
+		return m.Excluded(rel, dir) || g.state(g.fold(rel))
 	}
 }
 
+var stateID = regexp.MustCompile(`^[0-9a-f]{12}$`) // o nome que state.TargetID dá
+
+// state diz se rel é a pasta de estado deste alvo, ou a de outro que usa o mesmo state_dir.
+func (g stateGuard) state(rel string) bool {
+	return slices.ContainsFunc(g.rels, func(own string) bool {
+		return rel == own || path.Dir(rel) == path.Dir(own) && stateID.MatchString(path.Base(rel))
+	})
+}
+
 func (g stateGuard) filter(p *plan.Plan) {
-	if g.rel == "" {
-		return
+	ancestor := func(s string) bool {
+		return slices.ContainsFunc(g.rels, func(own string) bool { return strings.HasPrefix(own, g.fold(s)+"/") })
 	}
-	ancestor := func(s string) bool { return strings.HasPrefix(g.rel, g.fold(s)+"/") }
 	p.Delete = slices.DeleteFunc(p.Delete, ancestor) // um link do destino acima do estado
 	p.RemoveDir = slices.DeleteFunc(p.RemoveDir, ancestor)
 	p.Foreign = slices.DeleteFunc(p.Foreign, ancestor)
+}
+
+// filesShown são as linhas de files no plano: o destino e, no send_as, também a origem.
+func (d *deploy) filesShown() map[string]string {
+	out := make(map[string]string, len(d.fsrc))
+	for dest := range d.fsrc {
+		out[dest] = dest
+		if d.cfg.Project != "" {
+			out[dest] = d.tg.Files[dest] + " → " + dest
+		}
+	}
+	return out
 }
 
 // filesSource confere que a origem de files para dest existe e é um arquivo comum.
 func filesSource(cfg *config.Config, tg *config.Target, dest string) (os.FileInfo, error) {
 	st, err := os.Stat(cfg.FromProject(tg.Files[dest]))
 	if err != nil || !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
+		return nil, fmt.Errorf("%w: arquivo de %s para %q: não encontrado ou não é arquivo", config.ErrConfig, cfg.FilesKey(), dest)
 	}
 	return st, nil
 }
@@ -886,7 +904,7 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 		}
 		h, err := scan.HashFile(src)
 		if err != nil {
-			return nil, nil, fmt.Errorf("arquivo de files para %q: não foi possível ler", dest)
+			return nil, nil, fmt.Errorf("arquivo de %s para %q: não foi possível ler", cfg.FilesKey(), dest)
 		}
 		out[dest] = src
 		sc.Entries = append(sc.Entries, manifest.Entry{Path: dest, Kind: manifest.File, Size: st.Size(), Hash: h,

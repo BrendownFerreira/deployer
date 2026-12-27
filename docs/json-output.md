@@ -44,6 +44,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `trust`, `version`, `skill`, `skill install`, `skill show`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
 | `target` | string | The target name; `""` for commands that take none and in some usage errors |
 | `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |
+| `projects` | array, optional | Only for `plan` and `push` of a config with `projects`. `target` is then `""`, and `plan` and `result` are `null`. See [`projects`](#projects) |
 | `result` | object or `null` | What `push` or `pull` did; its shape depends on `command`. See [When `result` is set](#when-result-is-set) and [`pull`](#pull) |
 | `warnings` | array of strings | Always an array, possibly empty. Same texts as the `aviso:` lines in text mode, without duplicates and without secrets. Only `--json` has one more: `plan` and `validate` recommend the [guide for agents](coding-agents.md) when it is not installed (not in CI) |
 | `update` | object or `null` | A newer release, `{ "current": "1.2.0", "latest": "1.4.0", "url": "https://github.com/BrendownFerreira/deployer/releases/tag/v1.4.0" }`, or `null`. Set by `plan`, `push` and `pull` when the command succeeded, by `plan`, `push`, `pull` and `validate` when the config has a key this version does not know, and by `version --check`. See [Update notice](install.md#updating) |
@@ -69,7 +70,7 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 | `drift` | string[] | Entries `deployer` uploaded earlier that changed on the destination since: files changed or vanished (also in `upload`, even when your copy changed too), modes changed by hand (set back by a `chmod`), and folders replaced by a link. A file in `delete` is not checked. A replaced folder is in both `drift` and `foreign` (only in `drift` when `state_dir` is below the link): the link is not overwritten, nothing below it is sent, and `warnings` names each one. The text plan leaves them out of **Divergências** |
 | `foreign` | string[] | On the destination, not excluded, unknown to the last manifest. They are not touched. With `--mirror` they move to `delete` and this list is empty, except for what `files` once sent and was later dropped from the config, which is never deleted, and a folder replaced by a link, which is in `foreign`, `drift` and `delete` (only in `drift`, and kept, when `state_dir` is below the link) |
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
-| `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |
+| `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target, or `send_as` entry of the project; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |
 | `hooks` | object | The target's commands as written (`${VAR}` unexpanded): `{ "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } }`. `plan` and `push --dry-run` list them without running anything. With `push --no-hooks` all four lists are empty |
 
 All lists are always present (`[]` when empty, never `null`). A plan with no `mkdir`, `upload`, `chmod`, `delete` or `remove_dir` has nothing to apply, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given: then `push` still asks and runs them. Otherwise it ends right there with exit 0. `foreign` and `first_deploy` are informational.
@@ -96,6 +97,37 @@ All lists are always present (`hooks` is `[]` when no hook ran, for example with
 | `push` with a plan that has nothing to apply | all lists empty (`hooks` holds whatever ran) |
 | `push --dry-run` | `null` (the command is reported as `plan`) |
 | `push` failed before applying: bad config, connection error, lock held, `--json` without `--yes`, cancelled | `null`, unless a `local.before` or `remote.before` hook already ran: then the lists are empty and `hooks` holds what ran (the `plan` may still be present) |
+
+### `projects`
+
+For a config with [several projects](projects.md), one item for each project and target in the command, in the order they are sent:
+
+```json
+{
+  "format": 1,
+  "command": "push",
+  "target": "",
+  "plan": null,
+  "result": null,
+  "warnings": [],
+  "update": null,
+  "projects": [
+    { "project": "api", "target": "vps", "status": "done", "plan": { "...": "as above" }, "result": { "...": "as above" }, "warnings": [] },
+    { "project": "site", "target": "vps", "status": "failed", "plan": { "...": "as above" }, "result": { "...": "as above" }, "warnings": [], "error": "..." }
+  ],
+  "error": "site → vps: ..."
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `project`, `target` | string | The names in the config |
+| `status` | string | `planned` (only in `plan` and `push --dry-run`), `done`, `failed` or `not_started` |
+| `plan`, `result` | object or `null` | As in [`plan`](#plan) and [`result`](#result). A plan can be there with `not_started`: it was ready when the push stopped |
+| `warnings` | string[] | The warnings of this item. The ones that belong to no project are in the `warnings` at the top |
+| `error` | string, optional | Why this item failed |
+
+`projects` is absent when the command failed before choosing what to send, for example with a bad config or one that is not trusted. When there is something to apply and `--yes` is missing, every item is `not_started`. An item in `done` is online even when a later one is `failed`.
 
 ## `pull`
 

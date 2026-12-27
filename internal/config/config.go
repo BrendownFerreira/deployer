@@ -65,6 +65,7 @@ type Target struct {
 	StateDir       string          `json:"state_dir"`
 	Port           int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
 	PortRaw        json.RawMessage `json:"port"` // como está no arquivo
+	PathVar        bool            `json:"-"`    // path tinha ${ (o valor expandido não vai para mensagens)
 	Keep           int             `json:"keep"`
 	Concurrency    int             `json:"concurrency"`
 	Exclude        []string
@@ -235,6 +236,7 @@ type Config struct {
 	Dir         string   `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
 	Base        string   `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
 	Project     string   `json:"-"`        // o projeto deste envio; "" sem projects
+	NotApplied  []string `json:"-"`        // o que o projeto pede e o push ainda não faz
 	Projects    []string `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
 	jobs        []Job
 	siblings    []*Config // o config e todos os envios dele, para Private
@@ -382,7 +384,7 @@ func (c *Config) finish(env envVars) (err error) {
 		if err := t.checkSecrets(); err != nil {
 			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
-		pathVar := strings.Contains(t.Path, "${")
+		t.PathVar = strings.Contains(t.Path, "${")
 		t.ExcludeVar = make([]bool, len(t.Exclude))
 		for i, e := range t.Exclude {
 			t.ExcludeVar[i] = strings.Contains(e, "${")
@@ -411,7 +413,7 @@ func (c *Config) finish(env envVars) (err error) {
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
 			if t.connErr == nil && t.Path != "" && overlaps(c.Source, t.Path) {
 				err := fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
-				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
+				if t.PathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
 					err = fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
 				if t.err == nil {
@@ -549,6 +551,14 @@ func overlaps(a, b string) bool {
 // Resolve torna p absoluto a partir da pasta do deployer.json. "" e caminhos já absolutos ficam como estão;
 // um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
 func (c *Config) Resolve(p string) string { return resolveIn(c.Base, p) }
+
+// FilesKey é o nome, no formato do arquivo, da chave que preenche Target.Files.
+func (c *Config) FilesKey() string {
+	if c.Project != "" {
+		return "send_as"
+	}
+	return "files"
+}
 
 // FromProject é o Resolve a partir da pasta do projeto: a origem de files e de send_as.
 func (c *Config) FromProject(p string) string { return resolveIn(c.Dir, p) }

@@ -214,7 +214,7 @@ Sem `projects`, tudo funciona como hoje: mesmas chaves, comandos, saída JSON e 
 
 ### `--json`
 
-Com `projects`, o objeto ganha `projects`, uma lista de `{ project, target, status, plan, result, warnings, error }`; `status` é `planned`, `done`, `failed` ou `not_started`. `plan` e `result` da raiz ficam `null`. Dentro de `plan` entram `folders`, `owner`, `symlinks` e `send_as`. No formato atual nada muda, e `format` continua 1.
+Com `projects`, o objeto ganha `projects`, uma lista de `{ project, target, status, plan, result, warnings, error }`; `status` é `planned`, `done`, `failed` ou `not_started`. `plan` e `result` da raiz ficam `null`. Dentro de `plan` entram `folders`, `owner` e `symlinks`; o `send_as` usa a lista `files`, que já existe. No formato atual nada muda, e `format` continua 1.
 
 ## 3. Instalador da skill
 
@@ -323,7 +323,7 @@ Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no 
 - [x] **1. Senha e chave.** Independe do resto. Testes: cada origem chega ao login SFTP e FTP; duas origens juntas dão saída 2; quebra de linha do fim; nenhum valor em saída, `--json`, erro de schema e resumo da confiança; `key` e `*_env` iguais a hoje.
 - [x] **2. Ler o formato novo.** Schema, `extends`, variáveis, `Jobs`, `validate`, `trust`. Testes: o modelo deste plano é válido; todos os configs de teste atuais dão o mesmo resultado e o mesmo hash; ciclo, nome inexistente, `source` com `projects`, chave de projeto no alvo; o mesmo alvo com dois `env_file`; mudança em qualquer `env_file` pede confiança.
 - [x] **3. Dividir o `exec`.** Só organização, sem mudar comportamento: a suíte atual passa sem editar testes.
-- [ ] **4. Vários projetos no `plan` e no `push`.** Testes: ordem do arquivo; seleção por nome e alvo; build que falha não envia nada; falha no segundo não começa o terceiro, e as travas saem; uma pergunta e uma conexão; destinos iguais e aninhados; `--mirror` de um não toca o outro; `--json`.
+- [x] **4. Vários projetos no `plan` e no `push`.** Testes: ordem do arquivo; seleção por nome e alvo; build que falha não envia nada; falha no segundo não começa o terceiro, e as travas saem; uma pergunta e uma conexão; destinos iguais e aninhados; `--mirror` de um não toca o outro; `--json`.
 - [ ] **5. `send_as` e `folders`.** Testes: arquivo excluído é enviado com o nome novo e só com ele; `keep`; pasta excluída criada com o modo; `--mirror` preserva os dois.
 - [ ] **6. `symlinks`.** Aparecem no resumo da confiança. Testes: repetir três vezes não muda nada; link errado é trocado; pasta real em cada `if_exists`; `backup` com `.old` ocupado; `--mirror` preserva; erro em FTP no `validate`.
 - [ ] **7. `owner`.** Aparece no resumo da confiança. Testes: só o que difere entra no plano; nome desconhecido para antes de enviar; `2775` continua depois da troca; recusa do servidor aparece por item.
@@ -355,6 +355,6 @@ As etapas 1 e 9 são úteis sozinhas e podem sair numa beta antes do resto, se v
 
 - **Config antigo não pode mudar de comportamento.** A etapa 2 roda todos os configs de teste atuais pelos dois caminhos.
 - **`replace` em `symlinks` apaga uma pasta.** Só com a palavra escrita, e com a contagem no plano.
-- **Conexão parada** enquanto outro projeto sobe: a renovação da trava, a cada minuto, a mantém viva. A etapa 4 mede isso com servidor que derruba conexão ociosa.
+- **Conexão parada** enquanto outro projeto sobe: a renovação da trava, a cada minuto, a mantém viva. A etapa 4 testa a renovação das travas de quem espera; SFTP e FTP também refazem a conexão que caiu.
 - **Senha fixa curta** (como `abc`) é mascarada também dentro de texto comum. Fica assim, igual a `password_env`: um tamanho mínimo deixaria a senha aparecer.
 - **Agentes mudam de pasta.** A tabela mora num arquivo só, com a data da conferência.
