@@ -334,6 +334,9 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 }
 
 func printSummary(w io.Writer, s trust.Summary) {
+	if s.Dir != "" {
+		fmt.Fprintf(w, "pasta do projeto: %s\n", esc(s.Dir))
+	}
 	if s.EnvFile != "" {
 		fmt.Fprintf(w, "env_file: %s (dá valor às variáveis abaixo; confira também esse arquivo)\n", esc(s.EnvFile))
 	}

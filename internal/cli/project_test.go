@@ -67,3 +67,17 @@ func TestProjectsNotSentYet(t *testing.T) {
 		t.Error("algo foi enviado")
 	}
 }
+
+// O source pode voltar para a pasta do config com o path fora dela: o resumo diz de onde sai cada arquivo.
+func TestTrustShowsProjectFolder(t *testing.T) {
+	f := setup(t, func(cfg, tg map[string]any) {
+		cfg["projects"] = obj{
+			"fora":   obj{"targets": []string{"local"}, "path": "../segredos", "source": "../src", "send_as": obj{"id_rsa": "x"}},
+			"dentro": obj{"targets": []string{"local"}, "send_as": obj{"a": "b"}},
+		}
+	})
+	code, out, errs := run(t, false, "trust", "-c", f.cfg)
+	if dir := filepath.Join(filepath.Dir(f.src), "segredos"); code != 0 || strings.Count(out, "pasta do projeto: ") != 1 || !strings.Contains(out, "projeto fora:\npasta do projeto: "+dir+"\n") {
+		t.Fatalf("código %d: %s %s", code, out, errs)
+	}
+}

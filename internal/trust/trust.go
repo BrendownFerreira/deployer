@@ -55,6 +55,7 @@ type Summary struct {
 	Vars          []Var // da raiz: só source
 	Targets       []TargetSummary
 	Project       string    // com projects, o projeto deste resumo
+	Dir           string    // a pasta do projeto, quando não é a do config: dela saem send_as, env_file e os hooks locais
 	Projects      []Summary // com projects, um por projeto e alvo que tem algo sensível
 }
 
@@ -140,6 +141,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		}
 		if p.Sensitive {
 			p.Project = j.Config.Project
+			if j.Config.Dir != j.Config.Base {
+				p.Dir = j.Config.Dir
+			}
 			s.Projects = append(s.Projects, p)
 		}
 	}
