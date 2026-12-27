@@ -244,6 +244,7 @@ type Config struct {
 	NotApplied  []string          `json:"-"`        // o que o projeto pede e o push ainda não faz
 	Folders     map[string]Folder `json:"-"`        // pastas do destino a criar
 	KeepFiles   map[string]bool   `json:"-"`        // destinos de Files que, se já existem, ficam como estão
+	Symlinks    map[string]Link   `json:"-"`        // links do destino
 	Projects    []string          `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
 	jobs        []Job
 	siblings    []*Config // o config e todos os envios dele, para Private

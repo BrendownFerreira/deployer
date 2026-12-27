@@ -16,7 +16,10 @@ import (
 )
 
 // Opts ajusta a suíte para servidores que não cumprem tudo (ex.: o handler em memória do sftp).
-type Opts struct{ SkipChmod bool }
+type Opts struct {
+	SkipChmod bool
+	AbsLinks  bool // só segue link com alvo absoluto
+}
 
 // Run executa a suíte. Cada subteste recebe um transporte novo e uma raiz de teste
 // existente e vazia, ambos de newT. O contrato é exercitado só pela interface.
@@ -45,6 +48,7 @@ func RunWith(t *testing.T, newT func(t *testing.T) (transport.Transport, string)
 		{"RewriteInPlace", rewriteInPlace},
 		{"FetchCopiesListedBytes", fetchCopiesListedBytes},
 		{"FollowFindsFileAndDir", followFindsFileAndDir},
+		{"Links", func(t *testing.T, tr transport.Transport, root string) { links(t, tr, root, o.AbsLinks) }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -346,5 +350,52 @@ func followFindsFileAndDir(t *testing.T, tr transport.Transport, root string) {
 	}
 	if _, err := tr.Follow(ctx, transport.Join(root, "nada")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("ausente: %v", err)
+	}
+}
+
+func links(t *testing.T, tr transport.Transport, root string, abs bool) {
+	lk, ok := tr.(transport.Linker)
+	if !ok {
+		t.Skip("sem links")
+	}
+	at := func(p string) string { return transport.Join(root, p) }
+	for _, d := range []string{"um", "dois"} {
+		if err := tr.Mkdir(ctx, at(d)); err != nil {
+			t.Fatal(err)
+		}
+		put(t, tr, at(d+"/f"), d)
+	}
+	if err := os.Symlink("x", filepath.Join(t.TempDir(), "l")); err != nil {
+		t.Skipf("sem permissão para criar links: %v", err)
+	}
+	for _, name := range []string{"um", "dois", "dois"} { // cria, troca, repete
+		to := name + "/f"
+		if abs {
+			to = at(to)
+		}
+		if err := lk.Link(ctx, to, at("l")); err != nil {
+			t.Fatalf("Link(%s): %v", to, err)
+		}
+		if got, err := lk.Readlink(ctx, at("l")); err != nil || got != to {
+			t.Fatalf("Readlink = %q, %v; quero %q", got, err, to)
+		}
+		if got := get(t, tr, at("l")); got != name {
+			t.Fatalf("pelo link: %q", got)
+		}
+	}
+	if err := lk.Link(ctx, "um", at("dois")); !errors.Is(err, fs.ErrExist) || get(t, tr, at("dois/f")) != "dois" {
+		t.Fatalf("Link sobre pasta = %v, quero ErrExist", err)
+	}
+	if err := lk.Rename(ctx, at("um"), at("dois")); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("Rename para nome ocupado = %v, quero ErrExist", err)
+	}
+	if err := lk.Rename(ctx, at("um"), at("tres")); err != nil || get(t, tr, at("tres/f")) != "um" {
+		t.Fatalf("Rename = %v", err)
+	}
+	if err := lk.Rename(ctx, at("um"), at("quatro")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Rename do que não existe = %v, quero ErrNotExist", err)
+	}
+	if got := list(t, tr, root, nil); len(got) != 5 { // dois, dois/f, tres, tres/f, l: nenhum temporário
+		t.Fatalf("sobrou algo: %v", got)
 	}
 }

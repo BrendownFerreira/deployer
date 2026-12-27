@@ -9,6 +9,7 @@ For a single project, keep the [simple format](../README.md#quick-start). It doe
 - [What happens in a push](#what-happens-in-a-push)
 - [Send a file with another name](#send-a-file-with-another-name)
 - [Create folders on the server](#create-folders-on-the-server)
+- [Create links on the server](#create-links-on-the-server)
 - [Two projects on the same server](#two-projects-on-the-same-server)
 - [Repeat less with `extends`](#repeat-less-with-extends)
 - [Moving from the simple format](#moving-from-the-simple-format)
@@ -109,7 +110,7 @@ It is sent again whenever it changes. To send it only once and then leave the se
 "send_as": { ".env.example": { "to": ".env", "if_exists": "keep" } }
 ```
 
-If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push.
+If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push. If the path starts with the variable, it is taken as a path inside the project.
 
 ## Create folders on the server
 
@@ -128,6 +129,33 @@ If the name of the file on your computer uses a variable, as in `secrets/${STAGE
 - What is inside follows the normal rules, so `--mirror` deletes files there that `deployer` did not send. To keep them, add the folder to `exclude`; it is still created.
 - Modes need a server that accepts them. A Windows folder has none.
 
+## Create links on the server
+
+`symlinks` creates symbolic links on the server. The common case is shared hosting, where the site must be served from `public_html` and your project has `public`:
+
+```json
+"symlinks": { "public_html": { "to": "public", "if_exists": "backup" } }
+```
+
+The left side is the link. `to` is where it points, starting from the folder of the link, as in `ln -s`. Without `if_exists`, you can write just `"public_html": "public"`.
+
+A link that already points there is left alone, and one that points somewhere else is changed. If a **real file or folder** is in the place of the link, `if_exists` decides:
+
+| `if_exists` | What happens to what is there |
+|---|---|
+| not written | The push stops before sending anything |
+| `backup` | It is renamed to `public_html.old`, or `.old-2`, `.old-3` if that name is taken |
+| `replace` | It is **deleted**, with everything inside. The plan shows how many items |
+| `keep` | It stays, and the link is not created |
+
+- Links are created after all the files are sent. If a file fails, no link changes.
+- If the server refuses the link, what was there goes back to its place.
+- Nothing is sent to the path of the link, even if your project has a folder with that name.
+- `--mirror` does not delete the link, nor the `.old` copies while `if_exists` is `backup`.
+- After you remove a link from the config, it stays on the server, but `--mirror` deletes it.
+- FTP cannot create links: `deployer validate` refuses. On a `local` target on Windows, your user must be allowed to create them.
+- Because it changes what your site serves, `deployer` [asks if you trust](trust.md) a config with `symlinks`.
+
 ## Two projects on the same server
 
 Each project deletes and replaces only inside its own destination, so two of them cannot share one. `deployer validate`, `plan` and `push` refuse:
@@ -135,6 +163,7 @@ Each project deletes and replaces only inside its own destination, so two of the
 - two projects with the same destination;
 - a project inside the destination of another one, unless the outer one excludes that folder;
 - a `send_as` or `folders` that writes inside the destination of another project;
+- a `symlinks` that would replace the destination of another project, or a folder above it;
 - a `local` target over the folder that another project sends.
 
 For a site in `/var/www` with an API in `/var/www/api`, add `"/api/"` to the `exclude` of the site. The message gives the exact line.

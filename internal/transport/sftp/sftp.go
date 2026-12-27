@@ -4,8 +4,6 @@ package sftp
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -446,11 +444,7 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 				return nil
 			}
 		}
-		var rnd [8]byte
-		if _, err := rand.Read(rnd[:]); err != nil {
-			return err
-		}
-		tmp = p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
+		tmp = transport.TempName(p)
 		last = l.write(ctx, tmp, p, r, mode)
 		return last
 	})
@@ -527,6 +521,65 @@ func (l *link) rename(from, to string) error {
 		}
 	}
 	return l.c.Rename(from, to)
+}
+
+// Link cria o link com outro nome e o renomeia: o caminho nunca fica sem nada, se o servidor tem posix-rename.
+func (s *client) Link(ctx context.Context, to, p string) error {
+	tmp := ""
+	return s.do(ctx, func(l *link) error {
+		if tmp != "" { // o da tentativa que perdeu a conexão
+			l.c.Remove(tmp)
+		}
+		if fi, err := l.c.Lstat(p); err == nil {
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				return fmt.Errorf("%w: %s", fs.ErrExist, p)
+			}
+			if cur, err := l.c.ReadLink(p); err == nil && cur == to {
+				return nil
+			}
+		}
+		tmp = transport.TempName(p)
+		err := l.c.Symlink(to, tmp)
+		if err == nil { // há servidor que lê os dois argumentos na ordem inversa
+			var cur string
+			if cur, err = l.c.ReadLink(tmp); err == nil && cur != to {
+				err = fmt.Errorf("o servidor criou o link para %q", cur)
+			}
+		}
+		if err == nil {
+			err = l.rename(tmp, p)
+		}
+		if err != nil {
+			l.c.Remove(tmp)
+		}
+		return mapErr(err)
+	})
+}
+
+func (s *client) Readlink(ctx context.Context, p string) (to string, err error) {
+	err = s.do(ctx, func(l *link) (err error) {
+		to, err = l.c.ReadLink(p)
+		return mapErr(err)
+	})
+	return to, err
+}
+
+func (s *client) Rename(ctx context.Context, from, to string) error {
+	again := false
+	return s.do(ctx, func(l *link) error {
+		_, ferr := l.c.Lstat(from)
+		if _, err := l.c.Lstat(to); err == nil {
+			if again && errors.Is(ferr, fs.ErrNotExist) { // a tentativa que perdeu a resposta já tinha renomeado
+				return nil
+			}
+			return fmt.Errorf("%w: %s", fs.ErrExist, to)
+		}
+		if ferr != nil {
+			return mapErr(ferr)
+		}
+		again = true
+		return mapErr(l.c.Rename(from, to))
+	})
 }
 
 func (s *client) Chmod(ctx context.Context, p string, mode uint32) error {

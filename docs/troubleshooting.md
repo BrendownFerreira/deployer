@@ -20,6 +20,7 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `vão para o mesmo destino`, `fica dentro do de`, `dentro do destino de`, `é, ou contém, a pasta` | A project would write over another one. See [Two projects on the same server](projects.md#two-projects-on-the-same-server) |
 | `enviam a mesma pasta com hooks.local.before diferentes` | Push these projects one at a time. See [What happens in a push](projects.md#what-happens-in-a-push) |
 | `este comando ainda não aceita projects` | `pull` and `explain` work only with the simple format for now |
+| `já existe "..." no destino, e não é um link` | `symlinks` found a real file or folder where the link goes. Look at what is there, then choose with [`if_exists`](projects.md#create-links-on-the-server) |
 | `ainda não aplica` | The project uses a field that this version checks but does not apply. Remove it, or wait for the version that does |
 | `chave duplicada` | The same field appears twice in the file. Remove one |
 

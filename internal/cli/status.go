@@ -127,10 +127,11 @@ func (a *app) applyStatus(p plan.Plan, entries []manifest.Entry) (show func(op, 
 		n, total int
 	}
 	steps := map[string]*step{
-		"mkdir":  {label: "Criando pastas", total: len(p.Mkdir) + 1}, // e a raiz
-		"chmod":  {label: "Ajustando permissões", total: len(p.Chmod)},
-		"delete": {label: "Apagando arquivos", total: len(p.Delete)},
-		"rmdir":  {label: "Removendo pastas", total: len(p.RemoveDir)},
+		"mkdir":   {label: "Criando pastas", total: len(p.Mkdir) + 1}, // e a raiz
+		"chmod":   {label: "Ajustando permissões", total: len(p.Chmod)},
+		"symlink": {label: "Criando links", total: len(p.Links)},
+		"delete":  {label: "Apagando arquivos", total: len(p.Delete)},
+		"rmdir":   {label: "Removendo pastas", total: len(p.RemoveDir)},
 	}
 	file, op := "", ""
 	draw := func(o string, text func() string) {

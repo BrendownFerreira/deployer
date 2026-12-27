@@ -192,9 +192,12 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted
 			}
 			pats = append(pats, match.Literal(dest)) // o destino de files fica fora da listagem e da varredura
 		}
-		if m, err = match.New(pats); err != nil {
-			return nil, nil, patternErr(cfg, tg, pats, err)
-		}
+	}
+	for _, l := range slices.Sorted(maps.Keys(cfg.Symlinks)) { // nem o que a origem tem ali sobe, nem o que há no destino é listado
+		pats = append(pats, match.Literal(l))
+	}
+	if m, err = match.New(pats); err != nil {
+		return nil, nil, patternErr(cfg, tg, pats, err)
 	}
 	var tperm *config.Permissions
 	if tg != nil {

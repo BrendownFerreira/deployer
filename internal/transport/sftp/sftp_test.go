@@ -69,7 +69,7 @@ func TestContractInMem(t *testing.T) {
 			t.Fatal(err)
 		}
 		return tr, "/work"
-	}, contract.Opts{SkipChmod: true})
+	}, contract.Opts{SkipChmod: true, AbsLinks: true})
 }
 
 func TestContractRealFS(t *testing.T) {

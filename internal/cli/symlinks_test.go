@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// linksFx é o multiFx com os symlinks dados no projeto a, que tem public/index.html.
+func linksFx(t *testing.T, links obj, edit func(p map[string]obj, targets map[string]any)) *multi {
+	t.Helper()
+	if err := os.Symlink("x", filepath.Join(t.TempDir(), "l")); err != nil {
+		t.Skipf("sem permissão para criar links: %v", err)
+	}
+	x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+		p["a"]["symlinks"] = links
+		if edit != nil {
+			edit(p, targets)
+		}
+	})
+	write(t, filepath.Join(x.root, "a", "public", "index.html"), "novo")
+	return x
+}
+
+func (x *multi) at(p string) string { return filepath.Join(filepath.FromSlash(x.dst), "a", p) }
+
+// link faz um push do projeto a e devolve "ação" de cada link do plano.
+func (x *multi) push(t *testing.T, want int, args ...string) (actions []string, plan map[string]any, errs string) {
+	t.Helper()
+	code, out, errs := runHk(t, x.env, append([]string{"push", "a", "--yes", "--json", "-c", x.cfg}, args...)...)
+	if code != want {
+		t.Fatalf("saída %d, queria %d: %s", code, want, errs)
+	}
+	_, m := projs(t, out)
+	if m[0]["plan"] == nil {
+		return nil, nil, errs
+	}
+	return fileList(t, m[0], "symlinks", "path", "action"), m[0]["plan"].(map[string]any), errs
+}
+
+func (x *multi) wantLink(t *testing.T, p, to string) {
+	t.Helper()
+	if got, err := os.Readlink(x.at(p)); err != nil || filepath.ToSlash(got) != to {
+		t.Errorf("%s aponta para %q (%v), queria %q", p, got, err, to)
+	}
+}
+
+func TestSymlinkCreateRepeatFix(t *testing.T) {
+	x := linksFx(t, obj{"public_html": "public", "sub/atual": "../public"}, nil)
+	acts, _, _ := x.push(t, 0)
+	if !slices.Equal(acts, []string{"public_html create", "sub/atual create"}) {
+		t.Fatal(acts)
+	}
+	x.wantLink(t, "public_html", "public")
+	x.wantLink(t, "sub/atual", "../public")
+	if !x.has("a/public_html/index.html") || !x.has("a/sub/atual/index.html") {
+		t.Error("o link não leva à pasta")
+	}
+	for range 2 {
+		acts, p, _ := x.push(t, 0, "--mirror")
+		if !slices.Equal(acts, []string{"public_html same", "sub/atual same"}) || len(p["delete"].([]any))+len(p["foreign"].([]any))+len(p["drift"].([]any))+len(p["mkdir"].([]any)) != 0 {
+			t.Fatalf("%v %v", acts, p)
+		}
+	}
+	if _, out, _ := runHk(t, x.env, "plan", "a", "-c", x.cfg); !strings.Contains(out, "Nada a fazer") || !strings.Contains(out, "= public_html → public") {
+		t.Error(out)
+	}
+	os.Remove(x.at("public_html"))
+	if err := os.Symlink("outra", x.at("public_html")); err != nil {
+		t.Fatal(err)
+	}
+	if acts, _, _ := x.push(t, 0); !slices.Equal(acts, []string{"public_html update", "sub/atual same"}) {
+		t.Error(acts)
+	}
+	x.wantLink(t, "public_html", "public")
+	l, _ := filepath.Glob(x.at("*.deployer-tmp"))
+	if len(l) != 0 {
+		t.Errorf("sobrou %v", l)
+	}
+}
+
+func TestSymlinkOverRealFolder(t *testing.T) {
+	for _, c := range []struct {
+		ifExists, action string
+		code             int
+	}{{"", "", 1}, {"keep", "keep", 0}, {"backup", "backup", 0}, {"replace", "replace", 0}} {
+		link := any("public")
+		if c.ifExists != "" {
+			link = obj{"to": "public", "if_exists": c.ifExists}
+		}
+		x := linksFx(t, obj{"public_html": link}, nil)
+		write(t, x.at("public_html/site/velho.txt"), "velho")
+		write(t, x.at("public_html.old"), "ocupado")
+		fora := filepath.Join(x.root, "fora")
+		write(t, filepath.Join(fora, "intocado.txt"), "x")
+		if err := os.Symlink(fora, x.at("public_html/storage")); err != nil {
+			t.Fatal(err)
+		}
+		if c.ifExists == "replace" {
+			if _, out, _ := runHk(t, x.env, "plan", "a", "-c", x.cfg); !strings.Contains(out, "public_html → public (APAGA a pasta que está lá, com 3 itens)") {
+				t.Error(out)
+			}
+		}
+		acts, p, errs := x.push(t, c.code)
+		if c.code == 1 {
+			if !strings.Contains(errs, "if_exists") || x.has("a/a.txt") || !x.has("a/public_html/site/velho.txt") {
+				t.Errorf("sem if_exists: %s", errs)
+			}
+			continue
+		}
+		if !slices.Equal(acts, []string{"public_html " + c.action}) {
+			t.Errorf("%s: %v", c.ifExists, acts)
+		}
+		one := p["symlinks"].([]any)[0].(map[string]any)
+		switch c.ifExists {
+		case "keep":
+			if !x.has("a/public_html/site/velho.txt") {
+				t.Error("keep mexeu na pasta")
+			}
+		case "backup":
+			x.wantLink(t, "public_html", "public")
+			x.push(t, 0, "--mirror", "--force-delete") // a cópia não é lixo do destino
+			if one["backup"] != "public_html.old-2" || !x.has("a/public_html.old-2/site/velho.txt") || !x.has("a/public_html.old") {
+				t.Errorf("backup %v", one)
+			}
+		case "replace":
+			x.wantLink(t, "public_html", "public")
+			l, _ := filepath.Glob(x.at("public_html*"))
+			if one["items"] != 3.0 || len(l) != 2 {
+				t.Errorf("replace %v, sobrou %v", one, l)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(fora, "intocado.txt")); err != nil {
+			t.Errorf("%s: seguiu um link ao apagar", c.ifExists)
+		}
+	}
+}
+
+// Trocar a pasta do site por um link com o envio pela metade publicaria um site quebrado.
+func TestSymlinkWaitsForUpload(t *testing.T) {
+	x := linksFx(t, obj{"public_html": obj{"to": "public", "if_exists": "replace"}}, nil)
+	write(t, x.at("public_html/velho.txt"), "velho")
+	x.fk.failPath = "index.html"
+	x.push(t, 1)
+	if !x.has("a/public_html/velho.txt") {
+		t.Error("trocou com falha no envio")
+	}
+}
+
+// Se o servidor recusa o link depois de a pasta sair do lugar, ela volta.
+func TestSymlinkRefusedRestoresFolder(t *testing.T) {
+	x := linksFx(t, obj{"public_html": obj{"to": "public", "if_exists": "replace"}}, nil)
+	write(t, x.at("public_html/velho.txt"), "velho")
+	x.fk.failLink = true
+	_, _, errs := x.push(t, 1)
+	l, _ := filepath.Glob(x.at("public_html*"))
+	if !x.has("a/public_html/velho.txt") || len(l) != 1 || !strings.Contains(errs, "public_html") {
+		t.Errorf("%v %s", l, errs)
+	}
+}
+
+// O histórico e o destino de outro projeto não podem ir embora com a pasta trocada.
+func TestSymlinkRefusesWhatHoldsMore(t *testing.T) {
+	link := obj{"web": obj{"to": "public", "if_exists": "replace"}}
+	x := linksFx(t, link, func(p map[string]obj, targets map[string]any) {
+		s := targets["s"].(map[string]any)
+		s["state_dir"] = s["path"].(string) + "/a/web/estado"
+	})
+	if code, _, errs := runHk(t, x.env, "push", "a", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, "state_dir") {
+		t.Errorf("estado: %d %s", code, errs)
+	}
+	for _, to := range []string{"a/web", "a/web/x"} {
+		x = linksFx(t, link, func(p map[string]obj, _ map[string]any) {
+			p["c"]["to"], p["a"]["exclude"] = to, []string{"/web/"}
+		})
+		if code, _, errs := runHk(t, x.env, "validate", "-c", x.cfg); code != 2 || !strings.Contains(errs, "symlinks") {
+			t.Errorf("%s: %d %s", to, code, errs)
+		}
+	}
+}
+
+// O que a origem tem no caminho do link não sobe: gravaria através dele.
+func TestSymlinkPathStaysOutOfUpload(t *testing.T) {
+	x := linksFx(t, obj{"public_html": "public"}, nil)
+	write(t, filepath.Join(x.root, "a", "public_html", "local.txt"), "x")
+	x.push(t, 0)
+	x.push(t, 0)
+	x.wantLink(t, "public_html", "public")
+	if x.has("a/public/local.txt") {
+		t.Error("subiu através do link")
+	}
+}

@@ -25,6 +25,28 @@ type Chmod struct {
 	Dir  bool
 }
 
+// Ações de um Link.
+const (
+	LinkCreate  = "create"
+	LinkUpdate  = "update"  // é um link para outro lugar
+	LinkSame    = "same"    // já está certo
+	LinkKeep    = "keep"    // há outra coisa no lugar, e ela fica
+	LinkBackup  = "backup"  // o que há no lugar vira Aside
+	LinkReplace = "replace" // o que há no lugar é apagado
+)
+
+// Link é um link de symlinks. Quem o monta é quem consulta o destino, e não Build.
+type Link struct {
+	Path, To, Action string
+	Cur              string   // para onde o link atual aponta, em LinkUpdate
+	Aside            string   // em backup e replace: o nome livre para onde vai o que está no lugar
+	Dir              bool     // o que está no lugar é uma pasta
+	Items            []string // em replace: o que há dentro dela, do mais fundo para o mais raso
+}
+
+// Todo diz se o link muda algo no destino.
+func (l Link) Todo() bool { return l.Action != LinkSame && l.Action != LinkKeep }
+
 type Plan struct {
 	FirstDeploy          bool
 	Mkdir                []string // da mais rasa para a mais funda
@@ -35,11 +57,12 @@ type Plan struct {
 	Drift                []string
 	Foreign              []string
 	UntrackedOverwritten []string
+	Links                []Link
 }
 
 // Empty diz se não há nada a executar (Foreign e FirstDeploy são só informativos).
 func (p Plan) Empty() bool {
-	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete)+len(p.RemoveDir) == 0
+	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete)+len(p.RemoveDir) == 0 && !slices.ContainsFunc(p.Links, Link.Todo)
 }
 
 func depth(p string) int { return strings.Count(p, "/") }
@@ -191,7 +214,7 @@ func Build(in Input) Plan {
 			ancestors(path, mark)
 		}
 	}
-	sortDeep(dirCands, true)
+	SortDeep(dirCands, true)
 	for _, d := range dirCands {
 		if _, keep := nonEmpty[d]; keep {
 			continue
@@ -199,7 +222,7 @@ func Build(in Input) Plan {
 		p.RemoveDir = append(p.RemoveDir, d)
 	}
 
-	sortDeep(p.Mkdir, false)
+	SortDeep(p.Mkdir, false)
 	sort.Slice(p.Chmod, func(i, j int) bool { return p.Chmod[i].Path < p.Chmod[j].Path })
 	for _, l := range [][]string{p.Upload, p.Delete, p.Drift, p.Foreign, p.UntrackedOverwritten} {
 		slices.Sort(l)
@@ -207,8 +230,8 @@ func Build(in Input) Plan {
 	return p
 }
 
-// sortDeep ordena por profundidade (desc = mais funda primeiro) e, em empate, por nome.
-func sortDeep(l []string, desc bool) {
+// SortDeep ordena por profundidade (desc = mais funda primeiro) e, em empate, por nome.
+func SortDeep(l []string, desc bool) {
 	sort.Slice(l, func(i, j int) bool {
 		di, dj := depth(l[i]), depth(l[j])
 		if di != dj {

@@ -38,6 +38,7 @@ type TargetSummary struct {
 	Hooks  config.Hooks
 	Files  map[string]string
 	Pull   []PullSummary // em ordem de nome
+	Links  map[string]config.Link
 	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
@@ -181,7 +182,7 @@ func assess(cfg *config.Config, data []byte) (Summary, error) {
 	sort.Strings(names)
 	for _, n := range names {
 		t := cfg.Targets[n]
-		g := TargetSummary{Name: n, Hooks: t.Hooks}
+		g := TargetSummary{Name: n, Hooks: t.Hooks, Links: cfg.Symlinks}
 		fields, _ := rawT[n].(map[string]any)
 		// password_env manda o valor dessa variável como senha ao host; cru, nunca o expandido por Load
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
@@ -260,7 +261,7 @@ func assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Links) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
 			s.Targets = append(s.Targets, g)
 		}
 	}

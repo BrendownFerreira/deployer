@@ -345,6 +345,7 @@ func TestAssessProjects(t *testing.T) {
 		"dentro":   {`{"projects":{"a":{"path":"sub","targets":["s"]}},` + tg, 0},
 		"fora":     {`{"projects":{"a":{"path":"..","targets":["s"]},"b":{"targets":["s"]}},` + tg, 1},
 		"hooks":    {`{"projects":{"a":{"targets":["s"],"hooks":{"local":{"before":["echo x"]}}}},` + tg, 1},
+		"symlinks": {`{"projects":{"a":{"targets":["s"],"symlinks":{"x":"y"}}},` + tg, 1},
 		"send_as":  {`{"projects":{"a":{"targets":["s"],"send_as":{"x":"y"}}},` + tg, 1},
 		"env_file": {`{"projects":{"a":{"targets":["s"],"env_file":"falta"}},` + tg, 1},
 	} {

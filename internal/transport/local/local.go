@@ -276,6 +276,48 @@ func (l *local) Remove(_ context.Context, p string) error {
 	return os.Remove(filepath.FromSlash(p))
 }
 
+func (l *local) Link(_ context.Context, to, p string) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
+	dst := filepath.FromSlash(p)
+	fi, err := os.Lstat(dst)
+	if err == nil && !isLink(dst, fi) {
+		return fmt.Errorf("%w: %s", fs.ErrExist, p)
+	}
+	tmp := transport.TempName(dst)
+	if serr := os.Symlink(filepath.FromSlash(to), tmp); serr != nil {
+		return serr
+	}
+	if err == nil && runtime.GOOS == "windows" { // lá o Rename não substitui um link para pasta
+		err = os.Remove(dst)
+	} else {
+		err = nil
+	}
+	if err == nil {
+		err = Patient(func() error { return os.Rename(tmp, dst) })
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+func (l *local) Readlink(_ context.Context, p string) (string, error) {
+	to, err := os.Readlink(filepath.FromSlash(p))
+	return filepath.ToSlash(to), err
+}
+
+func (l *local) Rename(_ context.Context, from, to string) error {
+	if err := errors.Join(refuse(from), refuse(to)); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.FromSlash(to)); err == nil {
+		return fmt.Errorf("%w: %s", fs.ErrExist, to)
+	}
+	return Patient(func() error { return os.Rename(filepath.FromSlash(from), filepath.FromSlash(to)) })
+}
+
 func (l *local) Close() error { return nil }
 
 func (l *local) Create(_ context.Context, p string, data []byte) error {

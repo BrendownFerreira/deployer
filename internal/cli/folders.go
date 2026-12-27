@@ -1,16 +1,22 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"path"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
 	"github.com/BrendownFerreira/deployer/internal/manifest"
 	"github.com/BrendownFerreira/deployer/internal/plan"
+	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
-// addFolders põe as pastas de folders em d.entries. Files marca o que o deployer nunca apaga, nem depois de sair do config.
+// addFolders põe em d.entries as pastas de folders e as que ficam acima de um link. Files marca o que o deployer nunca apaga, nem depois de sair do config.
 func (d *deploy) addFolders() error {
 	kinds := make(map[string]manifest.Kind, len(d.entries))
 	have := make(map[string]bool, len(d.entries))
@@ -30,6 +36,9 @@ func (d *deploy) addFolders() error {
 		d.fdirs = append(d.fdirs, addDirs(f, d.r, have, &d.entries)...)
 		e := d.entry(f)
 		e.Mode, e.Files = manifest.ModeString(mode), true
+	}
+	for l := range d.cfg.Symlinks {
+		d.fdirs = append(d.fdirs, addDirs(path.Dir(l), d.r, have, &d.entries)...)
 	}
 	return nil
 }
@@ -64,6 +73,11 @@ func (d *deploy) dirKey(dir string) string {
 			return "folders"
 		}
 	}
+	for l := range d.cfg.Symlinks {
+		if _, ok := below(dir, l, false); ok {
+			return "symlinks"
+		}
+	}
 	return d.cfg.FilesKey()
 }
 
@@ -79,4 +93,147 @@ func (d *deploy) foldersPlan() []jsonFolder {
 		out = append(out, jsonFolder{f, d.cfg.Folders[f].Mode, act})
 	}
 	return out
+}
+
+var asideName = regexp.MustCompile(`^\.old(-\d+)?$`)
+
+// planLinks consulta cada link de symlinks no destino e decide o que fazer. Também tira de d.remote as cópias que
+// if_exists "backup" fez: para o plano elas não são sobra a apagar.
+func (d *deploy) planLinks(guard stateGuard, undecided bool) (out []plan.Link, err error) {
+	if len(d.cfg.Symlinks) == 0 {
+		return nil, nil
+	}
+	lk, ok := d.t.(transport.Linker)
+	if !ok {
+		return nil, errors.New("symlinks: este destino não cria links")
+	}
+	at := func(p string) string { return transport.Join(d.tg.Path, p) }
+	for _, p := range slices.Sorted(maps.Keys(d.cfg.Symlinks)) {
+		c := d.cfg.Symlinks[p]
+		for up := path.Dir(p); up != "."; up = path.Dir(up) {
+			if d.remote[up].Symlink {
+				return nil, fmt.Errorf("symlinks: %q fica dentro de %q, que no destino é um link", p, up)
+			}
+		}
+		if slices.ContainsFunc(guard.rels, func(s string) bool { return strings.HasPrefix(s+"/", guard.fold(p)+"/") }) {
+			return nil, fmt.Errorf("%w: symlinks: o histórico (state_dir) fica dentro de %q; mude um dos dois", config.ErrConfig, p)
+		}
+		l := plan.Link{Path: p, To: c.To}
+		i, err := d.t.Stat(d.ctx, at(p))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			l.Action = plan.LinkCreate
+		case err != nil:
+			return nil, fmt.Errorf("stat de %s: %w", p, err)
+		case i.Symlink:
+			if l.Cur, err = lk.Readlink(d.ctx, at(p)); err != nil {
+				return nil, fmt.Errorf("para onde aponta o link %s: %w", p, err)
+			}
+			if l.Action = plan.LinkUpdate; l.Cur == l.To {
+				l.Action = plan.LinkSame
+			}
+		case c.IfExists == "":
+			return nil, fmt.Errorf(`symlinks: já existe %q no destino, e não é um link; diga o que fazer com if_exists: "backup" (muda o nome), "replace" (apaga) ou "keep" (deixa como está)`, p)
+		case c.IfExists == "keep":
+			l.Action = plan.LinkKeep
+		case undecided:
+			return nil, fmt.Errorf("%w: symlinks: não dá para saber se o histórico (state_dir) fica dentro de %q; use caminhos absolutos em path e state_dir", config.ErrConfig, p)
+		default:
+			l.Action, l.Dir = c.IfExists, i.Dir
+			if l.Aside, err = d.freeName(p); err != nil {
+				return nil, err
+			}
+			if l.Action == plan.LinkReplace && i.Dir {
+				in, err := d.t.List(d.ctx, at(p), nil)
+				if err != nil {
+					return nil, err
+				}
+				for _, e := range in {
+					l.Items = append(l.Items, e.Path)
+				}
+				plan.SortDeep(l.Items, true)
+			}
+		}
+		out = append(out, l)
+	}
+	d.hideBackups()
+	return out, nil
+}
+
+// freeName é o primeiro nome livre entre p.old, p.old-2, p.old-3...
+func (d *deploy) freeName(p string) (string, error) {
+	for n := 1; ; n++ {
+		name := p + ".old"
+		if n > 1 {
+			name += fmt.Sprintf("-%d", n)
+		}
+		switch _, err := d.t.Stat(d.ctx, transport.Join(d.tg.Path, name)); {
+		case errors.Is(err, fs.ErrNotExist):
+			return name, nil
+		case err != nil:
+			return "", fmt.Errorf("stat de %s: %w", name, err)
+		}
+	}
+}
+
+func (d *deploy) hideBackups() {
+	known := make(map[string]bool, len(d.entries)) // o que é nosso segue as regras de sempre
+	for _, e := range d.entries {
+		known[e.Path] = true
+	}
+	if d.prev != nil {
+		for _, e := range d.prev.Entries {
+			known[e.Path] = true
+		}
+	}
+	for l, c := range d.cfg.Symlinks {
+		if c.IfExists != plan.LinkBackup {
+			continue
+		}
+		maps.DeleteFunc(d.remote, func(p string, _ transport.Info) bool {
+			rest, ok := strings.CutPrefix(p, l)
+			rest, _, _ = strings.Cut(rest, "/")
+			return ok && asideName.MatchString(rest) && !known[p]
+		})
+	}
+}
+
+func linksPlan(links []plan.Link) []jsonLink {
+	out := []jsonLink{}
+	for _, l := range links {
+		j := jsonLink{Path: l.Path, To: l.To, Action: l.Action}
+		if l.Action == plan.LinkBackup {
+			j.Backup = l.Aside
+		}
+		if n := len(l.Items); l.Action == plan.LinkReplace && l.Dir {
+			j.Items = &n
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// linkShown é a linha de um link no plano.
+func linkShown(l plan.Link) string {
+	what := "o arquivo que está"
+	if l.Dir {
+		what = "a pasta que está"
+	}
+	line := l.Path + " → " + l.To
+	switch l.Action {
+	case plan.LinkCreate:
+		return "+ " + line
+	case plan.LinkUpdate:
+		return "~ " + line + " (hoje aponta para " + l.Cur + ")"
+	case plan.LinkKeep:
+		return "= " + line + " (não criado: já existe outra coisa no lugar, e if_exists é keep)"
+	case plan.LinkBackup:
+		return "! " + line + " (" + what + " lá vira " + l.Aside + ")"
+	case plan.LinkReplace:
+		if l.Dir {
+			return fmt.Sprintf("! %s (APAGA %s lá, com %d itens)", line, what, len(l.Items))
+		}
+		return "! " + line + " (APAGA " + what + " lá)"
+	}
+	return "= " + line
 }

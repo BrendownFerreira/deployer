@@ -624,6 +624,10 @@ func (d *deploy) plan() error {
 		}
 	}
 	d.keepFolders()
+	links, err := d.planLinks(guard, undecided)
+	if err != nil {
+		return err
+	}
 	if len(d.orphans) > 0 {
 		d.warn(fmt.Sprintf("temporários órfãos no destino: %d", len(d.orphans)))
 	}
@@ -636,10 +640,11 @@ func (d *deploy) plan() error {
 	}
 	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
+	p.Links = links
 	d.p = p
 	jp := toJSONPlan(p, d.fsrc)
 	if d.cfg.Project != "" {
-		jp.Folders = d.foldersPlan()
+		jp.Folders, jp.Symlinks = d.foldersPlan(), linksPlan(links)
 	}
 	jp.Hooks = newJSONHooks(d.hk)
 	d.rep.Plan = jp

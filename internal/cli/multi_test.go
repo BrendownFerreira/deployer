@@ -343,7 +343,7 @@ func TestSendAsOnlyUnderNewName(t *testing.T) {
 // O que esta versão ainda não aplica não pode ser ignorado calado.
 func TestPushRefusesWhatItDoesNotApply(t *testing.T) {
 	for k, v := range map[string]any{
-		"symlinks": obj{"x": "y"}, "permissions": obj{"owner": obj{"x": ":g"}},
+		"permissions": obj{"owner": obj{"x": ":g"}},
 	} {
 		x := multiFx(t, func(p map[string]obj, _ map[string]any) { p["a"][k] = v })
 		if code, _, errs := runHk(t, x.env, "push", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, k) || x.has("") {

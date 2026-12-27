@@ -309,7 +309,7 @@ func TestSkillJSONContract(t *testing.T) {
 		"type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset", "projects", "extends", "send_as", "folders", "symlinks", "if_exists"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "created_by_hook": true,
-		"sftp": true, "ftp": true, "local": true, "help": true, "known_hosts": true, "same": true, "create": true,
+		"sftp": true, "ftp": true, "local": true, "help": true, "known_hosts": true, "same": true, "create": true, "keep": true, "backup": true, "replace": true, "items": true,
 		"explicit": true, "implicit": true, "none": true, "preset": true, "laravel": true} // do pull: o comando, e campos e valores de lista, que keyPaths não percorre
 	for _, n := range []string{statusPlanned, statusDone, statusFailed, statusNotStarted} {
 		known[n] = true

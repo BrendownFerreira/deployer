@@ -68,7 +68,16 @@ type jsonPlan struct {
 	Files                []jsonFile  `json:"files"`
 	Hooks                jsonHooks   `json:"hooks"`
 
-	Folders []jsonFolder `json:"folders,omitzero"` // só com projects
+	Folders  []jsonFolder `json:"folders,omitzero"` // só com projects
+	Symlinks []jsonLink   `json:"symlinks,omitzero"`
+}
+
+type jsonLink struct {
+	Path   string `json:"path"`
+	To     string `json:"to"`
+	Action string `json:"action"`           // as ações de plan.Link
+	Backup string `json:"backup,omitempty"` // em "backup": o nome novo do que está no lugar
+	Items  *int   `json:"items,omitempty"`  // em "replace" de uma pasta: quantos itens dela serão apagados
 }
 
 type jsonFolder struct {
@@ -205,6 +214,12 @@ func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[s
 		fmt.Fprintf(a.out, "Pastas de folders (%d):\n", len(folders))
 		for _, f := range folders {
 			fmt.Fprintf(a.out, "  %s %s %s\n", map[string]string{"create": "+", "chmod": "~", "same": "="}[f.Action], f.Mode, esc(f.Path))
+		}
+	}
+	if len(p.Links) > 0 {
+		fmt.Fprintf(a.out, "Links (%d):\n", len(p.Links))
+		for _, l := range p.Links {
+			fmt.Fprintln(a.out, "  "+esc(linkShown(l)))
 		}
 	}
 	if !hk.Empty() {
@@ -391,6 +406,13 @@ func printSummary(w io.Writer, s trust.Summary) {
 				continue
 			}
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
+		}
+		for _, l := range slices.Sorted(maps.Keys(t.Links)) {
+			how := ""
+			if t.Links[l].IfExists != "" {
+				how = " (if_exists: " + t.Links[l].IfExists + ")"
+			}
+			fmt.Fprintf(w, "  symlinks: %s \u2192 %s%s\n", esc(l), esc(t.Links[l].To), how)
 		}
 		for _, p := range t.Pull {
 			fmt.Fprintf(w, "  pull %s: %s \u2192 %s\n", esc(p.Name), esc(p.From), esc(p.To))

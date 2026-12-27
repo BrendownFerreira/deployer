@@ -4,6 +4,8 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -70,6 +72,15 @@ type Runner interface {
 	Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (exit int, err error)
 }
 
+// Linker é do destino que sabe criar links simbólicos.
+type Linker interface {
+	// Link faz p ser um link para to, no lugar do link que houver ali; fs.ErrExist se p for outra coisa.
+	Link(ctx context.Context, to, p string) error
+	Readlink(ctx context.Context, p string) (string, error)
+	// Rename nunca substitui: fs.ErrExist se to já existe.
+	Rename(ctx context.Context, from, to string) error
+}
+
 var (
 	ErrUnsupported = errors.New("unsupported")
 	ErrChanged     = errors.New("o conteúdo mudou")
@@ -84,6 +95,13 @@ func IsTemp(p string) bool {
 		return false
 	}
 	return strings.Trim(rest[i+1:], "0123456789abcdef") == ""
+}
+
+// TempName é um nome novo de temporário para p, na mesma pasta.
+func TempName(p string) string {
+	var rnd [8]byte
+	rand.Read(rnd[:]) // nunca devolve erro
+	return p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
 }
 
 // Join une elementos de caminho de transporte (sempre "/"). Um "//" inicial (e não "///") fica:

@@ -29,6 +29,7 @@ const (
 	opDelete = "delete"
 	opRmdir  = "rmdir"
 	opSkip   = "skip"
+	opLink   = "symlink"
 )
 
 type Failure struct{ Path, Op, Err string }
@@ -71,7 +72,7 @@ type runner struct {
 	chmodWarned bool
 }
 
-// Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Delete → RemoveDir.
+// Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Links → Delete → RemoveDir.
 // Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
 func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
 	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}}
@@ -195,6 +196,8 @@ func (r *runner) run(ctx context.Context) {
 		}
 	}
 
+	r.links(ctx) // antes de apagar: a pasta antiga só sai depois de o link apontar para a nova
+
 	postpone, postponed := r.postponer(), 0
 	for _, l := range []struct {
 		op    string
@@ -221,7 +224,7 @@ func (r *runner) postponer() func(string) bool {
 	defer r.mu.Unlock()
 	failed, above := map[string]bool{}, map[string]bool{} // above: as pastas acima do que falhou
 	for _, f := range r.res.Failed {
-		if f.Op != opMkdir && f.Op != opUpload && f.Op != opSkip {
+		if f.Op != opMkdir && f.Op != opUpload && f.Op != opSkip && f.Op != opLink {
 			continue
 		}
 		failed[f.Path] = true
@@ -240,6 +243,60 @@ func (r *runner) postponer() func(string) bool {
 		}
 		return true
 	}
+}
+
+// links só troca um link com todo o envio feito: ele costuma pôr no ar a pasta que acabou de subir.
+func (r *runner) links(ctx context.Context) {
+	failed := len(r.res.Failed) > 0
+	for _, l := range r.Plan.Links {
+		if !l.Todo() || r.cancelled(ctx, l.Path, opLink) {
+			continue
+		}
+		if failed {
+			r.fail(l.Path, opSkip, errors.New("link não criado, porque houve falha no envio"))
+			continue
+		}
+		r.progress(opLink, l.Path)
+		if err := r.link(ctx, l); err != nil {
+			r.fail(l.Path, opLink, err)
+		}
+	}
+}
+
+func (r *runner) link(ctx context.Context, l plan.Link) error {
+	lk, ok := r.T.(transport.Linker)
+	if !ok {
+		return transport.ErrUnsupported
+	}
+	p, aside := r.remote(l.Path), r.remote(l.Aside)
+	if l.Aside != "" {
+		if err := lk.Rename(ctx, p, aside); err != nil {
+			return err
+		}
+	}
+	if err := lk.Link(ctx, l.To, p); err != nil {
+		if l.Aside != "" { // também com Ctrl-C: o caminho não pode ficar sem nada
+			if rerr := lk.Rename(context.WithoutCancel(ctx), aside, p); rerr != nil {
+				return fmt.Errorf("%w; o que estava no lugar ficou em %s: %v", err, l.Aside, rerr)
+			}
+		}
+		return err
+	}
+	if _, err := r.T.Follow(ctx, p); err != nil {
+		r.warn("o link %s aponta para %s, que não existe no destino", l.Path, l.To)
+	}
+	if l.Action != plan.LinkReplace {
+		return nil
+	}
+	for _, i := range append(slices.Clone(l.Items), "") { // só o que o plano mostrou; o que surgiu depois segura a pasta
+		if err := r.T.Remove(ctx, transport.Join(aside, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("o link foi criado, mas não deu para apagar tudo o que estava no lugar; o resto ficou em %s: %w", l.Aside, err)
+		}
+		gone := transport.Join(l.Path, i)
+		r.gone[gone] = true
+		r.res.Deleted = append(r.res.Deleted, gone)
+	}
+	return nil
 }
 
 // remove apaga um item. Se a raiz não existe, nada é apagado; falha de RemoveDir é aviso, não falha.

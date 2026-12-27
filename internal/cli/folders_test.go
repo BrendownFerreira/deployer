@@ -29,6 +29,9 @@ func TestUnknownSecretOfOtherProjectStopsPush(t *testing.T) {
 		"send_as na mesma pasta": {func(p map[string]obj) {
 			p["a"]["path"], p["a"]["send_as"] = "../b", obj{"seg/${DEP_T_FALTA}.env": ".env"}
 		}, 2},
+		"começa pela variável": {func(p map[string]obj) {
+			p["a"]["path"], p["a"]["send_as"] = "../b", obj{"${DEP_T_FALTA}.env": ".env"}
+		}, 2},
 		"noutra pasta": {func(p map[string]obj) { p["a"]["send_as"] = obj{"seg/${DEP_T_FALTA}.env": ".env"} }, 0},
 	} {
 		x := multiFx(t, func(p map[string]obj, _ map[string]any) { c.edit(p) })
@@ -36,6 +39,20 @@ func TestUnknownSecretOfOtherProjectStopsPush(t *testing.T) {
 		code, _, errs := runHk(t, x.env, "push", "b", "--yes", "-c", x.cfg)
 		if code != c.want || c.want == 2 && (x.has("") || !strings.Contains(errs, "DEP_T_FALTA") || !strings.Contains(errs, `projeto "a"`)) {
 			t.Errorf("%s: %d %s", name, code, errs)
+		}
+	}
+}
+
+// key parte da pasta do comando, e key_file, da pasta do deployer.json: a busca pelo segredo segue a mesma regra.
+func TestUnknownKeyOfOtherProjectStopsPush(t *testing.T) {
+	for field, want := range map[string]int{"key": 2, "key_file": 0} {
+		x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+			o := obj{"type": "sftp", "host": "o", "user": "u", "path": "/o", field: "seg/${DEP_T_FALTA}"}
+			targets["o"], p["a"]["targets"] = o, []string{"o"}
+		})
+		t.Chdir(filepath.Join(x.root, "b"))
+		if code, _, errs := runHk(t, x.env, "push", "b", "--yes", "-c", x.cfg); code != want {
+			t.Errorf("%s: %d %s", field, code, errs)
 		}
 	}
 }

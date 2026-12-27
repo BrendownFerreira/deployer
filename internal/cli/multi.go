@@ -304,6 +304,12 @@ func checkDestinations(cfg *config.Config, cfgPath string, trusted bool) error {
 					return fmt.Errorf("%w: o send_as de %s grava %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
 				}
 			}
+			for _, l := range slices.Sorted(maps.Keys(out.j.Config.Symlinks)) { // trocar a pasta por um link levaria o outro projeto junto
+				_, over := below(l, rel, out.fold)
+				if _, ok := below(rel, l, out.fold); ok || over {
+					return fmt.Errorf("%w: o symlinks de %s cria %q no destino de %s, ou no caminho dele", config.ErrConfig, name(out), l, name(in))
+				}
+			}
 			for _, f := range slices.Sorted(maps.Keys(out.j.Config.Folders)) {
 				if sub, ok := below(rel, f, out.fold); ok && sub != "" { // a própria pasta do outro projeto pode ser criada
 					return fmt.Errorf("%w: o folders de %s cria %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))

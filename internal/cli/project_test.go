@@ -9,7 +9,7 @@ import (
 func projectSetup(t *testing.T) fx {
 	return setup(t, func(cfg, tg map[string]any) {
 		cfg["projects"] = obj{
-			"site": obj{"targets": []string{"local"}, "to": "site", "send_as": obj{".env.prod": ".env"}, "hooks": obj{"local": obj{"before": []string{"echo oi"}}}},
+			"site": obj{"targets": []string{"local"}, "to": "site", "send_as": obj{".env.prod": ".env"}, "symlinks": obj{"web": obj{"to": "public", "if_exists": "replace"}}, "hooks": obj{"local": obj{"before": []string{"echo oi"}}}},
 			"api":  obj{"targets": []string{"vps"}, "path": "../api"},
 		}
 		cfg["targets"].(map[string]any)["vps"] = obj{"type": "sftp", "host": "${DEP_T_NAO_EXISTE}", "user": "u", "path": "/p"}
@@ -46,7 +46,7 @@ func TestValidateProjectRules(t *testing.T) {
 func TestTrustProjects(t *testing.T) {
 	f := projectSetup(t)
 	code, out, errs := run(t, false, "trust", "-c", f.cfg)
-	for _, s := range []string{"projeto site", "projeto api", "echo oi", "send_as: .env.prod → .env", "${DEP_T_NAO_EXISTE} em host"} {
+	for _, s := range []string{"projeto site", "projeto api", "echo oi", "send_as: .env.prod → .env", "symlinks: web → public (if_exists: replace)", "${DEP_T_NAO_EXISTE} em host"} {
 		if code != 0 || !strings.Contains(out, s) {
 			t.Errorf("código %d, falta %q: %s %s", code, s, out, errs)
 		}

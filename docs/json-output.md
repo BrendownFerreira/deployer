@@ -72,11 +72,12 @@ Paths are relative to `source`, use `/` on every platform, and are listed in a s
 | `untracked_overwritten` | string[] | Files already on the destination that `deployer` never uploaded, and that an upload will overwrite |
 | `files` | object[] | `{ "path": ".env", "action": "upload" }` for each `files` entry of the target, or `send_as` entry of the project; `action` is `upload` or `same`. Only the destination path, never the local origin or the content |
 | `folders` | object[] | Only with `projects`. `{ "path": "storage/app", "mode": "2775", "action": "create" }` for each `folders` entry; `action` is `create`, `chmod` or `same`. What changes is also in `mkdir` and `chmod` |
+| `symlinks` | object[] | Only with `projects`. `{ "path": "public_html", "to": "public", "action": "create" }` for each link. `action` is `create`, `update` (it points somewhere else), `same`, `keep` (something else is there and stays), `backup` (what is there is renamed to the name in `backup`) or `replace` (what is there is **deleted**; for a folder, `items` is how many entries are inside) |
 | `hooks` | object | The target's commands as written (`${VAR}` unexpanded): `{ "local": { "before": [], "after": [] }, "remote": { "before": [], "after": [] } }`. `plan` and `push --dry-run` list them without running anything. With `push --no-hooks` all four lists are empty |
 
-All lists are always present (`[]` when empty, never `null`). A plan with no `mkdir`, `upload`, `chmod`, `delete` or `remove_dir` has nothing to apply, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given: then `push` still asks and runs them. Otherwise it ends right there with exit 0. `foreign` and `first_deploy` are informational.
+All lists are always present (`[]` when empty, never `null`). A plan with no `mkdir`, `upload`, `chmod`, `delete` or `remove_dir`, and with every link in `same` or `keep`, has nothing to apply, unless the target has remote hooks or `hooks.local.after` and `--no-hooks` is not given: then `push` still asks and runs them. Otherwise it ends right there with exit 0. `foreign` and `first_deploy` are informational.
 
-Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before a push: those change or remove something that already exists. Also show every command in `hooks` and the `files` entries whose action is `upload`.
+Show the user `delete`, `remove_dir`, `drift`, `untracked_overwritten` and the `symlinks` in `update`, `backup` or `replace` before a push: those change or remove something that already exists. Also show every command in `hooks` and the `files` entries whose action is `upload`.
 
 ### `result`
 
@@ -85,7 +86,7 @@ Show the user `delete`, `remove_dir`, `drift` and `untracked_overwritten` before
 | `uploaded` | string[] | Files uploaded |
 | `deleted` | string[] | Files deleted, and folders removed. When an upload fails, items of `plan.delete` and `plan.remove_dir` can be postponed: they are neither here nor in `failed`, and `warnings` says how many |
 | `chmodded` | string[] | Entries whose mode was changed by a `chmod` action |
-| `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `skip` (`skip`: not tried, because its folder could not be created) |
+| `failed` | object[] | `{ "path": "...", "op": "upload", "error": "..." }`. `op` is one of `mkdir`, `upload`, `chmod`, `delete`, `rmdir`, `symlink`, `skip` (`skip`: not tried, because its folder could not be created or, for a link, because an upload failed) |
 | `hooks` | object[] | The hook commands that ran, in order: `{ "where": "remote", "phase": "after", "command": "sudo -n systemctl restart app", "exit_code": 0, "output": "..." }`. `where` is `local` or `remote`; `phase` is `before` or `after`. `exit_code` is `null` for a command interrupted by Ctrl-C or that could not be started. `output` holds the last 64 KiB, without color codes and with secrets replaced by `***` |
 
 All lists are always present (`hooks` is `[]` when no hook ran, for example with `--no-hooks`). `failed` empty means every planned operation worked. A hook that exits non-zero makes the push exit 1 with `error` set (it names the phase, the command and the exit code); the failing command is the last item of `hooks`.

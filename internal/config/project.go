@@ -89,10 +89,14 @@ func (c *Config) LostPrivate() error {
 		for _, n := range slices.Sorted(maps.Keys(s.Targets)) {
 			for _, l := range s.Targets[n].lost {
 				dir, _, _ := strings.Cut(l.raw, "${")
-				dir = dir[:strings.LastIndexAny(dir, `/\`)+1] // a parte do caminho que se conhece
-				if l.field == "send_as" {
+				// a parte do caminho que se conhece. Se ele começa pela variável, vale como relativo
+				dir = dir[:strings.LastIndexAny(dir, `/\`)+1] + "."
+				switch l.field { // cada campo parte da mesma pasta que em Private
+				case "send_as":
 					dir = s.FromProject(dir)
-				} else {
+				case "key":
+					dir, _ = filepath.Abs(paths.ExpandHome(dir, home))
+				default:
 					dir = s.Resolve(paths.ExpandHome(dir, home))
 				}
 				_, in := paths.Under(c.Source, dir)
@@ -204,6 +208,9 @@ type Folder struct {
 	Keep bool
 }
 
+// Link é um link de symlinks: To parte da pasta dele. IfExists vazio: uma pasta ou arquivo no lugar é erro.
+type Link struct{ To, IfExists string }
+
 // value lê um valor de send_as, folders ou symlinks: texto, ou objeto com o texto em key.
 func value(b json.RawMessage, key string) (text, ifExists string, err error) {
 	if json.Unmarshal(b, &text) == nil {
@@ -220,6 +227,11 @@ func (p *projectFields) apply(c *Config) {
 	for k, b := range p.Folders {
 		mode, ifExists, _ := value(b, "mode")
 		c.Folders[k] = Folder{mode, ifExists == "keep"}
+	}
+	c.Symlinks = map[string]Link{}
+	for k, b := range p.Symlinks {
+		to, ifExists, _ := value(b, "to")
+		c.Symlinks[k] = Link{to, ifExists}
 	}
 	for _, b := range p.SendAs {
 		to, ifExists, _ := value(b, "to")
@@ -276,9 +288,17 @@ func (p *projectFields) check() (map[string]string, error) {
 		if strings.Contains(to, "${") {
 			return nil, errors.New("symlinks: não aceita ${VAR}")
 		}
+		if !path.IsAbs(to) && strings.HasPrefix(path.Join(path.Dir(k), to)+"/", k+"/") {
+			return nil, fmt.Errorf("symlinks: %q aponta para ele mesmo ou para dentro dele", k)
+		}
+		for _, o := range slices.Concat(slices.Sorted(maps.Keys(files)), slices.Sorted(maps.Keys(p.Folders)), slices.Sorted(maps.Keys(p.Symlinks))) {
+			if strings.HasPrefix(o+"/", k+"/") && (o != k || files[o] != "" || p.Folders[o] != nil) {
+				return nil, fmt.Errorf("symlinks: %q é um link, e %q ficaria no lugar dele ou dentro dele", k, o)
+			}
+		}
 	}
 	for to := range files { // nada cabe dentro de um arquivo
-		for _, o := range slices.Concat(slices.Sorted(maps.Keys(files)), slices.Sorted(maps.Keys(p.Folders))) {
+		for _, o := range slices.Concat(slices.Sorted(maps.Keys(files)), slices.Sorted(maps.Keys(p.Folders)), slices.Sorted(maps.Keys(p.Symlinks))) {
 			if strings.HasPrefix(o+"/", to+"/") && (o != to || p.Folders[o] != nil) {
 				return nil, fmt.Errorf("send_as grava o arquivo %q, e %q precisa que ele seja uma pasta", to, o)
 			}
@@ -319,9 +339,6 @@ func (p *projectFields) supports(typ string, rootOwner bool) error {
 func (p *projectFields) notApplied(rootOwner bool) (out []string) {
 	if len(p.Permissions.Owner) > 0 || rootOwner {
 		out = append(out, "permissions.owner")
-	}
-	if len(p.Symlinks) > 0 {
-		out = append(out, "symlinks")
 	}
 	return out
 }
