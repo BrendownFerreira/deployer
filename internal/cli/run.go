@@ -324,7 +324,7 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			err = errLockLost
 		}
 	}()
-	cfg, err := config.Load(o.config)
+	cfg, err := config.LoadSingle(o.config)
 	if err != nil {
 		return err
 	}
@@ -767,7 +767,7 @@ func (g stateGuard) filter(p *plan.Plan) {
 
 // filesSource confere que a origem de files para dest existe e é um arquivo comum.
 func filesSource(cfg *config.Config, tg *config.Target, dest string) (os.FileInfo, error) {
-	st, err := os.Stat(cfg.Resolve(tg.Files[dest]))
+	st, err := os.Stat(cfg.FromProject(tg.Files[dest]))
 	if err != nil || !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: arquivo de files para %q: não encontrado ou não é arquivo", config.ErrConfig, dest)
 	}
@@ -786,7 +786,7 @@ func addFiles(cfg *config.Config, tg *config.Target, r *perm.Resolver, sc *scan.
 		have[e.Path] = true
 	}
 	for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
-		src := cfg.Resolve(tg.Files[dest])
+		src := cfg.FromProject(tg.Files[dest])
 		st, err := filesSource(cfg, tg, dest)
 		if err != nil {
 			return nil, nil, err

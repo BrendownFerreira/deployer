@@ -334,3 +334,63 @@ func TestAssessPullRawPath(t *testing.T) {
 		t.Error("valor vazou")
 	}
 }
+
+func TestAssessProjects(t *testing.T) {
+	tg := `"targets":{"s":{"type":"sftp","host":"h","user":"u","path":"/srv/"}}}`
+	for name, c := range map[string]struct {
+		body string
+		sens int // projetos no resumo
+	}{
+		"simples":  {`{"projects":{"a":{"targets":["s"]}},` + tg, 0},
+		"dentro":   {`{"projects":{"a":{"path":"sub","targets":["s"]}},` + tg, 0},
+		"fora":     {`{"projects":{"a":{"path":"..","targets":["s"]},"b":{"targets":["s"]}},` + tg, 1},
+		"hooks":    {`{"projects":{"a":{"targets":["s"],"hooks":{"local":{"before":["echo x"]}}}},` + tg, 1},
+		"send_as":  {`{"projects":{"a":{"targets":["s"],"send_as":{"x":"y"}}},` + tg, 1},
+		"env_file": {`{"projects":{"a":{"targets":["s"],"env_file":"falta"}},` + tg, 1},
+	} {
+		cfg, data := load(t, "sub", c.body)
+		s, err := Assess(cfg, data)
+		if err != nil || len(s.Projects) != c.sens || s.Sensitive != (c.sens > 0) {
+			t.Errorf("%s: %+v, %v", name, s, err)
+		}
+	}
+}
+
+// O destino aparece com o "to" e sem expandir a variável.
+func TestAssessProjectShowsRaw(t *testing.T) {
+	t.Setenv("DEP_T_P", "/segredo-xyz")
+	cfg, data := load(t, "", `{"projects":{"a":{"to":"x","targets":["s"]}},"targets":{"s":{"type":"sftp","host":"h","user":"u","path":"${DEP_T_P}/"}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || len(s.Projects) != 1 || s.Projects[0].Project != "a" || !strings.Contains(s.Projects[0].Targets[0].Server, `path "${DEP_T_P}/x"`) {
+		t.Fatalf("%+v, %v", s, err)
+	}
+}
+
+// Mudar o env_file de qualquer projeto muda o que o config faz: o hash muda.
+func TestProjectsHash(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "deployer.json")
+	put := func(n, s string) {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := `{"env_file":"r","projects":{"a":{"env_file":"e1","targets":["s"]},"b":{"env_file":"e2","targets":["s"]}},"targets":{"s":{"type":"sftp","host":"h","user":"u","path":"/p"}}}`
+	put("deployer.json", body)
+	hash := func() string {
+		cfg, err := config.Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ConfigHash(cfg, []byte(body))
+	}
+	seen := map[string]string{hash(): "nada"}
+	for _, n := range []string{"r", "e1", "e2"} {
+		put(n, "A=1\n")
+		h := hash()
+		if was, dup := seen[h]; dup {
+			t.Errorf("%s: mesmo hash de %s", n, was)
+		}
+		seen[h] = n
+	}
+}

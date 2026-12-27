@@ -33,7 +33,7 @@ func (e leakError) Error() string { return strings.Join(e.lines, "\n") }
 func (e leakError) Unwrap() error { return config.ErrConfig }
 
 func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
-	cfg, err := config.Load(o.config)
+	cfg, err := config.LoadSingle(o.config)
 	if err != nil {
 		return err
 	}

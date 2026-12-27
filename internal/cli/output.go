@@ -326,6 +326,14 @@ func printHooks(w io.Writer, prefix string, hooks config.Hooks) {
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
+	printSummary(w, s)
+	for _, p := range s.Projects {
+		fmt.Fprintf(w, "\nprojeto %s:\n", esc(p.Project))
+		printSummary(w, p)
+	}
+}
+
+func printSummary(w io.Writer, s trust.Summary) {
 	if s.EnvFile != "" {
 		fmt.Fprintf(w, "env_file: %s (dá valor às variáveis abaixo; confira também esse arquivo)\n", esc(s.EnvFile))
 	}
@@ -345,6 +353,10 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		}
 		printHooks(w, "", t.Hooks)
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
+			if s.Project != "" {
+				fmt.Fprintf(w, "  send_as: %s \u2192 %s\n", esc(t.Files[d]), esc(d))
+				continue
+			}
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
 		}
 		for _, p := range t.Pull {
@@ -356,7 +368,11 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		}
 	}
 	if s.SourceOutside != "" {
-		fmt.Fprintf(w, "source fora da pasta do config: %s\n", esc(s.SourceOutside))
+		what := "source"
+		if s.Project != "" {
+			what = "origem"
+		}
+		fmt.Fprintf(w, "%s fora da pasta do config: %s\n", what, esc(s.SourceOutside))
 	}
 	for _, v := range s.Vars {
 		fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))

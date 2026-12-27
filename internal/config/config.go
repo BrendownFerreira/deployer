@@ -229,12 +229,18 @@ func (h Hooks) Empty() bool {
 }
 
 type Config struct {
-	EnvFile     string `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
-	EnvName     string `json:"-"`        // como está no config, para mensagens
-	EnvData     []byte `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
-	Dir         string `json:"-"`
-	SourceVar   bool   `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
-	Source      string `json:"source"`
+	EnvFile     string   `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
+	EnvName     string   `json:"-"`        // como está no config, para mensagens
+	EnvData     []byte   `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
+	Dir         string   `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
+	Base        string   `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
+	Project     string   `json:"-"`        // o projeto deste envio; "" sem projects
+	Projects    []string `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
+	jobs        []Job
+	siblings    []*Config // o config e todos os envios dele, para Private
+	to          string    // subpasta do projeto no path do alvo
+	SourceVar   bool      `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
+	Source      string    `json:"source"`
 	Exclude     []string
 	Permissions *Permissions
 	Targets     map[string]*Target
@@ -339,14 +345,31 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	c.Base = c.Dir
 	env, err := c.loadEnv()
 	if err != nil {
 		return nil, fmt.Errorf("%w: env_file: %v", ErrConfig, err)
 	}
+	if err := c.loadProjects(data, env); err != nil {
+		if errors.Is(err, ErrConfig) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	if len(c.Projects) == 0 {
+		if err := c.finish(env); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// finish expande as variáveis e confere o que o schema não cobre, em source e em cada alvo.
+func (c *Config) finish(env envVars) (err error) {
 	srcVar := strings.Contains(c.Source, "${")
 	c.SourceVar = srcVar
 	if c.Source, _, err = expand(c.Source, env.lookup); err != nil {
-		return nil, fmt.Errorf("%w: source: %v", ErrConfig, env.explain(err))
+		return fmt.Errorf("%w: source: %v", ErrConfig, env.explain(err))
 	}
 	switch {
 	case c.Source == "":
@@ -357,7 +380,7 @@ func Load(path string) (*Config, error) {
 	for name, t := range c.Targets {
 		t.Name, t.env = name, env
 		if err := t.checkSecrets(); err != nil {
-			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
 		pathVar := strings.Contains(t.Path, "${")
 		t.ExcludeVar = make([]bool, len(t.Exclude))
@@ -365,7 +388,7 @@ func Load(path string) (*Config, error) {
 			t.ExcludeVar[i] = strings.Contains(e, "${")
 		}
 		if err := expandTarget(t, env); err != nil {
-			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
 		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {
 			if *e != nil {
@@ -373,13 +396,14 @@ func Load(path string) (*Config, error) {
 			}
 		}
 		if err := c.checkPull(t); err != nil {
-			return nil, err
+			return err
 		}
+		c.joinTo(t)
 		applyDefaults(t)
 		c.resolveSecrets(t)
 		for k := range t.Files {
 			if !validDest(k) {
-				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
+				return fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
 			}
 		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
@@ -391,13 +415,13 @@ func Load(path string) (*Config, error) {
 					err = fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
 				if t.err == nil {
-					return nil, err
+					return err
 				}
 				t.connErr, t.overlapErr = err, err // o push segue mostrando a variável ausente; o pull e o validate param aqui
 			}
 		}
 	}
-	return c, nil
+	return nil
 }
 
 func unknownKey(e *jsonschema.ValidationError) bool {
@@ -522,9 +546,14 @@ func overlaps(a, b string) bool {
 	return a == b || under(a, b) || under(b, a)
 }
 
-// Resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// Resolve torna p absoluto a partir da pasta do deployer.json. "" e caminhos já absolutos ficam como estão;
 // um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
-func (c *Config) Resolve(p string) string {
+func (c *Config) Resolve(p string) string { return resolveIn(c.Base, p) }
+
+// FromProject é o Resolve a partir da pasta do projeto: a origem de files e de send_as.
+func (c *Config) FromProject(p string) string { return resolveIn(c.Dir, p) }
+
+func resolveIn(dir, p string) string {
 	switch {
 	case p == "" || filepath.IsAbs(p):
 		return p
@@ -534,7 +563,7 @@ func (c *Config) Resolve(p string) string {
 		}
 		return p
 	}
-	return filepath.Join(c.Dir, p)
+	return filepath.Join(dir, p)
 }
 
 func applyDefaults(t *Target) {

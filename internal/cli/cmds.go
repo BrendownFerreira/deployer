@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -71,52 +70,69 @@ func (a *app) cmdValidate(ctx context.Context, args []string) int {
 	rep := newReport("validate", "")
 	a.skillHint(rep, g.json)
 	cfg, err := config.Load(g.config)
-	var names []string
+	var what string
 	if err == nil {
-		for n := range cfg.Targets {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		if o.tname != "" {
-			_, err = cfg.Target(o.tname)
-		}
-		bad := cfg.TargetErrors() // regras de alvo com ${VAR} ausente não compilam; só o --target cobra
-		// o schema não pega glob inválido, defaults relativos nem regra negada: o plan pegaria
-		for _, n := range names {
-			if err != nil {
-				break
-			}
-			// o exclude das origens não tem variável: vale também para o alvo que ficou em bad
-			srcs := cfg.Targets[n].Pull
-			for _, s := range slices.Sorted(maps.Keys(srcs)) {
-				if err = pull.CheckTo(cfg, g.config, cfg.Targets[n], srcs[s]); err != nil {
-					break
-				}
-				if _, e := match.NewBare(srcs[s].Exclude); e != nil {
-					err = fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, n, s, e)
-					break
-				}
-			}
-			if err == nil {
-				err = cfg.Targets[n].OverlapErr()
-			}
-			if err != nil || bad[n] != nil {
-				continue
-			}
-			if _, _, err = compileRules(cfg, cfg.Targets[n], g.config, false); err != nil {
-				err = inTarget(n, err)
-				break
-			}
-		}
+		what, err = validateConfig(cfg, g.config, o.tname)
 	}
 	if err == nil && !g.json {
-		fmt.Fprintf(a.out, "%s é válido (%d alvo(s): %s)\n", esc(g.config), len(names), esc(strings.Join(names, ", ")))
+		fmt.Fprintf(a.out, "%s é válido (%s)\n", esc(g.config), esc(what))
 	}
 	var info *update.Info
 	if errors.Is(err, config.ErrUnknownKey) && a.env.Update != nil {
 		info = waitUpdate(a.env.Update.Start(ctx, buildinfo.Version))
 	}
 	return a.finishUpdate(rep, g, err, info)
+}
+
+// validateConfig confere o que o schema e o Load não pegam: glob inválido, defaults relativos, regra negada. target
+// cobra também as variáveis desse alvo. what resume o que há no arquivo.
+func validateConfig(cfg *config.Config, cfgPath, target string) (what string, err error) {
+	jobs := cfg.Jobs()
+	if target != "" {
+		if _, err = cfg.Target(target); err != nil && len(cfg.Projects) == 0 || cfg.Targets[target] == nil {
+			return "", err
+		}
+		for _, j := range jobs { // com projects, as variáveis dependem do projeto
+			if j.Target.Name == target {
+				if _, err = j.Config.Target(target); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	for _, j := range jobs {
+		if err = validateJob(j, cfgPath); err != nil {
+			return "", config.InProject(j.Config.Project, err)
+		}
+	}
+	if len(cfg.Projects) > 0 {
+		return fmt.Sprintf("%d projeto(s): %s", len(cfg.Projects), strings.Join(cfg.Projects, ", ")), nil
+	}
+	names := slices.Sorted(maps.Keys(cfg.Targets))
+	return fmt.Sprintf("%d alvo(s): %s", len(names), strings.Join(names, ", ")), nil
+}
+
+func validateJob(j config.Job, cfgPath string) error {
+	cfg, tg := j.Config, j.Target
+	// o exclude das origens não tem variável: vale também para o alvo com variável ausente
+	for _, s := range slices.Sorted(maps.Keys(tg.Pull)) {
+		if err := pull.CheckTo(cfg, cfgPath, tg, tg.Pull[s]); err != nil {
+			return err
+		}
+		if _, err := match.NewBare(tg.Pull[s].Exclude); err != nil {
+			return fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, tg.Name, s, err)
+		}
+	}
+	if err := tg.OverlapErr(); err != nil {
+		return err
+	}
+	if _, err := cfg.Target(tg.Name); err != nil {
+		return nil // regras com ${VAR} ausente não compilam; só o --target cobra
+	}
+	if _, _, err := compileRules(cfg, tg, cfgPath, false); err != nil {
+		return inTarget(tg.Name, err)
+	}
+	return nil
 }
 
 // inTarget põe o nome do alvo em err, que patternErr às vezes já traz.
@@ -127,23 +143,14 @@ func inTarget(name string, err error) error {
 	return fmt.Errorf("alvo %q: %w", name, err)
 }
 
-// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config, o env_file e os
-// arquivos de segredo de todos os alvos, quando moram dentro da origem.
+// pushExcludes é o exclude escrito (raiz e alvo) mais o arquivo de config e os de cfg.Private, quando moram
+// dentro da origem.
 func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []string {
 	pats := cfg.Excludes(tg)
 	add := func(rel string) { pats = append(pats, match.Literal(filepath.ToSlash(rel))) }
-	own := []string{cfg.EnvFile}
+	own := cfg.Private()
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		own = append(own, abs)
-	}
-	home, _ := os.UserHomeDir()
-	for _, t := range cfg.Targets {
-		own = append(own, t.PasswordFile, t.PassphraseFile)
-		if t.Key != "" { // Key traz também o key_file; relativa, parte da pasta do comando, como no login
-			if k, err := filepath.Abs(paths.ExpandHome(t.Key, home)); err == nil {
-				own = append(own, k)
-			}
-		}
 	}
 	for _, p := range own {
 		if rel, err := filepath.Rel(cfg.Source, p); p != "" && err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -151,9 +158,9 @@ func pushExcludes(cfg *config.Config, tg *config.Target, cfgPath string) []strin
 		}
 	}
 	// o env_file pode ter senha: vale também o nome real, se o config o escreve com outras maiúsculas ou por um link
-	if !paths.Remote(cfg.Dir, cfg.Source) {
+	if !paths.Remote(cfg.Base, cfg.Source) {
 		for _, p := range own {
-			if p == "" || paths.Remote(cfg.Dir, p) {
+			if p == "" || paths.Remote(cfg.Base, p) {
 				continue
 			}
 			if rel, ok := paths.Under(cfg.Source, p); ok && rel != "." && rel != "" {
@@ -175,8 +182,8 @@ func compileRules(cfg *config.Config, tg *config.Target, cfgPath string, trusted
 	}
 	if tg != nil && len(tg.Files) > 0 {
 		for _, dest := range slices.Sorted(maps.Keys(tg.Files)) {
-			if p := filepath.Join(cfg.Source, filepath.FromSlash(dest)); trusted || !paths.Remote(cfg.Dir, p) {
-				if st, err := os.Lstat(p); err == nil && !m.Excluded(dest, st.IsDir()) {
+			if p := filepath.Join(cfg.Source, filepath.FromSlash(dest)); trusted || !paths.Remote(cfg.Base, p) {
+				if st, err := os.Lstat(p); err == nil && cfg.Project == "" && !m.Excluded(dest, st.IsDir()) { // send_as vence a origem
 					return nil, nil, fmt.Errorf("%w: %q está em source e em files; exclua-o ou tire de files", config.ErrConfig, dest)
 				}
 			}
@@ -309,7 +316,7 @@ func (a *app) cmdExplain(args []string) int {
 }
 
 func (a *app) explain(g global, tname, arg string) error {
-	cfg, err := config.Load(g.config)
+	cfg, err := config.LoadSingle(g.config)
 	if err != nil {
 		return err
 	}
@@ -323,7 +330,7 @@ func (a *app) explain(g global, tname, arg string) error {
 	if err != nil {
 		return err
 	}
-	rel, isDir, err := relToSource(cfg.Dir, cfg.Source, cfg.SourceVar, arg)
+	rel, isDir, err := relToSource(cfg.Base, cfg.Source, cfg.SourceVar, arg)
 	if err != nil {
 		return err
 	}

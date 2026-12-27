@@ -302,7 +302,7 @@ A ideia central: transformar cada par projeto e alvo num **trabalho** com a form
 |---|---|
 | `schema/deployer.schema.json` | `projects`, `$defs/project`, `owner`, campos novos do alvo, regras por tipo e entre formatos |
 | `internal/config/config.go` | `Projects`; leitura das chaves do alvo novas; formato atual intacto |
-| `internal/config/project.go` (novo) | `extends`, ordem do arquivo e `Jobs(names, target) ([]Job, error)`, com `Job{Project string; Config *Config; Target *Target}` |
+| `internal/config/project.go` (novo) | `extends`, ordem do arquivo e `Jobs() []Job`, com `Job{Config, Target, Data}`: cada envio é escrito no formato atual (`Data`) e passa pela mesma carga e pela mesma avaliação de confiança |
 | `internal/config/envfile.go` | Duas camadas de `env_file` |
 | `internal/config/secret.go` (novo) | `Password()` e `Passphrase()` do alvo: texto, arquivo ou variável |
 | `internal/transport/sftp/auth.go`, `internal/transport/ftp/ftp.go` | Usam os dois métodos no lugar de `Getenv(...Env)` |
@@ -318,15 +318,15 @@ A ideia central: transformar cada par projeto e alvo num **trabalho** com a form
 
 ## 5. Etapas
 
-Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no Windows, docs, skill e changelog do que mudou.
+Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no Windows, docs, skill e changelog do que mudou. As docs de `projects` começam na etapa 4: até lá só `validate` e `trust` aceitam o formato, e os outros comandos o recusam.
 
 - [x] **1. Senha e chave.** Independe do resto. Testes: cada origem chega ao login SFTP e FTP; duas origens juntas dão saída 2; quebra de linha do fim; nenhum valor em saída, `--json`, erro de schema e resumo da confiança; `key` e `*_env` iguais a hoje.
-- [ ] **2. Ler o formato novo.** Schema, `extends`, variáveis, `Jobs`, `validate`, `trust`. Testes: o modelo deste plano é válido; todos os configs de teste atuais dão o mesmo resultado e o mesmo hash; ciclo, nome inexistente, `source` com `projects`, chave de projeto no alvo; o mesmo alvo com dois `env_file`; mudança em qualquer `env_file` pede confiança.
+- [x] **2. Ler o formato novo.** Schema, `extends`, variáveis, `Jobs`, `validate`, `trust`. Testes: o modelo deste plano é válido; todos os configs de teste atuais dão o mesmo resultado e o mesmo hash; ciclo, nome inexistente, `source` com `projects`, chave de projeto no alvo; o mesmo alvo com dois `env_file`; mudança em qualquer `env_file` pede confiança.
 - [ ] **3. Dividir o `exec`.** Só organização, sem mudar comportamento: a suíte atual passa sem editar testes.
 - [ ] **4. Vários projetos no `plan` e no `push`.** Testes: ordem do arquivo; seleção por nome e alvo; build que falha não envia nada; falha no segundo não começa o terceiro, e as travas saem; uma pergunta e uma conexão; destinos iguais e aninhados; `--mirror` de um não toca o outro; `--json`.
 - [ ] **5. `send_as` e `folders`.** Testes: arquivo excluído é enviado com o nome novo e só com ele; `keep`; pasta excluída criada com o modo; `--mirror` preserva os dois.
-- [ ] **6. `symlinks`.** Testes: repetir três vezes não muda nada; link errado é trocado; pasta real em cada `if_exists`; `backup` com `.old` ocupado; `--mirror` preserva; erro em FTP no `validate`.
-- [ ] **7. `owner`.** Testes: só o que difere entra no plano; nome desconhecido para antes de enviar; `2775` continua depois da troca; recusa do servidor aparece por item.
+- [ ] **6. `symlinks`.** Aparecem no resumo da confiança. Testes: repetir três vezes não muda nada; link errado é trocado; pasta real em cada `if_exists`; `backup` com `.old` ocupado; `--mirror` preserva; erro em FTP no `validate`.
+- [ ] **7. `owner`.** Aparece no resumo da confiança. Testes: só o que difere entra no plano; nome desconhecido para antes de enviar; `2775` continua depois da troca; recusa do servidor aparece por item.
 - [ ] **8. `pull` e `explain` por projeto.** Testes: destino na pasta do projeto; a regra "o que volta não pode ser enviado" confere todos os projetos.
 - [ ] **9. Instalador da skill.** Independe das etapas 2 a 8. Testes, com home e projeto temporários: detecção de cada agente; escolha por número, "todos" e Enter; duas instalações deixam um bloco; CRLF, BOM e resto do arquivo iguais; link; sem terminal não pergunta; `update` só onde já existe; aviso em cada pasta.
 - [ ] **10. `init`, exemplos e docs.** Tabela abaixo.

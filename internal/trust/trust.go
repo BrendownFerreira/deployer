@@ -54,11 +54,20 @@ type Summary struct {
 	SourceOutside string
 	Vars          []Var // da raiz: só source
 	Targets       []TargetSummary
+	Project       string    // com projects, o projeto deste resumo
+	Projects      []Summary // com projects, um por projeto e alvo que tem algo sensível
 }
 
 // ConfigHash é o hash que a confiança guarda: o do arquivo e, com env_file, também o do conteúdo dele, que escolhe
 // servidor e comandos. O NUL não existe num JSON válido, então os dois não se confundem.
 func ConfigHash(cfg *config.Config, data []byte) string {
+	if len(cfg.Projects) > 0 { // o da raiz e o de cada envio, sempre todos: nenhum passa pelo lugar de outro
+		data = slices.Concat(data, []byte("\x00"), cfg.EnvData)
+		for _, j := range cfg.Jobs() {
+			data = slices.Concat(data, []byte("\x00"), j.Config.EnvData)
+		}
+		return Hash(data)
+	}
 	if cfg.EnvFile != "" {
 		data = slices.Concat(data, []byte("\x00"), cfg.EnvData)
 	}
@@ -120,6 +129,25 @@ func pullFrom(local bool, root, p string) string {
 
 // Assess resume o que o config tem de sensível. Hooks vêm crus de cfg; Files e Vars, dos bytes.
 func Assess(cfg *config.Config, data []byte) (Summary, error) {
+	if len(cfg.Projects) == 0 {
+		return assess(cfg, data)
+	}
+	s := Summary{EnvFile: cfg.EnvName}
+	for _, j := range cfg.Jobs() {
+		p, err := assess(j.Config, j.Data)
+		if err != nil {
+			return Summary{}, err
+		}
+		if p.Sensitive {
+			p.Project = j.Config.Project
+			s.Projects = append(s.Projects, p)
+		}
+	}
+	s.Sensitive = s.EnvFile != "" || len(s.Projects) > 0
+	return s, nil
+}
+
+func assess(cfg *config.Config, data []byte) (Summary, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Summary{}, err
@@ -129,9 +157,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		return Summary{}, err
 	}
 	// Resolve antes de tudo: resolver um caminho UNC já conecta ao host, com ${VAR} expandida no nome
-	source, out := paths.Resolve(cfg.Dir, cfg.Source)
+	source, out := paths.Resolve(cfg.Base, cfg.Source)
 	if !out {
-		dir, derr := filepath.EvalSymlinks(cfg.Dir)
+		dir, derr := filepath.EvalSymlinks(cfg.Base)
 		src, err := filepath.EvalSymlinks(existing(source))
 		out = derr != nil || err != nil || outside(dir, src)
 	}
@@ -166,7 +194,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		}
 		if t.Type == "sftp" && t.Key != "" {
 			home, _ := os.UserHomeDir()
-			base, k := cfg.Dir, paths.ExpandHome(t.Key, home)
+			base, k := cfg.Base, paths.ExpandHome(t.Key, home)
 			if k != t.Key {
 				base = home // a própria home pode morar na rede: não é isso que o config escolheu
 			}
