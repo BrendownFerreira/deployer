@@ -322,7 +322,7 @@ Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no 
 
 - [x] **1. Senha e chave.** Independe do resto. Testes: cada origem chega ao login SFTP e FTP; duas origens juntas dão saída 2; quebra de linha do fim; nenhum valor em saída, `--json`, erro de schema e resumo da confiança; `key` e `*_env` iguais a hoje.
 - [x] **2. Ler o formato novo.** Schema, `extends`, variáveis, `Jobs`, `validate`, `trust`. Testes: o modelo deste plano é válido; todos os configs de teste atuais dão o mesmo resultado e o mesmo hash; ciclo, nome inexistente, `source` com `projects`, chave de projeto no alvo; o mesmo alvo com dois `env_file`; mudança em qualquer `env_file` pede confiança.
-- [ ] **3. Dividir o `exec`.** Só organização, sem mudar comportamento: a suíte atual passa sem editar testes.
+- [x] **3. Dividir o `exec`.** Só organização, sem mudar comportamento: a suíte atual passa sem editar testes.
 - [ ] **4. Vários projetos no `plan` e no `push`.** Testes: ordem do arquivo; seleção por nome e alvo; build que falha não envia nada; falha no segundo não começa o terceiro, e as travas saem; uma pergunta e uma conexão; destinos iguais e aninhados; `--mirror` de um não toca o outro; `--json`.
 - [ ] **5. `send_as` e `folders`.** Testes: arquivo excluído é enviado com o nome novo e só com ele; `keep`; pasta excluída criada com o modo; `--mirror` preserva os dois.
 - [ ] **6. `symlinks`.** Aparecem no resumo da confiança. Testes: repetir três vezes não muda nada; link errado é trocado; pasta real em cada `if_exists`; `backup` com `.old` ocupado; `--mirror` preserva; erro em FTP no `validate`.

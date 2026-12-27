@@ -308,22 +308,90 @@ func (a *app) runHooks(ctx context.Context, ex hooks.Exec, jsonMode bool, where,
 	return res, err
 }
 
-func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var lock *state.Lock
-	var lost atomic.Bool
-	lockLost := func() bool { // confere no destino: a renovação só nota a perda até um minuto depois
-		if !lost.Load() && lock != nil && !lock.Held(context.WithoutCancel(ctx)) {
-			lost.Store(true)
-		}
-		return lost.Load()
+// deploy é um envio: um projeto num alvo. Cada fase deixa aqui o que a seguinte usa.
+type deploy struct {
+	a        *app
+	o        opts
+	rep      *report
+	cfg      *config.Config
+	tg       *config.Target
+	hk       config.Hooks // o que o plano mostra e o push executa
+	useHooks bool
+
+	ctx    context.Context // cancelado quando a trava é perdida
+	cancel context.CancelFunc
+	lock   *state.Lock
+	lost   atomic.Bool
+
+	m       *match.Matcher
+	r       *perm.Resolver
+	entries []manifest.Entry
+	noFiles bool              // a origem não tem nenhum arquivo, fora os de files
+	fsrc    map[string]string // files: destino -> origem absoluta
+	fdirs   []string          // pastas de files que a origem não tem
+
+	t       transport.Transport
+	loc     state.Location
+	prev    *manifest.Manifest
+	remote  map[string]transport.Info
+	orphans []string // temporários de envios interrompidos: fora do plano, apagados em todo push
+	p       plan.Plan
+	todo    bool // há o que aplicar ou rodar
+	rex     hooks.Exec
+
+	hres []hooks.Result
+	res  *jsonResult
+}
+
+func (a *app) newDeploy(ctx context.Context, o opts, rep *report, cfg *config.Config, tg *config.Target) *deploy {
+	d := &deploy{a: a, o: o, rep: rep, cfg: cfg, tg: tg, hk: tg.Hooks, useHooks: o.cmd == "push" && !o.noHooks}
+	if o.noHooks {
+		d.hk = config.Hooks{}
 	}
-	defer func() {
-		if lost.Load() { // o resto dos erros é só consequência do cancelamento
-			err = errLockLost
+	d.ctx, d.cancel = context.WithCancel(ctx)
+	return d
+}
+
+func (d *deploy) warn(msgs ...string) { d.a.warn(d.rep, d.o.json, msgs...) }
+
+func (d *deploy) setResult(res *jsonResult) { d.res, d.rep.Result = res, res }
+
+func (d *deploy) runHooks(ex hooks.Exec, where, phase string, shown, run []string) error {
+	res, err := d.a.runHooks(d.ctx, ex, d.o.json, where, phase, shown, run)
+	d.hres = append(d.hres, res...)
+	return err
+}
+
+// lockLost confere no destino: a renovação só nota a perda até um minuto depois.
+func (d *deploy) lockLost() bool {
+	if !d.lost.Load() && d.lock != nil && !d.lock.Held(context.WithoutCancel(d.ctx)) {
+		d.lost.Store(true)
+	}
+	return d.lost.Load()
+}
+
+// end solta a trava, completa o relatório e devolve o erro final. A conexão ainda precisa estar aberta.
+func (d *deploy) end(err error) error {
+	defer d.cancel()
+	if d.lock != nil {
+		if rerr := d.lock.Release(); rerr != nil {
+			d.warn(fmt.Sprintf("a trava do alvo não foi apagada (%v); se o próximo push for recusado, tente de novo em 3 minutos", rerr))
 		}
-	}()
+		d.lock = nil
+	}
+	if len(d.hres) > 0 {
+		if d.res == nil {
+			d.setResult(newResult(apply.Result{}))
+		}
+		d.res.Hooks = d.hres
+	}
+	if d.lost.Load() { // o resto dos erros é só consequência do cancelamento
+		return errLockLost
+	}
+	return err
+}
+
+func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	cfg, err := config.LoadSingle(o.config)
 	if err != nil {
 		return err
@@ -337,48 +405,87 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	}
 	a.addSecrets(tg, tg.HookSecrets)
 	defer a.startStatus(o.json)()
-	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
-	m, r, err := compileRules(cfg, tg, o.config, true)
+	d := a.newDeploy(ctx, o, rep, cfg, tg)
+	defer func() {
+		if d.t != nil {
+			d.t.Close()
+		}
+	}()
+	defer func() { err = d.end(err) }()
+	if err := d.check(); err != nil {
+		return err
+	}
+	if err := d.before(); err != nil {
+		return err
+	}
+	if err := d.scan(); err != nil {
+		return err
+	}
+	a.status.stage("Conectando em " + tg.Name + "...")
+	t, err := a.env.Connect(d.ctx, tg, o.acceptNewHost)
 	if err != nil {
 		return err
 	}
-
-	useHooks := o.cmd == "push" && !o.noHooks
-	hk := tg.Hooks // o que o plano mostra e o push executa
-	if o.noHooks {
-		hk = config.Hooks{}
+	d.t = t
+	if err := d.plan(); err != nil || o.cmd == "plan" {
+		return err
 	}
-	var hres []hooks.Result
-	var res *jsonResult
-	defer func() {
-		if len(hres) > 0 {
-			if res == nil {
-				res = newResult(apply.Result{})
-				rep.Result = res
-			}
-			res.Hooks = hres
+	if d.todo {
+		if err := a.confirm(d.ctx, o); err != nil {
+			return err
 		}
-	}()
+	}
+	return d.apply()
+}
+
+// confirm pergunta antes de aplicar, a menos que --yes já tenha respondido.
+func (a *app) confirm(ctx context.Context, o opts) error {
+	if !o.yes {
+		if o.json { // com --json o plano não é mostrado, então não há o que confirmar
+			return errors.New("push --json precisa de --yes")
+		}
+		if !a.env.IsTTY() {
+			return errors.New("push precisa de --yes quando não há terminal")
+		}
+		fmt.Fprint(a.out, "Aplicar? [s/N] ")
+		if !yes(a.line(ctx)) {
+			return errors.New("cancelado")
+		}
+	}
+	return nil
+}
+
+// check confere as regras e a origem de files, sem conectar nem rodar nada.
+func (d *deploy) check() (err error) {
+	cfg, tg := d.cfg, d.tg
+	if d.m, d.r, err = compileRules(cfg, tg, d.o.config, true); err != nil {
+		return err
+	}
 	for dest := range tg.Files { // antes de qualquer hook: origem ausente não pode deixar o build rodar
 		if _, err := filesSource(cfg, tg, dest); err != nil {
 			return err
 		}
 	}
-	runHooks := func(ex hooks.Exec, where, phase string, shown, run []string) error {
-		res, err := a.runHooks(ctx, ex, o.json, where, phase, shown, run)
-		hres = append(hres, res...)
-		return err
+	return nil
+}
+
+// before roda hooks.local.before.
+func (d *deploy) before() error {
+	if d.o.cmd == "plan" && len(d.hk.Local.Before) > 0 {
+		d.warn("o plano não reflete o build: hooks.local.before só roda no push")
 	}
-	if o.cmd == "plan" && len(hk.Local.Before) > 0 {
-		warn("o plano não reflete o build: hooks.local.before só roda no push")
-	}
-	if useHooks {
-		if err := runHooks(hooks.Local(cfg.Dir), "local", "before", hk.Local.Before, tg.Run.Local.Before); err != nil {
+	if d.useHooks {
+		if err := d.runHooks(hooks.Local(d.cfg.Dir), "local", "before", d.hk.Local.Before, d.tg.Run.Local.Before); err != nil {
 			return err
 		}
-		a.addSecrets(tg, nil) // o hook pode ter acabado de gravar o arquivo da senha
+		d.a.addSecrets(d.tg, nil) // o hook pode ter acabado de gravar o arquivo da senha
 	}
+	return nil
+}
 
+// scan lê a origem, depois de local.before.
+func (d *deploy) scan() error {
+	a, cfg, tg, ctx := d.a, d.cfg, d.tg, d.ctx
 	// o Load compara só o texto, porque roda antes da confiança; aqui os links já podem ser seguidos
 	if tg.Type == "local" {
 		_, in := paths.Under(cfg.Source, tg.Path)
@@ -394,34 +501,33 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		cacheFile = filepath.Join(dir, "hash-cache", hex.EncodeToString(sum[:])[:16]+".json")
 	}
 	a.status.stage("Lendo os arquivos do projeto...")
-	sc, err := scan.Scan(ctx, cfg.Source, m, r, cacheFile)
+	sc, err := scan.Scan(ctx, cfg.Source, d.m, d.r, cacheFile)
 	if err != nil {
 		return err
 	}
-	warn(sc.Warnings...)
-	noFiles := !slices.ContainsFunc(sc.Entries, func(e manifest.Entry) bool { return e.Kind == manifest.File })
-	fsrc, fdirs, err := addFiles(cfg, tg, r, &sc)
-	if err != nil {
-		return err
-	}
+	d.warn(sc.Warnings...)
+	d.noFiles = !slices.ContainsFunc(sc.Entries, func(e manifest.Entry) bool { return e.Kind == manifest.File })
+	d.fsrc, d.fdirs, err = addFiles(cfg, tg, d.r, &sc)
+	d.entries = sc.Entries
+	return err
+}
 
-	a.status.stage("Conectando em " + tg.Name + "...")
-	t, err := a.env.Connect(ctx, tg, o.acceptNewHost)
-	if err != nil {
-		return err
+func (d *deploy) transportWarnings() {
+	if w, ok := d.t.(interface{ Warnings() []string }); ok {
+		d.warn(w.Warnings()...)
 	}
-	defer t.Close()
-	transportWarnings := func() {
-		if w, ok := t.(interface{ Warnings() []string }); ok {
-			warn(w.Warnings()...)
-		}
-	}
+}
+
+// plan pega a trava (no push), lê o destino por d.t, monta o plano e o mostra.
+func (d *deploy) plan() error {
+	a, o, tg, ctx, t := d.a, d.o, d.tg, d.ctx, d.t
 	loc, err := state.Locate(ctx, tg, t)
 	if err != nil {
 		return err
 	}
+	d.loc = loc
 	if loc.Warning != "" {
-		warn(loc.Warning)
+		d.warn(loc.Warning)
 	}
 	guard, undecided := newStateGuard(ctx, t, tg, loc)
 	if undecided {
@@ -429,10 +535,10 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		if o.cmd == "push" && o.mirror {
 			return fmt.Errorf("%w: --mirror recusado: %s", config.ErrConfig, msg)
 		}
-		warn(msg)
+		d.warn(msg)
 	}
 	if !t.Caps().MTime {
-		warn(noMTimeMsg)
+		d.warn(noMTimeMsg)
 	}
 
 	if o.cmd == "plan" {
@@ -442,36 +548,32 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		}
 		if li != nil {
 			if li.Abandoned(a.env.Now()) {
-				warn(fmt.Sprintf("lock abandonado (%s); o próximo push assume sozinho", lockedMsg(*li)))
+				d.warn(fmt.Sprintf("lock abandonado (%s); o próximo push assume sozinho", lockedMsg(*li)))
 			} else {
-				warn(lockedMsg(*li))
+				d.warn(lockedMsg(*li))
 			}
 		}
 	} else {
 		var stale *state.LockInfo
-		lock, stale, err = state.Acquire(ctx, loc, o.forceUnlock, func() { lost.Store(true); cancel() })
+		d.lock, stale, err = state.Acquire(ctx, loc, o.forceUnlock, func() { d.lost.Store(true); d.cancel() })
 		if err != nil {
 			return err
 		}
-		defer func() {
-			if rerr := lock.Release(); rerr != nil {
-				warn(fmt.Sprintf("a trava do alvo não foi apagada (%v); se o próximo push for recusado, tente de novo em 3 minutos", rerr))
-			}
-		}()
 		if stale != nil {
-			warn(fmt.Sprintf("assumindo lock anterior (%s)", lockedMsg(*stale)))
+			d.warn(fmt.Sprintf("assumindo lock anterior (%s)", lockedMsg(*stale)))
 		}
 	}
 
-	prev, prevWarn, err := state.Latest(ctx, loc)
+	var prevWarn string
+	d.prev, prevWarn, err = state.Latest(ctx, loc)
 	if err != nil {
 		return err
 	}
 	if prevWarn != "" {
-		warn(prevWarn)
+		d.warn(prevWarn)
 	}
 	a.status.stage("Lendo o destino...")
-	seen, prune := 0, guard.prune(m)
+	seen, prune := 0, guard.prune(d.m)
 	infos, err := t.List(ctx, tg.Path, func(rel string, dir bool) bool { // chamado para cada item: serve de contador
 		if prune(rel, dir) {
 			return true
@@ -484,15 +586,15 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 		return err
 	}
 	remote := make(map[string]transport.Info, len(infos))
-	var orphans []string // temporários de envios interrompidos: fora do plano, apagados em todo push
+	d.remote = remote
 	for _, i := range infos {
 		if !i.Dir && transport.IsTemp(i.Path) {
-			orphans = append(orphans, i.Path)
+			d.orphans = append(d.orphans, i.Path)
 			continue
 		}
 		remote[i.Path] = i
 	}
-	for dest := range fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
+	for dest := range d.fsrc { // a listagem não os traz (estão no exclude): sem isto todo push os reenvia
 		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dest)); {
 		case err == nil:
 			i.Path = dest
@@ -501,96 +603,88 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			return fmt.Errorf("stat de %s: %w", dest, err)
 		}
 	}
-	for _, d := range fdirs { // pasta que a origem não tem (em geral excluída): existente vale como está, sem mkdir nem chmod
-		switch i, err := t.Stat(ctx, transport.Join(tg.Path, d)); {
+	for _, dir := range d.fdirs { // pasta que a origem não tem (em geral excluída): existente vale como está, sem mkdir nem chmod
+		switch i, err := t.Stat(ctx, transport.Join(tg.Path, dir)); {
 		case err == nil && i.Dir:
-			i.Path = d
-			remote[d] = i
-			for k := range sc.Entries {
-				if sc.Entries[k].Path == d {
-					sc.Entries[k].Mode = ""
+			i.Path = dir
+			remote[dir] = i
+			for k := range d.entries {
+				if d.entries[k].Path == dir {
+					d.entries[k].Mode = ""
 				}
 			}
 		case err == nil: // um link levaria o arquivo, que costuma ser segredo, para fora da raiz do destino
-			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: files não grava através dela; aponte files para a pasta real", d)
+			return fmt.Errorf("a pasta %q no destino é um link ou não é uma pasta: files não grava através dela; aponte files para a pasta real", dir)
 		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("stat de %s: %w", d, err)
+			return fmt.Errorf("stat de %s: %w", dir, err)
 		}
 	}
-	if len(orphans) > 0 {
-		warn(fmt.Sprintf("temporários órfãos no destino: %d", len(orphans)))
+	if len(d.orphans) > 0 {
+		d.warn(fmt.Sprintf("temporários órfãos no destino: %d", len(d.orphans)))
 	}
-	removeOrphans := func() { // só com o lock; falha vira aviso
-		for _, o := range orphans {
-			if err := t.Remove(ctx, transport.Join(tg.Path, o)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				warn(fmt.Sprintf("temporário órfão não apagado: %s: %v", o, err))
-			}
-		}
-	}
-
 	var linked []string
-	for _, e := range sc.Entries { // o plano não grava através do link, e sozinho sairia com 0 deixando o destino velho
-		if e.Kind == manifest.Dir && remote[e.Path].Symlink {
-			warn(e.Path + ": é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)")
+	for _, e := range d.entries { // o plano não grava através do link, e sozinho sairia com 0 deixando o destino velho
+		if e.Kind == manifest.Dir && d.remote[e.Path].Symlink {
+			d.warn(e.Path + ": é um link no destino; nada abaixo dela será enviado (aponte o alvo para a pasta real, ou apague o link)")
 			linked = append(linked, e.Path)
 		}
 	}
-	p := plan.Build(plan.Input{Local: sc.Entries, Prev: prev, Remote: remote, Caps: t.Caps(), Mirror: o.mirror})
+	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror})
 	guard.filter(&p)
-	jp := toJSONPlan(p, fsrc)
-	jp.Hooks = newJSONHooks(hk)
-	rep.Plan = jp
+	d.p = p
+	jp := toJSONPlan(p, d.fsrc)
+	jp.Hooks = newJSONHooks(d.hk)
+	d.rep.Plan = jp
 	if !o.json {
 		shown := p // o link barrado não será sobrescrito, que é o que o título das divergências diz
 		shown.Drift = slices.DeleteFunc(slices.Clone(p.Drift), func(d string) bool { return slices.Contains(linked, d) })
-		a.printPlan(o.target, shown, slices.Sorted(maps.Keys(fsrc)), hk, o.verbose)
+		a.printPlan(o.target, shown, slices.Sorted(maps.Keys(d.fsrc)), d.hk, o.verbose)
 	}
-	if noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
+	if d.noFiles && len(p.Delete) > 0 && !o.allowEmpty { // em geral um build que falhou calado
 		msg := fmt.Sprintf("a origem não tem nenhum arquivo e o push apagaria %d no destino; se é isso mesmo, use push --allow-empty", len(p.Delete))
 		if o.cmd == "push" {
 			return errors.New(msg)
 		}
-		warn(msg)
+		d.warn(msg)
 	}
-	if o.cmd == "plan" || (p.Empty() && !(useHooks && needsRun(hk))) {
-		if o.cmd == "push" {
-			removeOrphans()
-			res = newResult(apply.Result{})
-			rep.Result = res
-		}
-		transportWarnings()
+	d.todo = o.cmd == "push" && (!p.Empty() || d.useHooks && needsRun(d.hk))
+	if !d.todo {
+		d.transportWarnings()
 		return nil
 	}
-
-	var rex hooks.Exec
-	if useHooks && len(hk.Remote.Before)+len(hk.Remote.After) > 0 {
+	if d.useHooks && len(d.hk.Remote.Before)+len(d.hk.Remote.After) > 0 {
 		rn, ok := t.(transport.Runner)
 		if !ok {
 			return errNoRunner
 		}
-		rex = hooks.Remote(rn, tg.Path)
+		d.rex = hooks.Remote(rn, tg.Path)
 	}
+	return nil
+}
 
-	if !o.yes {
-		if o.json { // com --json o plano não é mostrado, então não há o que confirmar
-			return errors.New("push --json precisa de --yes")
-		}
-		if !a.env.IsTTY() {
-			return errors.New("push precisa de --yes quando não há terminal")
-		}
-		fmt.Fprint(a.out, "Aplicar? [s/N] ")
-		if !yes(a.line(ctx)) {
-			return errors.New("cancelado")
+// removeOrphans só roda com o lock; falha vira aviso.
+func (d *deploy) removeOrphans() {
+	for _, o := range d.orphans {
+		if err := d.t.Remove(d.ctx, transport.Join(d.tg.Path, o)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			d.warn(fmt.Sprintf("temporário órfão não apagado: %s: %v", o, err))
 		}
 	}
+}
 
-	removeOrphans()
-	res = newResult(apply.Result{})
-	rep.Result = res
+// apply envia o que o plano mostrou, grava o estado e roda os hooks que faltam.
+func (d *deploy) apply() error {
+	if !d.todo {
+		d.removeOrphans()
+		d.setResult(newResult(apply.Result{}))
+		return nil
+	}
+	a, o, tg, ctx, t, p := d.a, d.o, d.tg, d.ctx, d.t, d.p
+	d.removeOrphans()
+	d.setResult(newResult(apply.Result{}))
 	var saveErr error
 	sctx := context.WithoutCancel(ctx)
 	writeLog := func(hooksOK bool) {
-		if lockLost() {
+		if d.lockLost() {
 			return
 		}
 		host, _ := os.Hostname()
@@ -605,78 +699,77 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 			Hooks    int    `json:"hooks"`
 			HooksOK  bool   `json:"hooks_ok"`
 			OK       bool   `json:"ok"`
-		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed), len(hres), hooksOK, len(res.Failed) == 0 && hooksOK}
-		if err := state.AppendLog(sctx, loc, line); err != nil {
+		}{a.env.Now().UTC().Format(time.RFC3339), host, o.target, len(d.res.Uploaded), len(d.res.Deleted), len(d.res.Chmodded), len(d.res.Failed), len(d.hres), hooksOK, len(d.res.Failed) == 0 && hooksOK}
+		if err := state.AppendLog(sctx, d.loc, line); err != nil {
 			saveErr = joinErr(saveErr, fmt.Errorf("deploys.log não gravado: %w", err))
 		}
 	}
-	if useHooks {
+	if d.useHooks {
 		// o hook remoto roda com "cd <path> || exit 1": no 1º deploy o path ainda não existe (o envio o criaria)
-		if rex != nil {
+		if d.rex != nil {
 			if err := t.Mkdir(ctx, tg.Path); err != nil {
 				writeLog(false)
 				return joinErr(fmt.Errorf("não consegui criar o path antes dos hooks remotos: %w", err), saveErr)
 			}
 		}
-		if err := runHooks(rex, "remote", "before", hk.Remote.Before, tg.Run.Remote.Before); err != nil {
+		if err := d.runHooks(d.rex, "remote", "before", d.hk.Remote.Before, tg.Run.Remote.Before); err != nil {
 			writeLog(false)
 			return joinErr(err, saveErr)
 		}
 	}
 	if !p.Empty() {
-		show, sent := a.applyStatus(p, sc.Entries)
+		show, sent := a.applyStatus(p, d.entries)
 		progress := func(op, p string) {
 			if o.verbose && !o.json {
 				fmt.Fprintf(a.err, "%s %s\n", op, esc(p))
 			}
 			show(op, p)
 		}
-		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: cfg.Source, Plan: p, Local: sc.Entries,
-			Prev: prev, Remote: remote, Files: fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress, Sent: sent})
-		warn(ares.Warnings...)
-		transportWarnings()
+		ares, man := apply.Run(ctx, apply.Params{T: t, Root: tg.Path, Src: d.cfg.Source, Plan: p, Local: d.entries,
+			Prev: d.prev, Remote: d.remote, Files: d.fsrc, Concurrency: tg.Concurrency, ForceDelete: o.forceDelete, Progress: progress, Sent: sent})
+		d.warn(ares.Warnings...)
+		d.transportWarnings()
 		if tg.Type == "ftp" && !t.Caps().Chmod { // o aviso do transporte é geral; o de um segredo cita o arquivo
 			idx := man.Index()
-			for _, e := range sc.Entries {
+			for _, e := range d.entries {
 				if g := idx[e.Path]; e.Files && g != nil && g.Mode != e.Mode {
-					warn(fmt.Sprintf("%s: pode ter ficado sem a permissão %s, que o servidor não aplica; confira quem pode ler esse arquivo", e.Path, e.Mode))
+					d.warn(fmt.Sprintf("%s: pode ter ficado sem a permissão %s, que o servidor não aplica; confira quem pode ler esse arquivo", e.Path, e.Mode))
 				}
 			}
 		}
 
-		res = a.buildResult(ares)
-		rep.Result = res
+		d.setResult(a.buildResult(ares))
 		if !o.json {
-			fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(res.Uploaded), len(res.Deleted), len(res.Chmodded), len(res.Failed))
+			fmt.Fprintf(a.out, "Concluído: %d enviados, %d apagados, %d chmod, %d falhas\n", len(d.res.Uploaded), len(d.res.Deleted), len(d.res.Chmodded), len(d.res.Failed))
 		}
 
 		// O manifesto parcial e o log valem mesmo com Ctrl-C ou falhas: é o que permite retomar.
-		if lockLost() {
+		if d.lockLost() {
 			return errLockLost // o estado agora é do outro push: gravar aqui passaria por cima do dele
 		}
 		host, _ := os.Hostname()
 		man.Hash, man.Origin = hashAlgo, host
-		if err := state.Save(sctx, loc, man, tg.Keep); err != nil {
+		if err := state.Save(sctx, d.loc, man, tg.Keep); err != nil {
 			saveErr = fmt.Errorf("manifesto não gravado: %w", err)
 		}
 	} else {
-		transportWarnings() // plano vazio com hooks: os avisos do transporte também valem
+		d.transportWarnings() // plano vazio com hooks: os avisos do transporte também valem
 	}
 
 	// Falha de envio ou de gravação do manifesto: os hooks after não rodam.
 	var hookErr error
-	if useHooks && len(res.Failed) == 0 && saveErr == nil {
-		if hookErr = runHooks(rex, "remote", "after", hk.Remote.After, tg.Run.Remote.After); hookErr == nil {
-			hookErr = runHooks(hooks.Local(cfg.Dir), "local", "after", hk.Local.After, tg.Run.Local.After)
+	if d.useHooks && len(d.res.Failed) == 0 && saveErr == nil {
+		if hookErr = d.runHooks(d.rex, "remote", "after", d.hk.Remote.After, tg.Run.Remote.After); hookErr == nil {
+			hookErr = d.runHooks(hooks.Local(d.cfg.Dir), "local", "after", d.hk.Local.After, tg.Run.Local.After)
 		}
 	}
-	if !p.Empty() || len(hres) > 0 {
+	if !p.Empty() || len(d.hres) > 0 {
 		writeLog(hookErr == nil)
 	}
 	if saveErr != nil {
 		return saveErr
 	}
-	if len(res.Failed) > 0 {
+	if len(d.res.Failed) > 0 {
 		return errFailed
 	}
 	return hookErr
