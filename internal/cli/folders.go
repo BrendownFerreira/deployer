@@ -61,6 +61,10 @@ func (d *deploy) keepFolders() {
 		if pe := prev[f]; !c.Keep || !ok || !i.Dir || i.HasMode && pe != nil && pe.Files && pe.Mode == "" {
 			continue
 		}
+		if d.kept == nil {
+			d.kept = map[string]bool{}
+		}
+		d.kept[f] = true
 		d.entry(f).Mode = ""
 		if i.HasMode {
 			d.entry(f).Mode = manifest.ModeString(i.Mode)

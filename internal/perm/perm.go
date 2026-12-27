@@ -2,6 +2,7 @@
 package perm
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -29,13 +30,15 @@ type op struct {
 type compiled struct {
 	source, pattern string
 	m               *match.Matcher
-	file, dir       *op // nil: the rule does not apply to that type
+	file, dir       *op    // nil: the rule does not apply to that type
+	user, group     string // owner rules only
 }
 
 // Resolver computes modes; build it once with New.
 type Resolver struct {
 	file, dir uint32
 	rules     []compiled
+	owners    []compiled
 }
 
 // Step is one stage of the calculation shown by Explain.
@@ -78,20 +81,24 @@ func New(root, target *config.Permissions) (*Resolver, error) {
 		if err := r.add("rules", p.Rules); err != nil {
 			return nil, err
 		}
+		for _, o := range p.Owner {
+			c, err := compile("owner", o.Pattern)
+			if err != nil {
+				return nil, err
+			}
+			c.user, c.group, _ = strings.Cut(o.Owner, ":")
+			r.owners = append(r.owners, c)
+		}
 	}
 	return r, nil
 }
 
 func (r *Resolver) add(source string, rules []config.Rule) error {
 	for _, ru := range rules {
-		if strings.HasPrefix(ru.Pattern, "!") {
-			return fmt.Errorf(`regra %q: permissions não aceita "!"`, ru.Pattern)
-		}
-		m, err := match.New([]string{ru.Pattern})
+		c, err := compile(source, ru.Pattern)
 		if err != nil {
 			return err
 		}
-		c := compiled{source: source, pattern: ru.Pattern, m: m}
 		for _, v := range []struct {
 			s   string
 			dst **op
@@ -108,6 +115,14 @@ func (r *Resolver) add(source string, rules []config.Rule) error {
 		r.rules = append(r.rules, c)
 	}
 	return nil
+}
+
+func compile(source, pattern string) (compiled, error) {
+	if strings.HasPrefix(pattern, "!") {
+		return compiled{}, fmt.Errorf(`regra %q: permissions não aceita "!"`, pattern)
+	}
+	m, err := match.New([]string{pattern})
+	return compiled{source: source, pattern: pattern, m: m}, err
 }
 
 func pick(specific, both string) string {
@@ -129,6 +144,16 @@ func (c compiled) op(isDir bool) *op {
 		return c.dir
 	}
 	return c.file
+}
+
+// Owner devolve o usuário e o grupo pedidos para rel; "" fica como está. Cada parte vale da última regra que a define.
+func (r *Resolver) Owner(rel string, isDir bool) (user, group string) {
+	for _, c := range r.owners {
+		if c.hit(rel, isDir) {
+			user, group = cmp.Or(c.user, user), cmp.Or(c.group, group)
+		}
+	}
+	return user, group
 }
 
 // Mode returns the unix mode bits (07777) of rel.

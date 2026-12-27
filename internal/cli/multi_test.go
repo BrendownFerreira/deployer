@@ -340,21 +340,6 @@ func TestSendAsOnlyUnderNewName(t *testing.T) {
 	}
 }
 
-// O que esta versão ainda não aplica não pode ser ignorado calado.
-func TestPushRefusesWhatItDoesNotApply(t *testing.T) {
-	for k, v := range map[string]any{
-		"permissions": obj{"owner": obj{"x": ":g"}},
-	} {
-		x := multiFx(t, func(p map[string]obj, _ map[string]any) { p["a"][k] = v })
-		if code, _, errs := runHk(t, x.env, "push", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, k) || x.has("") {
-			t.Errorf("%s: %d %s", k, code, errs)
-		}
-		if code, _, errs := runHk(t, x.env, "validate", "-c", x.cfg); code != 0 {
-			t.Errorf("validate %s: %d %s", k, code, errs)
-		}
-	}
-}
-
 func TestPullAndExplainRefuseProjects(t *testing.T) {
 	x := multiFx(t, nil)
 	for _, args := range [][]string{{"pull", "a", "--yes"}, {"explain", "a.txt"}} {

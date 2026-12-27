@@ -69,7 +69,13 @@ type jsonPlan struct {
 	Hooks                jsonHooks   `json:"hooks"`
 
 	Folders  []jsonFolder `json:"folders,omitzero"` // só com projects
+	Owner    []jsonOwner  `json:"owner,omitzero"`
 	Symlinks []jsonLink   `json:"symlinks,omitzero"`
+}
+
+type jsonOwner struct {
+	Path  string `json:"path"`
+	Owner string `json:"owner"` // "usuario", "usuario:grupo" ou ":grupo", como o config pede
 }
 
 type jsonLink struct {
@@ -191,6 +197,11 @@ func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[s
 	a.section("Divergências (alterados no destino, serão sobrescritos)", "!", p.Drift, verbose)
 	a.section("Pastas novas", "+", p.Mkdir, verbose)
 	a.section("Enviar", "+", p.Upload, verbose)
+	own := make([]string, len(p.Chown))
+	for i, c := range p.Chown {
+		own[i] = c.Path + " → " + c.Owner
+	}
+	a.section("Dono", "~", own, verbose)
 	ch := make([]string, len(p.Chmod))
 	for i, c := range p.Chmod {
 		ch[i] = fmt.Sprintf("%s %s", manifest.ModeString(c.Mode), c.Path)
@@ -413,6 +424,9 @@ func printSummary(w io.Writer, s trust.Summary) {
 				how = " (if_exists: " + t.Links[l].IfExists + ")"
 			}
 			fmt.Fprintf(w, "  symlinks: %s \u2192 %s%s\n", esc(l), esc(t.Links[l].To), how)
+		}
+		for _, r := range t.Owner {
+			fmt.Fprintf(w, "  owner: %s \u2192 %s\n", esc(r.Pattern), esc(r.Owner))
 		}
 		for _, p := range t.Pull {
 			fmt.Fprintf(w, "  pull %s: %s \u2192 %s\n", esc(p.Name), esc(p.From), esc(p.To))

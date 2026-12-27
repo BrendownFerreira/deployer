@@ -21,7 +21,8 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `enviam a mesma pasta com hooks.local.before diferentes` | Push these projects one at a time. See [What happens in a push](projects.md#what-happens-in-a-push) |
 | `este comando ainda não aceita projects` | `pull` and `explain` work only with the simple format for now |
 | `já existe "..." no destino, e não é um link` | `symlinks` found a real file or folder where the link goes. Look at what is there, then choose with [`if_exists`](projects.md#create-links-on-the-server) |
-| `ainda não aplica` | The project uses a field that this version checks but does not apply. Remove it, or wait for the version that does |
+| `permissions.owner: o usuário ... não existe no destino` (or `o grupo`) | Check the name on the server with `id` or `getent group`. If the server does not run commands, write [numbers](permissions.md#owner-and-group) |
+| `falha (chown)` with `trocar o usuário costuma exigir root` | The login user may not give a file away. Change only the group, to one the login user is in, or remove the rule |
 | `chave duplicada` | The same field appears twice in the file. Remove one |
 
 ## Connection

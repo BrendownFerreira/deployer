@@ -395,3 +395,15 @@ func TestProjectsHash(t *testing.T) {
 		seen[h] = n
 	}
 }
+
+// O dono aparece no resumo, na ordem em que as regras valem, e torna o config sensível.
+func TestAssessOwner(t *testing.T) {
+	cfg, data := load(t, "", `{"permissions":{"owner":{"*":"root"}},"projects":{"a":{"targets":["s"],"permissions":{"owner":{"up/":":www-data"}}}},"targets":{"s":{"type":"sftp","host":"h","user":"u","path":"/p"}}}`)
+	s, err := Assess(cfg, data)
+	if err != nil || !s.Sensitive || len(s.Projects) != 1 || len(s.Projects[0].Targets) != 1 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if got, want := s.Projects[0].Targets[0].Owner, []config.OwnerRule{{Pattern: "*", Owner: "root"}, {Pattern: "up/", Owner: ":www-data"}}; !slices.Equal(got, want) {
+		t.Errorf("%v", got)
+	}
+}

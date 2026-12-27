@@ -334,15 +334,6 @@ func (p *projectFields) supports(typ string, rootOwner bool) error {
 	return nil
 }
 
-// notApplied lista o que o schema já aceita e o push ainda não faz: ignorar calado publicaria pela metade.
-// shortcut: some quando as chaves forem aplicadas.
-func (p *projectFields) notApplied(rootOwner bool) (out []string) {
-	if len(p.Permissions.Owner) > 0 || rootOwner {
-		out = append(out, "permissions.owner")
-	}
-	return out
-}
-
 func hasOwner(permissions json.RawMessage) bool {
 	var p struct {
 		Owner fields `json:"owner"`
@@ -446,7 +437,6 @@ func (c *Config) loadProject(name string, all map[string]fields, exclude, permis
 	}
 	env = env.over(root)
 	p.apply(&base)
-	base.NotApplied = p.notApplied(hasOwner(permissions))
 	for _, tn := range p.Targets {
 		conn, ok := targets[tn]
 		if !ok {

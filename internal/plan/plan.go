@@ -17,13 +17,24 @@ type Input struct {
 	Remote map[string]transport.Info // listagem já podada pelo exclude
 	Caps   transport.Caps
 	Mirror bool
-	Keep   []string // fora da listagem, mas o destino pode tê-los com outras maiúsculas: nem eles nem o que está dentro são tocados
+	Keep   []string         // fora da listagem, mas o destino pode tê-los com outras maiúsculas: nem eles nem o que está dentro são tocados
+	Owners map[string]Chown // o dono pedido, por caminho de Local
 }
 
 type Chmod struct {
 	Path string
 	Mode uint32
 	Dir  bool
+}
+
+// Chown é um item cujo dono o push troca. Owner é o texto do config; UID e GID -1 ficam como estão.
+type Chown struct {
+	Path, Owner string
+	UID, GID    int
+}
+
+func (c Chown) differs(r transport.Info) bool {
+	return !r.HasOwner || c.UID >= 0 && c.UID != r.UID || c.GID >= 0 && c.GID != r.GID
 }
 
 // Ações de um Link.
@@ -53,6 +64,7 @@ type Plan struct {
 	Mkdir                []string // da mais rasa para a mais funda
 	Upload               []string
 	Chmod                []Chmod
+	Chown                []Chown  // o que será enviado ou criado, e o que já existe com outro dono
 	Delete               []string // arquivos e symlinks
 	RemoveDir            []string // da mais funda para a mais rasa
 	Drift                []string
@@ -63,7 +75,7 @@ type Plan struct {
 
 // Empty diz se não há nada a executar (Foreign e FirstDeploy são só informativos).
 func (p Plan) Empty() bool {
-	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete)+len(p.RemoveDir) == 0 && !slices.ContainsFunc(p.Links, Link.Todo)
+	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Chown)+len(p.Delete)+len(p.RemoveDir) == 0 && !slices.ContainsFunc(p.Links, Link.Todo)
 }
 
 func depth(p string) int { return strings.Count(p, "/") }
@@ -177,6 +189,24 @@ func Build(in Input) Plan {
 			planChmod(&p, in.Caps, e, r, true, pe, true)
 		}
 	}
+
+	// O que é enviado ou criado nasce do login: a troca vale mesmo que o destino já tivesse o dono certo.
+	born := map[string]bool{}
+	for _, l := range [][]string{p.Upload, p.Mkdir} {
+		for _, path := range l {
+			born[path] = true
+		}
+	}
+	for _, e := range in.Local {
+		c, ok := in.Owners[e.Path]
+		if !ok || underLink(e.Path) {
+			continue
+		}
+		if r, found := in.Remote[e.Path]; born[e.Path] || found && c.differs(r) {
+			p.Chown = append(p.Chown, c)
+		}
+	}
+	slices.SortFunc(p.Chown, func(a, b Chown) int { return strings.Compare(a.Path, b.Path) })
 
 	// Um item do destino que só difere de um local nas maiúsculas fica: num destino que ignora
 	// maiúsculas é o mesmo arquivo, e o Delete (que roda depois do Upload) levaria o recém-enviado.

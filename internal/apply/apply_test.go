@@ -630,3 +630,27 @@ func TestForceDeleteDespiteFailure(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 }
+
+// cancelMkdir cancela logo depois de criar a pasta d: a troca de dono dela nem é tentada.
+type cancelMkdir struct {
+	transport.Transport
+	cancel context.CancelFunc
+}
+
+func (c cancelMkdir) Mkdir(ctx context.Context, p string) error {
+	err := c.Transport.Mkdir(ctx, p)
+	if strings.HasSuffix(p, "/d") {
+		c.cancel()
+	}
+	return err
+}
+
+func TestChownCancelledStaysPending(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, man := Run(ctx, Params{T: cancelMkdir{local_(), cancel}, Root: root(t), Local: []manifest.Entry{{Path: "d", Kind: manifest.Dir, Mode: "0755"}},
+		Plan: plan.Plan{Mkdir: []string{"d"}, Chown: []plan.Chown{{Path: "d", UID: 1, GID: -1}}}})
+	if len(man.Entries) != 1 || !man.Entries[0].Chown {
+		t.Errorf("%+v", man.Entries)
+	}
+}

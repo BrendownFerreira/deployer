@@ -346,6 +346,7 @@ type deploy struct {
 	noFiles bool              // a origem não tem nenhum arquivo, fora os de files
 	fsrc    map[string]string // files: destino -> origem absoluta
 	fdirs   []string          // pastas de files e folders que a origem não tem
+	kept    map[string]bool   // pastas de folders com keep que já existem: nem modo nem dono mudam
 
 	conn    *conn
 	all     []config.Job        // todos os envios do config, também os que não foram pedidos
@@ -438,9 +439,6 @@ func (a *app) confirm(ctx context.Context, o opts) error {
 // check confere as regras e a origem de files, sem conectar nem rodar nada.
 func (d *deploy) check() (err error) {
 	cfg, tg := d.cfg, d.tg
-	if len(cfg.NotApplied) > 0 {
-		return fmt.Errorf("%w: o push desta versão ainda não aplica: %s", config.ErrConfig, strings.Join(cfg.NotApplied, ", "))
-	}
 	if err := cfg.LostPrivate(); err != nil {
 		return err
 	}
@@ -638,14 +636,18 @@ func (d *deploy) plan() error {
 			linked = append(linked, e.Path)
 		}
 	}
-	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror, Keep: d.protected()})
+	owners, err := d.owners()
+	if err != nil {
+		return err
+	}
+	p := plan.Build(plan.Input{Local: d.entries, Prev: d.prev, Remote: d.remote, Caps: t.Caps(), Mirror: o.mirror, Keep: d.protected(), Owners: owners})
 	guard.filter(&p)
 	links = d.ready(links, p)
 	p.Links = links
 	d.p = p
 	jp := toJSONPlan(p, d.fsrc)
 	if d.cfg.Project != "" {
-		jp.Folders, jp.Symlinks = d.foldersPlan(), linksPlan(links)
+		jp.Folders, jp.Symlinks, jp.Owner = d.foldersPlan(), linksPlan(links), ownerPlan(p.Chown)
 	}
 	jp.Hooks = newJSONHooks(d.hk)
 	d.rep.Plan = jp
@@ -824,7 +826,9 @@ func (d *deploy) saveMarks() error {
 		prev = d.prev.Index()
 	}
 	marked := func(p string) bool { return prev[p] != nil && prev[p].Files }
-	if !slices.ContainsFunc(d.entries, func(e manifest.Entry) bool { return e.Files && !marked(e.Path) }) &&
+	// sem nada a enviar, nenhuma troca de dono está pendente: quem a fez à mão tira a marca
+	pending := d.prev != nil && slices.ContainsFunc(d.prev.Entries, func(e manifest.Entry) bool { return e.Chown })
+	if !pending && !slices.ContainsFunc(d.entries, func(e manifest.Entry) bool { return e.Files && !marked(e.Path) }) &&
 		!slices.ContainsFunc(slices.Collect(maps.Keys(d.cfg.KeepFiles)), func(p string) bool { return !marked(p) }) {
 		return nil
 	}

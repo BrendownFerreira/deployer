@@ -107,7 +107,7 @@ Segredos nunca aparecem em logs, na saída `--json` nem no estado.
 - **Garantia contínua.** O manifesto grava o modo de cada entrada. Quando uma regra muda, o `plan` lista cada entrada em `Permissões (chmod)`, com o modo novo, mesmo sem arquivo alterado; a regra que decidiu sai no `deployer explain`. Se alguém mudar uma permissão no servidor, aparece como divergência e é corrigida no `push`.
 - **Arquivos excluídos nunca são tocados.** Isso inclui os logs e caches que o próprio servidor cria.
 - **`deployer explain <caminho>`** mostra se o caminho é excluído e por qual padrão, e o modo final com a cadeia de regras que o produziu.
-- **Fora de escopo:** dono e grupo (`chown`), que exigem root no destino. Quem precisa usa um hook remoto.
+- **Dono e grupo** (`permissions.owner`, só com `projects`): aplicados antes do modo, porque trocar o dono apaga os bits especiais de arquivos. Só o que difere entra no plano, e a recusa do servidor é falha do item.
 
 ## 6. Estado (fora do projeto)
 
@@ -134,7 +134,7 @@ Cada alvo tem uma subpasta com o nome `<hash curto de type+host+port+path+user>/
   lock                             # existe só durante um push
 ```
 
-- O manifesto traz: versão do formato, algoritmo de hash, data, máquina de origem e, por arquivo, `path` (sempre com `/`), `size`, `hash` e o stat remoto observado após o envio (`rsize`, `rmtime`).
+- O manifesto traz: versão do formato, algoritmo de hash, data, máquina de origem e, por arquivo, `path` (sempre com `/`), `size`, `hash` e o stat remoto observado após o envio (`rsize`, `rmtime`). `chown: true` marca a entrada cuja troca de dono pedida ainda não foi feita, para o próximo push tentar de novo.
 - Ao gravar um manifesto novo, os excedentes de `keep` são apagados. O log é truncado em 200 linhas.
 
 ### 6.3 Cache local de hash (só na origem)

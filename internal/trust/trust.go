@@ -39,6 +39,7 @@ type TargetSummary struct {
 	Files  map[string]string
 	Pull   []PullSummary // em ordem de nome
 	Links  map[string]config.Link
+	Owner  []config.OwnerRule // permissions.owner, na ordem em que vale
 	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
@@ -183,6 +184,11 @@ func assess(cfg *config.Config, data []byte) (Summary, error) {
 	for _, n := range names {
 		t := cfg.Targets[n]
 		g := TargetSummary{Name: n, Hooks: t.Hooks, Links: cfg.Symlinks}
+		for _, p := range []*config.Permissions{cfg.Permissions, t.Permissions} {
+			if p != nil {
+				g.Owner = append(g.Owner, p.Owner...)
+			}
+		}
 		fields, _ := rawT[n].(map[string]any)
 		// password_env manda o valor dessa variável como senha ao host; cru, nunca o expandido por Load
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
@@ -261,7 +267,7 @@ func assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Links) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Links) > 0 || len(g.Owner) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
 			s.Targets = append(s.Targets, g)
 		}
 	}

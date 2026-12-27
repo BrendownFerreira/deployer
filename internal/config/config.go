@@ -41,10 +41,14 @@ type Rule struct {
 	Value   RuleValue
 }
 
+// OwnerRule é uma linha de permissions.owner: Owner é "usuario", "usuario:grupo" ou ":grupo".
+type OwnerRule struct{ Pattern, Owner string }
+
 type Permissions struct {
 	Preset   string
 	Defaults *ModePair
-	Rules    []Rule // na ordem do arquivo
+	Rules    []Rule      // na ordem do arquivo
+	Owner    []OwnerRule // na ordem do arquivo
 }
 
 type Target struct {
@@ -241,7 +245,6 @@ type Config struct {
 	Dir         string            `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
 	Base        string            `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
 	Project     string            `json:"-"`        // o projeto deste envio; "" sem projects
-	NotApplied  []string          `json:"-"`        // o que o projeto pede e o push ainda não faz
 	Folders     map[string]Folder `json:"-"`        // pastas do destino a criar
 	KeepFiles   map[string]bool   `json:"-"`        // destinos de Files que, se já existem, ficam como estão
 	Symlinks    map[string]Link   `json:"-"`        // links do destino
@@ -273,16 +276,24 @@ func (p *Permissions) UnmarshalJSON(b []byte) error {
 		Preset   string          `json:"preset"`
 		Defaults *ModePair       `json:"defaults"`
 		Rules    json.RawMessage `json:"rules"`
+		Owner    json.RawMessage `json:"owner"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	p.Preset, p.Defaults, p.Rules = raw.Preset, raw.Defaults, nil
-	if len(raw.Rules) == 0 {
+	p.Preset, p.Defaults, p.Rules, p.Owner = raw.Preset, raw.Defaults, nil, nil
+	if err := pairs(raw.Rules, func(k string, v RuleValue) { p.Rules = append(p.Rules, Rule{Pattern: k, Value: v}) }); err != nil {
+		return err
+	}
+	return pairs(raw.Owner, func(k, v string) { p.Owner = append(p.Owner, OwnerRule{k, v}) })
+}
+
+// pairs chama add para cada chave de um objeto JSON, na ordem do arquivo, que um map perderia. Ausente não é erro.
+func pairs[V any](raw json.RawMessage, add func(string, V)) error {
+	if len(raw) == 0 {
 		return nil
 	}
-	// Decoder.Token preserva a ordem das chaves, que um map perderia.
-	dec := json.NewDecoder(bytes.NewReader(raw.Rules))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	if _, err := dec.Token(); err != nil { // '{'
 		return err
 	}
@@ -291,11 +302,11 @@ func (p *Permissions) UnmarshalJSON(b []byte) error {
 		if err != nil {
 			return err
 		}
-		var v RuleValue
+		var v V
 		if err := dec.Decode(&v); err != nil {
 			return err
 		}
-		p.Rules = append(p.Rules, Rule{Pattern: k.(string), Value: v})
+		add(k.(string), v)
 	}
 	return nil
 }

@@ -25,6 +25,7 @@ type Entry struct {
 	RSize  int64     `json:"rsize,omitempty"`
 	RMTime time.Time `json:"rmtime,omitzero"`
 	Files  bool      `json:"files,omitempty"` // veio de "files": nunca apagado pelo deployer
+	Chown  bool      `json:"chown,omitempty"` // a troca de dono pedida ainda não foi feita
 	MTime  time.Time `json:"-"`               // mtime local, só para o cache de hash
 }
 

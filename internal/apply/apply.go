@@ -26,6 +26,7 @@ const (
 	opMkdir  = "mkdir"
 	opUpload = "upload"
 	opChmod  = "chmod"
+	opChown  = "chown"
 	opDelete = "delete"
 	opRmdir  = "rmdir"
 	opSkip   = "skip"
@@ -72,12 +73,18 @@ type runner struct {
 	gone        map[string]bool           // Delete/RemoveDir concluídos
 	kept        map[string]bool           // destinos de Keep que surgiram depois do plano
 	chmodWarned bool
+	owners      map[string]plan.Chown // o Plan.Chown, por caminho; só lido
+	chowned     map[string]bool       // trocas concluídas; sob mu, como o resto
 }
 
-// Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chmod → Links → Delete → RemoveDir.
+// Run executa Mkdir(Root) → Mkdir → Upload (Concurrency workers) → Chown → Chmod → Links → Delete → RemoveDir.
+// O arquivo enviado troca de dono logo depois do envio.
 // Hash e Origin do manifesto devolvido ficam para quem chama; Format e Created são preenchidos aqui.
 func Run(ctx context.Context, p Params) (Result, *manifest.Manifest) {
-	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}, kept: map[string]bool{}}
+	r := &runner{Params: p, madeDirs: map[string]bool{}, upStat: map[string]transport.Info{}, modeLost: map[string]bool{}, gone: map[string]bool{}, kept: map[string]bool{}, owners: map[string]plan.Chown{}, chowned: map[string]bool{}}
+	for _, c := range p.Plan.Chown {
+		r.owners[c.Path] = c
+	}
 	r.run(ctx)
 	slices.Sort(r.res.Uploaded)
 	slices.Sort(r.res.Chmodded)
@@ -172,9 +179,13 @@ func (r *runner) run(ctx context.Context) {
 	}
 
 	r.upload(ctx)
+	r.chowns(ctx) // antes do chmod: trocar o dono apaga os bits especiais
 
 	for _, c := range r.Plan.Chmod {
 		if r.cancelled(ctx, c.Path, opChmod) {
+			continue
+		}
+		if !c.Dir && c.Mode&0o6000 != 0 && r.pending(c.Path) { // setuid e setgid nunca no dono errado; a troca já falhou
 			continue
 		}
 		if by, ok := r.blocked(c.Path); ok {
@@ -218,6 +229,63 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
+// chowns troca o dono do que não foi enviado agora: pastas novas e o que já existia.
+func (r *runner) chowns(ctx context.Context) {
+	sent := make(map[string]bool, len(r.Plan.Upload))
+	for _, p := range r.Plan.Upload {
+		sent[p] = true
+	}
+	modes := make(map[string]string, len(r.Local))
+	for _, e := range r.Local {
+		modes[e.Path] = e.Mode
+	}
+	for _, c := range r.Plan.Chown {
+		if sent[c.Path] || r.cancelled(ctx, c.Path, opChown) {
+			continue
+		}
+		if by, ok := r.blocked(c.Path); ok {
+			if !r.hasFailed(c.Path) {
+				r.fail(c.Path, opSkip, fmt.Errorf("pasta %q não foi criada", by))
+			}
+			continue
+		}
+		r.progress(opChown, c.Path)
+		mode, _ := manifest.ParseMode(modes[c.Path]) // sem modo pedido fica 0, sem bits a repor
+		r.chown(ctx, c, mode)
+	}
+}
+
+// pending diz se path tem troca de dono pedida e não feita.
+func (r *runner) pending(path string) bool {
+	_, want := r.owners[path]
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return want && !r.chowned[path]
+}
+
+// chown troca o dono e repõe o modo com bits especiais, que a troca apaga.
+func (r *runner) chown(ctx context.Context, c plan.Chown, mode uint32) {
+	err := transport.ErrUnsupported
+	if o, ok := r.T.(transport.Owner); ok {
+		err = o.Chown(ctx, r.remote(c.Path), c.UID, c.GID)
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		err = fmt.Errorf("%w; trocar o usuário costuma exigir root, e trocar o grupo exige que o login esteja nele", err)
+	}
+	if err != nil {
+		r.fail(c.Path, opChown, err)
+		return
+	}
+	r.mu.Lock()
+	r.chowned[c.Path] = true
+	r.mu.Unlock()
+	if mode&0o7000 != 0 && r.T.Caps().Chmod {
+		if err := r.T.Chmod(ctx, r.remote(c.Path), mode); err != nil {
+			r.fail(c.Path, opChmod, err)
+		}
+	}
+}
+
 // postponer devolve a regra de quais exclusões esperam: com falha no envio, o que ficou no destino
 // ainda pode depender dos arquivos antigos. A exceção é a troca de arquivo por pasta (ou o inverso),
 // em que o envio falhou justamente porque o item antigo ocupa o lugar.
@@ -249,7 +317,8 @@ func (r *runner) postponer() func(string) bool {
 
 // links só troca um link com todo o envio feito: ele costuma pôr no ar a pasta que acabou de subir.
 func (r *runner) links(ctx context.Context) {
-	failed := len(r.res.Failed) > 0
+	// como as exclusões, os links não esperam por uma troca de dono recusada: o que eles servem já subiu
+	failed := slices.ContainsFunc(r.res.Failed, func(f Failure) bool { return f.Op != opChown })
 	for _, l := range r.linkOrder() {
 		if r.cancelled(ctx, l.Path, opLink) {
 			continue
@@ -440,10 +509,19 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 		rd = m
 		defer func() { r.sent(e.Size-m.pos, true) }()
 	}
-	if err := r.T.Write(ctx, r.remote(p), rd, mode); err != nil {
+	c, owned := r.owners[p]
+	send := mode
+	if owned { // setuid e setgid só depois da troca, em chown: antes dela valeriam para o dono errado
+		send &^= 0o6000
+	}
+	if err := r.T.Write(ctx, r.remote(p), rd, send); err != nil {
 		r.fail(p, opUpload, err)
 		return
 	}
+	if owned {
+		r.chown(ctx, c, mode)
+	}
+	withheld := send != mode && r.pending(p)
 	info, err := r.T.Stat(ctx, r.remote(p))
 	if err != nil {
 		r.warn("stat de %s após o envio falhou: %v", p, err)
@@ -452,7 +530,7 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 	r.upStat[p] = info
 	// Sem chmod agora (o FTP desliga o SITE CHMOD no meio de um Write e segue sem ele, inclusive
 	// para os envios seguintes), o modo pedido não foi aplicado e o manifesto não pode afirmá-lo.
-	r.modeLost[p] = e.Mode != "" && !r.T.Caps().Chmod
+	r.modeLost[p] = withheld || e.Mode != "" && !r.T.Caps().Chmod
 	r.res.Uploaded = append(r.res.Uploaded, p)
 	r.mu.Unlock()
 }
@@ -569,6 +647,9 @@ func (r *runner) manifest() *manifest.Manifest {
 				out = append(out, pe)
 			}
 		}
+	}
+	for i := range out { // troca pedida e não feita fica no histórico, para o próximo push tentar de novo
+		out[i].Chown = r.pending(out[i].Path)
 	}
 	slices.SortFunc(out, func(a, b manifest.Entry) int { return strings.Compare(a.Path, b.Path) })
 	return &manifest.Manifest{Format: 1, Created: time.Now().UTC(), Entries: out}

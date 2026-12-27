@@ -56,6 +56,7 @@ func (l *local) info(p, rel string, fi fs.FileInfo) transport.Info {
 		Special: transport.IsSpecial(fi.Mode()) && (link || fi.Mode().Type() != fs.ModeIrregular), // OneDrive é arquivo comum
 		Size:    fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
+	setOwner(&i, fi)
 	if l.caps.Chmod {
 		i.Mode, i.HasMode = transport.UnixMode(fi.Mode()), true
 	}

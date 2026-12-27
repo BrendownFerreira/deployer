@@ -18,7 +18,7 @@ Confiar neste deployer.json? [s/N]
 
 A config needs trust when it has any of these:
 
-- `hooks`, `files`, `send_as`, `symlinks` or `pull`
+- `hooks`, `files`, `send_as`, `symlinks`, `permissions.owner` or `pull`
 - `${VAR}` in `source` or in a field of a target
 - `password_env`, `password_file` or `passphrase_file`
 - `env_file`

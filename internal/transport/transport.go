@@ -25,6 +25,8 @@ type Info struct {
 	HasMTime     bool
 	Mode         uint32
 	HasMode      bool
+	UID, GID     int
+	HasOwner     bool
 }
 
 // Caps declara o que o transporte sabe fazer.
@@ -79,6 +81,12 @@ type Linker interface {
 	Readlink(ctx context.Context, p string) (string, error)
 	// Rename nunca substitui: fs.ErrExist se to já existe.
 	Rename(ctx context.Context, from, to string) error
+}
+
+// Owner é do destino que sabe trocar o dono.
+type Owner interface {
+	// Chown nunca segue um link: p sendo um link é erro. -1 deixa o usuário ou o grupo como está.
+	Chown(ctx context.Context, p string, uid, gid int) error
 }
 
 var (

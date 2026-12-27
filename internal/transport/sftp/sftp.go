@@ -184,11 +184,15 @@ func mapErr(err error) error {
 }
 
 func info(rel string, fi fs.FileInfo) transport.Info {
-	return transport.Info{
+	i := transport.Info{
 		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0, Special: transport.IsSpecial(fi.Mode()),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 		Mode: transport.UnixMode(fi.Mode()), HasMode: true,
 	}
+	if st, ok := fi.Sys().(*sftp.FileStat); ok {
+		i.UID, i.GID, i.HasOwner = int(st.UID), int(st.GID), true
+	}
+	return i
 }
 
 // List recomeça do zero quando a conexão cai no meio. A consulta final prova que ela estava viva até o
@@ -588,6 +592,31 @@ func (s *client) Rename(ctx context.Context, from, to string) error {
 
 func (s *client) Chmod(ctx context.Context, p string, mode uint32) error {
 	return mapErr(s.do(ctx, func(l *link) error { return l.c.Chmod(p, transport.FileMode(mode)) }))
+}
+
+// Chown: o setstat exige os dois números, e o -1 é completado com o dono atual.
+func (s *client) Chown(ctx context.Context, p string, uid, gid int) error {
+	return mapErr(s.do(ctx, func(l *link) error {
+		fi, err := l.c.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s é um link: o dono não é trocado", p)
+		}
+		st, ok := fi.Sys().(*sftp.FileStat)
+		if !ok {
+			return transport.ErrUnsupported
+		}
+		u, g := uid, gid
+		if u < 0 {
+			u = int(st.UID)
+		}
+		if g < 0 {
+			g = int(st.GID)
+		}
+		return l.c.Chown(p, u, g)
+	}))
 }
 
 func (s *client) Mkdir(ctx context.Context, p string) error {

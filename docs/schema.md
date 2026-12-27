@@ -139,6 +139,7 @@ What exclusion means here:
 | `preset` | A named list of rules. The only preset is `laravel` |
 | `defaults` | Starting mode for `file` and `dir`. Octal only. Built-in defaults: files `0644`, folders `0755` |
 | `rules` | Object of `pattern: value`. The patterns use the same syntax as `exclude`, except that `!` negation is not allowed. Rules apply in the order written |
+| `owner` | Object of `pattern: "user"`, `"user:group"` or `":group"`. Only with `projects`, not on FTP nor on a local folder on Windows. See [Owner and group](permissions.md#owner-and-group) |
 
 A **value** is one of:
 
@@ -152,7 +153,7 @@ The `laravel` preset is `g+w` on `storage/` and `bootstrap/cache/` and everythin
 
 How modes are applied: SFTP always applies them. FTP applies them with `SITE CHMOD`; if the server refuses, `deployer` warns and carries on without them, and records them as not applied, so the next push tries again. On a `local` target they are applied where the operating system supports it, and not applied on Windows. The source file's own mode is never used.
 
-The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. FTP cannot read modes: there, a mode is applied again only when the rule changes. Excluded paths are never touched. Owner and group (`chown`) are out of scope.
+The manifest records each entry's mode, so a changed rule appears in the plan as `chmod` even when no file changed, and a mode altered by hand on the server is reported as drift and fixed on the next push. FTP cannot read modes: there, a mode is applied again only when the rule changes. Excluded paths are never touched.
 
 ## Files
 
@@ -248,8 +249,6 @@ With `projects`, one file describes several projects. The guide is [Several proj
 | `pull` | no | none | Accepted, but `pull` does not read a config with `projects` yet |
 
 Two projects cannot have [the same destination, or one inside the other](projects.md#two-projects-on-the-same-server).
-
-`validate` already accepts `permissions.owner`, but this version does not apply it: `plan` and `push` stop with exit code 2 instead of ignoring it.
 
 ## Variables
 

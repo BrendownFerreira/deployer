@@ -158,5 +158,6 @@ Se o `deployer.json` tem `projects`, `plan` e `push` funcionam assim:
 - `--mirror`, `--force-delete` e `--allow-empty` valem para todos os projetos pedidos: nomeie só o que o usuário aprovou.
 - Todos os builds rodam antes de ler os arquivos: dois projetos que enviam a mesma pasta com builds diferentes (hooks locais em `before`) são recusados juntos. Envie um de cada vez, com plano e aprovação de cada um.
 - Dois projetos no mesmo destino, ou um dentro do outro, são erro. Se a mensagem sugerir uma linha de `exclude`, mostre ao usuário antes de acrescentar.
-- `pull` e `explain` ainda não aceitam `projects`. `permissions.owner` passa no `validate`, mas `plan` e `push` ainda o recusam: não o use nem o apague sem perguntar.
-- Na confiança (seção 3), mostre também a pasta de cada projeto, os `send_as`, os `symlinks` e todos os `env_file`.
+- `pull` e `explain` ainda não aceitam `projects`.
+- `owner`, dentro de `permissions` (só com `projects`; não em FTP nem em alvo `local` no Windows), é `{"<padrão>": "usuario:grupo"}`, ou só o usuário, ou só ":grupo", com nomes ou números, com os mesmos padrões e a mesma ordem de `rules`. No plano, cada item cujo dono será trocado aparece em `owner`; mostre ao usuário. Trocar o usuário costuma exigir root, e o grupo, que o login esteja nele: a recusa vem em `result.failed`; os outros arquivos, links e exclusões seguem, mas o push termina com falha (saída 1), então os comandos `after` e os projetos seguintes não rodam. Quem escolhe o dono é o usuário: não acrescente nem apague por conta própria.
+- Na confiança (seção 3), mostre também a pasta de cada projeto, os `send_as`, os `symlinks`, o `owner` e todos os `env_file`.
