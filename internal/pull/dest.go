@@ -27,7 +27,10 @@ var (
 
 // Dest é a pasta onde uma origem grava. Tudo passa por um os.Root: um link que sai dela, ou uma
 // junction do Windows, é recusado pelo sistema.
-type Dest struct{ root *os.Root }
+type Dest struct {
+	root     *os.Root
+	compared func() // só nos testes: roda entre a comparação e o rename
+}
 
 // OpenDest cria (0700) e abre a pasta dir, relativa à pasta do projeto e com "/"; "." é a própria.
 func OpenDest(project, dir string) (*Dest, error) {
@@ -44,7 +47,7 @@ func OpenDest(project, dir string) (*Dest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Dest{r}, nil
+	return &Dest{root: r}, nil
 }
 
 func (d *Dest) Close() error { return d.root.Close() }
@@ -105,6 +108,9 @@ func (d *Dest) Get(ctx context.Context, t transport.Transport, from, name string
 		case !it.Force:
 			return g, ErrDiffers
 		}
+	}
+	if d.compared != nil {
+		d.compared()
 	}
 	if g.Local, err = d.root.Lstat(tmp); err != nil {
 		return g, err
