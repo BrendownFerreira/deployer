@@ -19,9 +19,9 @@ Every command except `skill` and `help` accepts `--json`, but not all of them wr
 | `trust` | With `--json`, always: on success `{format, command, config, sha256, sensitive}` (no `plan`, `result` or `warnings`; `config` is the absolute path of the file; `sha256` also covers the content of the `env_file`, if there is one), on failure the usual object with `error` |
 | `version --check` | Always; carries `update` and `version`. A failed check is a warning, not an error |
 | `version` (without `--check`) | Never: prints the version as text |
-| `skill install`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
+| `skill install`, `skill update`, `skill show` | Never on success: `--json` is not an option of `skill`. Passing it is a usage error, which writes an object (see below) |
 
-A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2. This includes `skill install --json` and `skill show --json`, whose `command` is `skill install` / `skill show`, and an unknown `skill` subcommand, whose `command` is `skill`.
+A usage error (unknown command, unknown flag, wrong number of arguments) with `--json` also writes an object, with `error` set and exit code 2. This includes `skill install --json`, `skill update --json` and `skill show --json`, whose `command` is `skill install` / `skill update` / `skill show`, and an unknown `skill` subcommand, whose `command` is `skill`.
 
 ## Shape
 
@@ -41,7 +41,7 @@ A usage error (unknown command, unknown flag, wrong number of arguments) with `-
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | integer | Always `1` |
-| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `trust`, `version`, `skill`, `skill install`, `skill show`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
+| `command` | string | `plan`, `push`, `pull`, `validate`, `init`, `explain`, `trust`, `version`, `skill`, `skill install`, `skill update`, `skill show`. A `push --dry-run` reports `plan`; a `pull --dry-run` stays `pull`. For a usage error with an unknown command it is the word that was typed; `""` when an option came before the command |
 | `target` | string | The target name; `""` for commands that take none and in some usage errors |
 | `project` | string, optional | Only for `pull` of a config with `projects`: the project that was asked for. If the config cannot be read as JSON, `deployer` cannot tell that it has `projects`: `project` is absent and `target` holds the first argument |
 | `plan` | object or `null` | The computed plan; its shape depends on `command` (below for `plan` and `push`, [`pull`](#pull) has its own). `null` when the command failed before a plan existed (bad config, connection error) and for `validate`, `init`, `explain`, `version` |

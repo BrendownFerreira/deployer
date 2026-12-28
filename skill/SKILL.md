@@ -131,7 +131,7 @@ Antes de mudar `exclude` ou `permissions` no `deployer.json`, rode `deployer exp
 
 ## 7. Versão nova
 
-Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria: as releases ficam em https://github.com/BrendownFerreira/deployer/releases. Depois de atualizar o binário, `deployer skill install` renova este arquivo (repita `--project` ou `--dir`, se foi assim que ele foi instalado).
+Se a saída `--json` trouxer `update` (campos `current`, `latest` e `url`), avise o usuário e passe o link. Não tente atualizar por conta própria: as releases ficam em https://github.com/BrendownFerreira/deployer/releases. Depois de atualizar o binário, `deployer skill update` renova este arquivo onde ele já está; se foi instalado com `--dir`, rode `deployer skill install --dir` de novo.
 
 ## 8. Vários projetos (`projects`)
 

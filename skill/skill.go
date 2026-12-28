@@ -1,5 +1,5 @@
 // Package skill embute a skill de uso para agentes e a instala em uma pasta de skills (design §7.9).
-// Os caminhos padrão das ferramentas de agente ficam só aqui.
+// Os caminhos das ferramentas de agente ficam só em agents.go.
 package skill
 
 import (
@@ -24,15 +24,6 @@ const (
 func Render(version string) []byte {
 	version = strings.NewReplacer("\r", "", "\n", "").Replace(version) // a versão não pode abrir outro campo do frontmatter
 	return []byte(strings.Replace(string(text), placeholder, "\n"+versionKey+" "+version+"\n", 1))
-}
-
-// DefaultDir é a raiz de skills do usuário: ~/.claude/skills.
-func DefaultDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".claude", "skills"), nil
 }
 
 // ProjectDir é a raiz de skills do projeto atual: ./.claude/skills (absoluta quando dá).
@@ -84,7 +75,11 @@ func Installed(rootDir string) bool {
 
 // InstalledVersion lê deployer-version do frontmatter de <rootDir>/deployer/SKILL.md.
 func InstalledVersion(rootDir string) (string, bool) {
-	f, err := os.Open(filepath.Join(rootDir, "deployer", "SKILL.md"))
+	p := filepath.Join(rootDir, "deployer", "SKILL.md")
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() { // um link para um FIFO ou terminal travaria a leitura
+		return "", false
+	}
+	f, err := os.Open(p)
 	if err != nil {
 		return "", false
 	}

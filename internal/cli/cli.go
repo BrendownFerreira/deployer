@@ -22,7 +22,6 @@ import (
 	"github.com/BrendownFerreira/deployer/internal/connect"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 	"github.com/BrendownFerreira/deployer/internal/update"
-	"github.com/BrendownFerreira/deployer/skill"
 )
 
 // Env reúne o que os testes precisam trocar; campos nil recebem o valor real.
@@ -32,9 +31,9 @@ type Env struct {
 	Getenv func(string) string
 	Now    func() time.Time
 	Update *update.Checker // nil = sem aviso de versão (nenhum acesso à rede)
-	// SkillDir é a raiz de skills conferida pelo aviso de skill desatualizada e usada por
-	// `skill install` sem --dir. Vazio = sem aviso (nenhuma leitura da pasta do usuário).
-	SkillDir string
+	// Home é a pasta do usuário, onde `skill install` e `skill update` gravam e o aviso de skill
+	// olha. Vazia = sem aviso (nenhuma leitura da pasta do usuário).
+	Home string
 	// Connect abre o destino; nil = connect.Open. Os testes trocam por um transporte falso.
 	Connect func(ctx context.Context, tg *config.Target, acceptNewHost bool) (transport.Transport, error)
 }
@@ -59,8 +58,8 @@ func (e Env) withDefaults() Env {
 func stdinIsTTY() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	dir, _ := skill.DefaultDir() // sem home, o erro vira "" e o aviso de skill fica desligado
-	return MainEnv(args, stdin, stdout, stderr, Env{Update: update.Default(), SkillDir: dir})
+	home, _ := os.UserHomeDir() // sem home, o erro vira "" e o aviso de skill fica desligado
+	return MainEnv(args, stdin, stdout, stderr, Env{Update: update.Default(), Home: home})
 }
 
 type app struct {
@@ -111,7 +110,7 @@ func MainEnv(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) 
 	case "version", "--version", "-version", "-v": // -v só é --verbose depois de um comando
 		return a.cmdVersion(ctx, rest)
 	case "skill":
-		return a.cmdSkill(rest)
+		return a.cmdSkill(ctx, rest)
 	case "help", "-h", "--help":
 		return a.cmdHelp(rest)
 	}
@@ -195,8 +194,16 @@ var flagBinders = map[string]func(fs *flag.FlagSet, o *opts){
 	"skill install": func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.dir, "dir", "", "`raiz` de skills onde gravar; sem ela, a do usuário")
 		fs.BoolVar(&o.project, "project", false, "grava na pasta de skills do projeto atual")
+		fs.BoolVar(&o.userWide, "global", false, "grava nas pastas do usuário, para todos os projetos")
+		fs.Func("agent", "`nomes`: claude,codex,gemini,cursor,copilot,opencode,devin,antigravity", func(s string) error {
+			o.agent, o.agentSet = s, true // vazio também é uma escolha, e errada
+			return nil
+		})
+		o.bindYes(fs, "aceita os agentes detectados e não pergunta")
+		fs.BoolVar(&o.noReference, "no-reference", false, "não mexe em CLAUDE.md, AGENTS.md e outros")
 	},
-	"skill show": func(*flag.FlagSet, *opts) {},
+	"skill update": func(*flag.FlagSet, *opts) {},
+	"skill show":   func(*flag.FlagSet, *opts) {},
 }
 
 func bindFlags(cmd string, fs *flag.FlagSet, o *opts) { flagBinders[cmd](fs, o) }

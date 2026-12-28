@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In a project, `symlinks` creates links on the server, such as `public_html` to `public`. `if_exists` says what to do with a real folder in the way: keep it, rename it or delete it. Not on FTP. See [Create links on the server](docs/projects.md#create-links-on-the-server).
 - In a project, `permissions.owner` sets the user and group of what is sent and of `folders`. Names are checked before anything is sent. Not on FTP. See [Owner and group](docs/permissions.md#owner-and-group).
 - New ways to give a password or the passphrase of a key: as text in the config (`password`, `passphrase`) or in a file (`password_file`, `passphrase_file`). `password_env` and `passphrase_env` still work. Two ways for the same one is an error. See [Passwords and passphrases](docs/targets.md#passwords-and-passphrases).
+- `skill install` in a terminal asks where to install (user or project) and for which agents: Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode, Devin and Antigravity. In a project it also adds a short reference to `CLAUDE.md`, `AGENTS.md` and others that exist. New options: `--global`, `--agent`, `-y` and `--no-reference`. Without a terminal and without options it works as before. See [Coding agents](docs/coding-agents.md).
+- `deployer skill update` rewrites the guide where it is already installed. The warning about an old guide now looks at every agent folder and suggests it.
 - `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
 - The key, password and passphrase files named in the config are never sent, even when they are inside the project.
 

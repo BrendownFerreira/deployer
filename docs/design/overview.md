@@ -156,6 +156,7 @@ Para não recalcular hashes de projetos grandes a cada `plan`, a origem guarda e
 | `deployer explain <caminho>` | Mostra exclusão e permissão final de um caminho, com as regras que decidiram (§5.4) |
 | `deployer version` (ou `--version`, `-v`) | Versão, commit e data do build. `--check` consulta a última release na hora (§7.8) |
 | `deployer skill install` | Instala a skill de uso para agentes (§7.9) |
+| `deployer skill update` | Regrava a skill onde ela já está (§7.9) |
 | `deployer skill show` | Imprime a skill no stdout |
 | `deployer help [comando]` (ou `--help`, `-h`) | Mostra a ajuda geral ou a de um comando |
 
@@ -252,10 +253,10 @@ Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovaç�
 
 O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no binário (`go:embed`). A skill instalada sempre corresponde à versão do binário que a instalou.
 
-- `deployer skill install` grava `SKILL.md` em `~/.claude/skills/deployer/` por padrão. `--dir <pasta>` grava em outra pasta-raiz de skills (ex.: `~/.agents/skills`); a subpasta `deployer/` é criada dentro dela. `--project` grava na pasta de skills do projeto atual (`./.claude/skills/deployer/`).
-- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou. Quando o binário é atualizado e encontra uma skill instalada de versão mais antiga no caminho padrão, o aviso da §7.8 também sugere rodar `deployer skill install` de novo.
-- Sem a skill na pasta padrão nem no projeto, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
-- Reinstalar sobrescreve só esse arquivo; nada mais na pasta é tocado.
+- `deployer skill install` grava `deployer/SKILL.md` nas pastas de skills dos agentes escolhidos, do usuário ou do projeto, e no projeto acrescenta a referência nos arquivos de instrução que já existem. A conversa, a tabela e as opções estão no [guia](../coding-agents.md); a tabela mora no código em `skill/agents.go`. Sem terminal e sem opções, grava em `~/.claude/skills`.
+- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou. Quando alguma pasta da tabela tem uma skill de versão mais antiga que o binário, um aviso sugere `deployer skill update`, que regrava onde ela já está e não rebaixa uma mais nova.
+- Sem a skill em nenhuma pasta da tabela, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
+- Reinstalar sobrescreve só esse arquivo; nada mais na pasta é tocado. Fora dela, só o bloco de referência muda.
 - Quem não usa o comando pode baixar o `SKILL.md` da release, que já traz a versão. O do repositório diz só `dev`.
 
 **O que a skill ensina** (curta, voltada à execução):

@@ -114,7 +114,7 @@ func TestSkillMentionsRealCommands(t *testing.T) {
 			all[f] = true
 		}
 	}
-	cmdRe := regexp.MustCompile(`deployer ([a-z]+)(?: (install|show))?`)
+	cmdRe := regexp.MustCompile(`deployer ([a-z]+)(?: (install|show|update))?`)
 	seen := 0
 	for _, m := range codeSpan.FindAllStringSubmatch(string(skill.Render("1.0.0")), -1) {
 		span := strings.TrimPrefix(m[1], "sudo -n ") // o -n é do sudo

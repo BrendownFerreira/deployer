@@ -44,7 +44,9 @@ var commandGroups = []struct {
 			"Com projects e mais de um projeto, diga de qual são as regras:\n  deployer %s <caminho> --project <projeto> [--target <alvo>]"},
 	}},
 	{"Outros", []command{
-		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project"}, ""},
+		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project --agent claude,codex"},
+			"No terminal, deployer %s pergunta para quem instalar e para quais agentes."},
+		{"skill update", "", "regrava a skill onde ela já está instalada", []string{"deployer skill update"}, ""},
 		{"skill show", "", "imprime a skill", nil, ""},
 		{"version", "", "mostra a versão; com --check, procura uma mais nova", []string{"deployer version --check"}, ""},
 	}},
@@ -148,7 +150,7 @@ func flagRows(fs *flag.FlagSet, keep func(name string) bool) [][2]string {
 	return rows
 }
 
-// cmdHelp atende `help`, `help <comando>` e `help skill`, que tem dois subcomandos.
+// cmdHelp atende `help`, `help <comando>` e `help skill`, que tem três subcomandos.
 func (a *app) cmdHelp(args []string) int {
 	name := strings.Join(args, " ")
 	switch c, ok := findCommand(name); {
@@ -157,11 +159,13 @@ func (a *app) cmdHelp(args []string) int {
 	case ok:
 		printCommandHelp(a.out, c)
 	case name == "skill":
-		install, _ := findCommand("skill install")
-		show, _ := findCommand("skill show")
-		printCommandHelp(a.out, install)
-		fmt.Fprintln(a.out)
-		printCommandHelp(a.out, show)
+		for i, sub := range []string{"skill install", "skill update", "skill show"} {
+			if i > 0 {
+				fmt.Fprintln(a.out)
+			}
+			c, _ := findCommand(sub)
+			printCommandHelp(a.out, c)
+		}
 	default:
 		return a.unknownCommand(append(args, ""), "comando desconhecido: "+name)
 	}

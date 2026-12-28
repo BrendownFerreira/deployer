@@ -63,7 +63,8 @@ type opts struct {
 	tname                                                                             string   // --target
 	proj                                                                              string   // explain --project
 	dir                                                                               string   // skill install --dir
-	project                                                                           bool     // skill install --project
+	project, userWide, noReference, agentSet                                          bool     // skill install --project, --global, --no-reference
+	agent                                                                             string   // skill install --agent
 }
 
 func newReport(cmd, target string) *report {
@@ -209,7 +210,10 @@ func yes(line string) bool {
 
 // line lê uma linha de stdin; o leitor é único porque um bufio novo por pergunta perderia o que já leu.
 // Cancelar ctx devolve "" (a leitura fica pendente: o comando está terminando).
-func (a *app) line(ctx context.Context) string {
+func (a *app) line(ctx context.Context) string { return a.lineTo(ctx, a.out) }
+
+// lineTo é o line com a quebra de linha que falta escrita em w, onde a pergunta saiu.
+func (a *app) lineTo(ctx context.Context, w io.Writer) string {
 	if a.rd == nil {
 		a.rd = bufio.NewReader(a.in)
 	}
@@ -221,11 +225,11 @@ func (a *app) line(ctx context.Context) string {
 	select {
 	case s := <-got:
 		if !strings.HasSuffix(s, "\n") { // sem Enter, o que vem depois sairia grudado na pergunta
-			fmt.Fprintln(a.out)
+			fmt.Fprintln(w)
 		}
 		return s
 	case <-ctx.Done():
-		fmt.Fprintln(a.out)
+		fmt.Fprintln(w)
 		return ""
 	}
 }

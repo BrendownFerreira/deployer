@@ -30,19 +30,25 @@ func setVersion(t *testing.T, v string) {
 	t.Cleanup(func() { buildinfo.Version = prev })
 }
 
-func skillEnv(dir string) Env {
-	return Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now, SkillDir: dir}
+func skillEnv(home string) Env {
+	return Env{IsTTY: func() bool { return false }, Getenv: os.Getenv, Now: time.Now, Home: home}
+}
+
+// installIn instala a skill em <home>/.claude/skills.
+func installIn(t *testing.T, home, version string) {
+	t.Helper()
+	if _, err := skill.Install(userSkills(home), version); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSkillOutdatedHint(t *testing.T) {
 	f := setup(t, nil)
 	root := t.TempDir()
-	if _, err := skill.Install(root, "0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	installIn(t, root, "0.1.0")
 	setVersion(t, "1.0.0")
 	code, out, errs := runEnv(skillEnv(root), "plan", "local", "-c", f.cfg)
-	if code != 0 || !strings.Contains(errs, "skill do deployer desatualizada (v0.1.0); rode: deployer skill install") {
+	if code != 0 || !strings.Contains(errs, "skill do deployer desatualizada (v0.1.0); rode: deployer skill update") {
 		t.Fatalf("code=%d stderr=%q", code, errs)
 	}
 	if strings.Contains(out, "desatualizada") {
@@ -53,11 +59,11 @@ func TestSkillOutdatedHint(t *testing.T) {
 	if code != 0 || strings.Contains(errs, "desatualizada") {
 		t.Fatalf("--json: code=%d stderr=%q", code, errs)
 	}
-	if w := jsonOf(t, out)["warnings"].([]any); !slices.ContainsFunc(w, func(x any) bool { return strings.Contains(x.(string), "deployer skill install") }) {
+	if w := jsonOf(t, out)["warnings"].([]any); !slices.ContainsFunc(w, func(x any) bool { return strings.Contains(x.(string), "deployer skill update") }) {
 		t.Fatalf("warnings sem o aviso: %v", w)
 	}
 
-	if code, _, errs = runEnv(skillEnv(root), "validate", "-c", f.cfg); code != 0 || !strings.Contains(errs, "deployer skill install") {
+	if code, _, errs = runEnv(skillEnv(root), "validate", "-c", f.cfg); code != 0 || !strings.Contains(errs, "deployer skill update") {
 		t.Fatalf("validate: code=%d stderr=%q", code, errs)
 	}
 }
@@ -66,16 +72,16 @@ func TestSkillOutdatedHintSkipped(t *testing.T) {
 	f := setup(t, nil)
 	garbage := func(body string) string {
 		d := t.TempDir()
-		_ = os.MkdirAll(filepath.Join(d, "deployer"), 0o755)
-		_ = os.WriteFile(filepath.Join(d, "deployer", "SKILL.md"), []byte(body), 0o644)
+		_ = os.MkdirAll(filepath.Join(userSkills(d), "deployer"), 0o755)
+		_ = os.WriteFile(filepath.Join(userSkills(d), "deployer", "SKILL.md"), []byte(body), 0o644)
 		return d
 	}
 	old := t.TempDir()
-	_, _ = skill.Install(old, "0.1.0")
+	installIn(t, old, "0.1.0")
 	cur := t.TempDir()
-	_, _ = skill.Install(cur, "1.0.0")
+	installIn(t, cur, "1.0.0")
 	newer := t.TempDir()
-	_, _ = skill.Install(newer, "2.0.0")
+	installIn(t, newer, "2.0.0")
 	for name, tc := range map[string]struct{ ver, dir string }{
 		"dev":                        {"dev", old},
 		"sem skill":                  {"1.0.0", t.TempDir()},
@@ -83,7 +89,7 @@ func TestSkillOutdatedHintSkipped(t *testing.T) {
 		"sem versão":                 {"1.0.0", garbage("---\nname: deployer\n---\n")},
 		"igual":                      {"1.0.0", cur},
 		"mais nova":                  {"1.0.0", newer},
-		"SkillDir vazio":             {"1.0.0", ""},
+		"Home vazia":                 {"1.0.0", ""},
 		"versão do binário inválida": {"1.0.0-", old},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -98,7 +104,7 @@ func TestSkillOutdatedHintSkipped(t *testing.T) {
 
 func TestSkillOutdatedHintKeepsExitCode(t *testing.T) {
 	root := t.TempDir()
-	_, _ = skill.Install(root, "0.1.0")
+	installIn(t, root, "0.1.0")
 	setVersion(t, "1.0.0")
 	code, _, errs := runEnv(skillEnv(root), "validate", "-c", filepath.Join(t.TempDir(), "nao-existe.json"))
 	if code == 0 || !strings.Contains(errs, "erro:") {
@@ -110,7 +116,7 @@ func TestSkillInstallCmd(t *testing.T) {
 	setVersion(t, "1.0.0")
 	root := t.TempDir()
 	old := t.TempDir()
-	_, _ = skill.Install(old, "0.1.0")
+	installIn(t, old, "0.1.0")
 
 	// com --dir; a skill padrão está velha, mas o install não avisa
 	code, out, errs := runEnv(skillEnv(old), "skill", "install", "--dir", root)
@@ -122,13 +128,13 @@ func TestSkillInstallCmd(t *testing.T) {
 		t.Fatalf("versão instalada %q %v", v, ok)
 	}
 
-	// sem --dir usa Env.SkillDir
+	// sem --dir usa ~/.claude/skills
 	code, out, _ = runEnv(skillEnv(old), "skill", "install")
-	if code != 0 || strings.TrimSpace(out) != filepath.Join(old, "deployer", "SKILL.md") {
+	if code != 0 || strings.TrimSpace(out) != filepath.Join(userSkills(old), "deployer", "SKILL.md") {
 		t.Fatalf("code=%d out=%q", code, out)
 	}
-	if v, _ := skill.InstalledVersion(old); v != "1.0.0" {
-		t.Fatalf("SkillDir não foi atualizado: %q", v)
+	if v, _ := skill.InstalledVersion(userSkills(old)); v != "1.0.0" {
+		t.Fatalf("a skill do usuário não foi atualizada: %q", v)
 	}
 }
 
@@ -178,7 +184,8 @@ func TestCommandsComeFromFlagSets(t *testing.T) {
 		"version":       {"--check"},
 		"validate":      {"--json"},
 		"trust":         {"-c", "--json"},
-		"skill install": {"--dir", "--project"},
+		"skill install": {"--dir", "--project", "--global", "--agent", "-y", "--yes", "--no-reference"},
+		"skill update":  {},
 		"skill show":    {},
 	} {
 		got, ok := c[cmd]
@@ -363,7 +370,7 @@ func TestInitJSONErrorHasFormat(t *testing.T) {
 	}
 }
 
-func TestSkillInstallNeedsDirWhenNoSkillDir(t *testing.T) {
+func TestSkillInstallNeedsDirWhenNoHome(t *testing.T) {
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "USERPROFILE"} {
 		t.Setenv(k, home)
@@ -435,3 +442,5 @@ func TestSkillConfigExample(t *testing.T) {
 		t.Fatalf("exemplo da skill inválido: %d %s", code, errs)
 	}
 }
+
+func userSkills(home string) string { return filepath.Join(home, ".claude", "skills") }
