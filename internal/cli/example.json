@@ -1,7 +1,5 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
-  "env_file": ".env",
-  "source": ".",
   "exclude": [
     ".git/",
     "node_modules/",
@@ -20,28 +18,19 @@
     "bootstrap/cache/*.php",
     "database/*.sqlite*"
   ],
+  "projects": {
+    "site": {
+      "path": ".",
+      "targets": ["prod"]
+    }
+  },
   "targets": {
     "prod": {
       "type": "sftp",
-      "host": "${DEPLOY_PROD_HOST}",
-      "port": 22,
-      "user": "${DEPLOY_PROD_USER}",
-      "path": "${DEPLOY_PROD_PATH}",
-      "key_file": "~/.ssh/deploy_ed25519",
-      "passphrase_env": "DEPLOY_KEY_PASS",
+      "host": "example.com",
+      "user": "deploy",
+      "path": "/var/www/my-site",
       "concurrency": 8
-    },
-    "shared-hosting": {
-      "type": "ftp",
-      "host": "ftp.example.com",
-      "user": "u123",
-      "password_env": "SHARED_FTP_PASS",
-      "tls": "explicit",
-      "path": "/my-app"
-    },
-    "nas": {
-      "type": "local",
-      "path": "//nas/sites/app"
     }
   }
 }

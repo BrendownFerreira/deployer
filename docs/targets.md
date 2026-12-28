@@ -1,6 +1,6 @@
 # Targets and login
 
-A target is a place you deploy to. Give each one a name and use it in the commands: `deployer push prod`, `deployer push staging`.
+A target is a place you deploy to: only the server, the login and the base folder. Give each one a name and write it in the `targets` of a [project](projects.md). `deployer push --target prod` sends only what goes there.
 
 - [SFTP](#sftp): most servers and VPS
 - [FTP](#ftp): shared hosting
@@ -72,8 +72,10 @@ for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
 It shows one line for each key of the server. The fingerprint is right when it is the same as **one** of them. Then run once:
 
 ```sh
-deployer push prod --dry-run --accept-new-host
+deployer push --target prod --dry-run --accept-new-host
 ```
+
+Without `--target`, it accepts the new key of every server in the file.
 
 That saves the server's key and shows the plan, without deploying. If the key of a known server **changes**, it is always an error, because someone may be intercepting the connection. If you know why it changed, see `key mismatch` in [Troubleshooting](troubleshooting.md#connection).
 
@@ -110,7 +112,7 @@ FTP does less than SFTP: it cannot run commands on the server, and some servers 
 }
 ```
 
-`path` can be a folder on this computer or on the network. It cannot be the folder you send (`source`), or be inside it, or contain it.
+`path` can be a folder on this computer or on the network. It cannot be the folder you send (the project's `source`), or be inside it, or contain it.
 
 A local target asks for your [trust](trust.md) the first time.
 

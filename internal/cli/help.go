@@ -14,6 +14,7 @@ type command struct {
 	name, args, sum string
 	examples        []string
 	note            string // depois do uso
+	use             string // argumentos com projects; o help mostra estes, e args fica para o formato simples
 }
 
 func (c command) usage() string {
@@ -23,7 +24,7 @@ func (c command) usage() string {
 	return "deployer " + c.name + " " + c.args
 }
 
-const projectsNote = "Com projects no deployer.json, os argumentos são os nomes dos projetos; sem nenhum, vão todos:\n  deployer %s [projeto...] [--target <alvo>]"
+const projectsNote = "Sem nome, vão todos os projetos do deployer.json, na ordem do arquivo.\nSem projects no config, o argumento é o alvo: deployer %s <alvo>"
 
 // commandGroups está na ordem em que o help geral mostra.
 var commandGroups = []struct {
@@ -31,24 +32,28 @@ var commandGroups = []struct {
 	cmds  []command
 }{
 	{"Deploy", []command{
-		{"plan", "<alvo>", "mostra o que seria enviado e apagado, sem alterar nada", []string{"deployer plan prod", "deployer plan site --target prod"}, projectsNote},
-		{"push", "<alvo>", "envia as mudanças para o alvo, depois de mostrar o plano", []string{"deployer push prod", "deployer push prod --yes --json", "deployer push site api"}, projectsNote},
-		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o alvo declara em pull", []string{"deployer pull prod", "deployer pull prod backups --dry-run", "deployer pull site logs --target prod"},
-			"Com projects no deployer.json, o primeiro argumento é o projeto; com mais de um alvo, diga qual:\n  deployer %s <projeto> [origem[/caminho]...] [--target <alvo>]"},
+		{"plan", "<alvo>", "mostra o que seria enviado e apagado, sem alterar nada", []string{"deployer plan", "deployer plan site --target prod"}, projectsNote,
+			"[projeto...] [--target <alvo>]"},
+		{"push", "<alvo>", "envia as mudanças para o alvo, depois de mostrar o plano", []string{"deployer push", "deployer push site", "deployer push --target prod", "deployer push site --yes --json"}, projectsNote,
+			"[projeto...] [--target <alvo>]"},
+		{"pull", "<alvo> [origem[/caminho]...]", "traz do servidor o que o projeto declara em pull", []string{"deployer pull site", "deployer pull site backups --dry-run", "deployer pull site logs --target prod"},
+			"Com mais de um alvo no projeto, --target é obrigatório.\nSem projects no config, o argumento é o alvo: deployer %s <alvo> [origem[/caminho]...]",
+			"<projeto> [origem[/caminho]...] [--target <alvo>]"},
 	}},
 	{"Configuração", []command{
-		{"init", "", "cria um deployer.json de exemplo", []string{"deployer init"}, ""},
-		{"validate", "", "confere o deployer.json", []string{"deployer validate", "deployer validate --target prod"}, ""},
-		{"trust", "", "confia no deployer.json atual, o que plan, push e pull podem exigir", []string{"deployer trust"}, ""},
-		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php --target prod", "deployer explain .env --project site"},
-			"Com projects e mais de um projeto, diga de qual são as regras:\n  deployer %s <caminho> --project <projeto> [--target <alvo>]"},
+		{"init", "", "cria um deployer.json de exemplo", []string{"deployer init"}, "", ""},
+		{"validate", "", "confere o deployer.json", []string{"deployer validate", "deployer validate --target prod"}, "", ""},
+		{"trust", "", "confia no deployer.json atual, o que plan, push e pull podem exigir", []string{"deployer trust"}, "", ""},
+		{"explain", "<caminho>", "mostra se um caminho é excluído e a permissão que ele recebe", []string{"deployer explain public/index.php", "deployer explain .env --project site"},
+			"Com mais de um projeto, --project é obrigatório.\nSem projects no config: deployer %s <caminho> [--target <alvo>]",
+			"<caminho> [--project <projeto>] [--target <alvo>]"},
 	}},
 	{"Outros", []command{
 		{"skill install", "", "instala a skill que ensina agentes a usar o deployer", []string{"deployer skill install", "deployer skill install --project --agent claude,codex"},
-			"No terminal, deployer %s pergunta para quem instalar e para quais agentes."},
-		{"skill update", "", "regrava a skill onde ela já está instalada", []string{"deployer skill update"}, ""},
-		{"skill show", "", "imprime a skill", nil, ""},
-		{"version", "", "mostra a versão; com --check, procura uma mais nova", []string{"deployer version --check"}, ""},
+			"No terminal, deployer %s pergunta para quem instalar e para quais agentes.", ""},
+		{"skill update", "", "regrava a skill onde ela já está instalada", []string{"deployer skill update"}, "", ""},
+		{"skill show", "", "imprime a skill", nil, "", ""},
+		{"version", "", "mostra a versão; com --check, procura uma mais nova", []string{"deployer version --check"}, "", ""},
 	}},
 }
 
@@ -78,6 +83,9 @@ func printHelp(w io.Writer) {
 		fmt.Fprintf(w, "\n%s:\n", g.title)
 		for _, c := range g.cmds {
 			args, _, _ := strings.Cut(c.args, "[") // os opcionais ficam no help do comando
+			if c.use != "" {
+				args, _, _ = strings.Cut(c.use, " ")
+			}
 			fmt.Fprintf(w, "  %-20s  %s\n", strings.TrimSpace(c.name+" "+args), c.sum)
 		}
 	}
@@ -100,7 +108,11 @@ Documentação: https://github.com/BrendownFerreira/deployer
 }
 
 func printCommandHelp(w io.Writer, c command) {
-	fmt.Fprintf(w, "deployer %s: %s\n\nUso:\n  %s\n", c.name, c.sum, c.usage()+" [opções]")
+	use := c.usage()
+	if c.use != "" {
+		use = "deployer " + c.name + " " + c.use
+	}
+	fmt.Fprintf(w, "deployer %s: %s\n\nUso:\n  %s [opções]\n", c.name, c.sum, use)
 	if c.note != "" {
 		fmt.Fprintf(w, "\n"+c.note+"\n", c.name)
 	}

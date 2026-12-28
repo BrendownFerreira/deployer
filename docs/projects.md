@@ -1,8 +1,8 @@
 # Several projects in one config
 
-One `deployer.json` can deploy several projects, such as a site and its API, even from separate repositories. One command sends them all, with one plan and one question.
+A `deployer.json` lists one or more *projects*. With more than one, such as a site and its API, even from separate repositories, one command sends them all, with one plan and one question.
 
-For a single project, keep the [simple format](../README.md#quick-start). It does not change.
+`projects` needs v0.3.0, now [in beta](install.md#beta-versions). A config without it is the [simple format](schema.md#simple-format), which keeps working.
 
 - [The config](#the-config)
 - [Plan and push](#plan-and-push)
@@ -104,12 +104,12 @@ Every build runs before any file is read. So two projects that send the same fol
 "send_as": { ".env.production": ".env" }
 ```
 
-The left side is the file on your computer, starting from the project's `path`. The right side is the name on the server. This is the opposite order of [`files`](hooks.md#extra-files-send-the-env), which `send_as` replaces in this format.
+The left side is the file on your computer, starting from the project's `path`. The right side is the name on the server. In the [simple format](schema.md#simple-format) it is called `files`, with the two sides the other way round.
 
 - `send_as` always sends the file, even if it is in `exclude`.
 - It is not sent under its own name too, not even by another project that has the same file.
 - It can be outside the project, such as `../secrets/site.env`.
-- It is never deleted from the server, and arrives with mode `600`, like `files`. The web server must not publish it.
+- It is never deleted from the server, and arrives with mode `600`. The web server must not publish it.
 
 It is sent again whenever it changes. To send it only once and then leave the server's copy alone, use `keep`:
 
@@ -193,7 +193,7 @@ Each project can also have its own `env_file`, whose values win over the one at 
 
 ## Moving from the simple format
 
-1. Move `source`, `exclude`, `permissions`, `files`, `hooks` and `pull` from the target, or from the top, into a project. In the target, leave only the connection.
+1. Move `source`, `exclude`, `permissions`, `files`, `hooks` and `pull` from the target, or from the top, into a project. In the target, leave only the connection. To keep commands such as `deployer push prod`, give the project the name of the target.
 2. Turn each `files` entry around and call it `send_as`.
 3. Paths in the project start from its `path`, not from the folder of `deployer.json`.
 

@@ -10,6 +10,8 @@ Without a `permissions` block, files get `0644` and folders `0755`.
 "permissions": { "preset": "laravel" }
 ```
 
+It goes in a [project](projects.md), or at the top of `deployer.json` for all of them.
+
 This makes `storage/` and `bootstrap/cache/` writable by the group, with everything in them, and `artisan` executable.
 
 ## If your app runs as another user
@@ -39,14 +41,15 @@ Then restart PHP or the web server. Do not use `777`: it lets every user of the 
 - `"0640"` replaces it.
 - `{ "dir": ..., "file": ... }` gives folders and files different modes.
 
-Rules apply in this order: `defaults`, the preset, then `rules` from top to bottom. A block in the root of the file comes before the one in a target.
+Rules apply in this order: `defaults`, the preset, then `rules` from top to bottom. A block at the top of the file comes before the one in a project.
 
 ## Owner and group
 
-In a config with [`projects`](projects.md), `owner` also sets who the files belong to:
+In a project, `owner` also sets who the files belong to (the [simple format](schema.md#simple-format) does not have it):
 
 ```json
 {
+  "exclude": [".env", ".env.*"],
   "projects": {
     "api": {
       "targets": ["vps"],
@@ -73,13 +76,17 @@ In a config with [`projects`](projects.md), `owner` also sets who the files belo
 - With a `root` login and a folder that another account can write to, that account can swap a folder for a link during the push. On SFTP, the upload and the permission changes follow the link, and the uploaded file gets the owner you asked for. On a local folder, the permission changes and the upload of a file that gets an owner do not follow it. The owner change of what is already there does not follow it either, except on an SFTP server that does not run commands.
 - It works on SFTP, and on a local folder on Linux. On FTP and on a local folder on Windows it is an error.
 
+## Folders
+
+To create a folder on the server with its permission, even one that is not in your project, use [`folders`](projects.md#create-folders-on-the-server), not a command.
+
 ## Check the result
 
 ```console
-$ deployer explain bin/start.sh --target prod
+$ deployer explain bin/start.sh
 ```
 
-It prints each rule that matched and the final mode (`modo final`).
+With several projects, add `--project <name>`. In the [simple format](schema.md#simple-format), add `--target <name>`. It prints each rule that matched and the final mode (`modo final`).
 
 ## Good to know
 

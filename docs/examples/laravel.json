@@ -1,7 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "env_file": ".env",
-  "source": ".",
   "exclude": [
     ".git/",
     "node_modules/",
@@ -22,6 +21,15 @@
   ],
   "permissions": {
     "preset": "laravel"
+  },
+  "projects": {
+    "prod": {
+      "targets": ["prod"]
+    },
+    "shared-hosting": {
+      "extends": "prod",
+      "targets": ["shared-hosting"]
+    }
   },
   "targets": {
     "prod": {

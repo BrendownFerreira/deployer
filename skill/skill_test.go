@@ -158,10 +158,10 @@ func TestSkillCoversDesign(t *testing.T) {
 		last = i
 	}
 	for _, want := range []string{
-		"password_env", "deployer plan <alvo> --json", "deployer push <alvo> --yes --json",
+		"password_env", "deployer plan --json", "deployer push --yes --json",
 		"--mirror", "--accept-new-host", "--force-unlock", "deployer explain", "update",
 		"| 0 |", "| 1 |", "| 2 |", "| 3 |", "name: deployer", "description: ",
-		"deployer pull <alvo> --dry-run --json", "deployer pull <alvo> --yes --json", "ou trazer de lá backups, logs e uploads", "origem/arquivo", "dados pessoais",
+		"deployer pull <projeto> --dry-run --json", "deployer pull <projeto> --yes --json", "ou trazer de lá backups, logs e uploads", "origem/arquivo", "dados pessoais",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a skill não cita %q", want)

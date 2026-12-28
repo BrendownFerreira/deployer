@@ -1,11 +1,22 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "env_file": ".env",
-  "source": "dist",
   "exclude": [
+    ".env",
+    ".env.*",
     "*.map",
     "Thumbs.db"
   ],
+  "projects": {
+    "preview": {
+      "source": "dist",
+      "targets": ["preview"]
+    },
+    "site": {
+      "extends": "preview",
+      "targets": ["site"]
+    }
+  },
   "targets": {
     "site": {
       "type": "ftp",

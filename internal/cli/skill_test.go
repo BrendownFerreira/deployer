@@ -313,7 +313,7 @@ func TestSkillJSONContract(t *testing.T) {
 		"plan.sources", "download_files", "download_bytes", "result.downloaded", "result.verified", "result.deleted",
 		"upload", "chmod", "first_deploy", "projects", "project", "target", "status"}
 	cfgRequired := []string{"concurrency", "env_file", "password_env", "passphrase_env", "password", "password_file", "passphrase", "passphrase_file", "key_file", "exclude", "permissions", "hooks", "files", "source", "key",
-		"type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset", "projects", "extends", "send_as", "folders", "symlinks", "owner", "rules", "if_exists"}
+		"targets", "type", "path", "host", "user", "port", "tls", "state_dir", "to", "latest", "remote", "before", "after", "preset", "projects", "extends", "send_as", "folders", "symlinks", "owner", "rules", "if_exists"}
 	known := map[string]bool{"deployer": true, "push": true, "validate": true, "init": true, "explain": true, "skill": true, "version": true, // nomes de comando/produto, conferidos por TestSkillMentionsRealCommands
 		"pull": true, "action": true, "conflict": true, "refused": true, "verify": true, "overwrites": true, "replaces_bytes": true, "created_by_hook": true,
 		"sftp": true, "ftp": true, "local": true, "help": true, "known_hosts": true, "same": true, "create": true, "keep": true, "backup": true, "replace": true, "items": true,

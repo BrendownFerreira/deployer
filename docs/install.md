@@ -59,7 +59,7 @@ To try a change, or a version that was not released yet. You need Git and Go 1.2
 
    ```sh
    go run ./cmd/deployer help
-   go run ./cmd/deployer plan prod -c ../my-site/deployer.json
+   go run ./cmd/deployer plan -c ../my-site/deployer.json
    ```
 
 3. Install it, to use `deployer` in any folder:

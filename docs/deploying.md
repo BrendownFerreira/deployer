@@ -26,7 +26,7 @@ A plan starts with one line of totals, followed by sections. Only the sections w
 
 `Nada a fazer.` means there is nothing to do, and `push` ends without asking.
 
-To skip the question, use `deployer push prod -y` (or `--yes`). Think twice before you add `-y` to `--mirror`: together they delete what `deployer` did not send, without asking.
+To skip the question, use `deployer push -y` (or `--yes`). Think twice before you add `-y` to `--mirror`: together they delete what `deployer` did not send, without asking.
 
 While it works, a line at the bottom of the terminal shows the progress of `plan` and `push`:
 
@@ -61,9 +61,9 @@ Folders in `exclude` are not read at all.
 "exclude": [".env", ".env.*", "node_modules/", "*.log", "storage/logs/*"]
 ```
 
-**An excluded file is never uploaded, never replaced and never deleted on the server.** That is how the server's own `.env` and uploads survive every deploy. The only exception is a file you name in [`files`](hooks.md#extra-files-send-the-env): it is sent, and replaces the one there.
+**An excluded file is never uploaded, never replaced and never deleted on the server.** That is how the server's own `.env` and uploads survive every deploy. The only exception is a file you name in [`send_as`](hooks.md#extra-files-send-the-env): it is sent, and replaces the one there.
 
-`.git/`, `deployer.json`, and the `env_file`, key and password files it names are always excluded. To send only a build folder, set `"source": "dist"`.
+`.git/`, `deployer.json`, and the `env_file`, key and password files it names are always excluded. To send only a build folder, set `"source": "dist"` in the project.
 
 To find out why a file is or is not sent:
 
@@ -88,7 +88,7 @@ Three options change this. Look at the plan before using them:
 | `--allow-empty` | Accepts a project folder with no files, which deletes everything `deployer` sent. Without it the push is refused, in case your build failed |
 | `--force-delete` | Deletes the old files even if some upload failed, for example on a full disk |
 
-`plan` always shows a normal push. To see what `--mirror` would do, run `deployer push prod --mirror --dry-run`.
+`plan` always shows a normal push. To see what `--mirror` would do, run `deployer push --mirror --dry-run`.
 
 ## When a push fails
 
@@ -132,4 +132,4 @@ The lock is kept with the [history](#where-the-history-is-kept), so it only work
 - With [several projects](projects.md), a push locks all of its targets before sending anything.
 - With different users, or a different `host`, `port` or `path`, each one has its own history and its own lock.
 
-If a push dies, for example because its terminal was closed, the next one takes over by itself: after 3 minutes when both run on the same computer, after 30 when the dead one ran on another. To continue sooner, make sure the other push is really dead and run `deployer push prod --force-unlock`.
+If a push dies, for example because its terminal was closed, the next one takes over by itself: after 3 minutes when both run on the same computer, after 30 when the dead one ran on another. To continue sooner, make sure the other push is really dead and run `deployer push --force-unlock`.

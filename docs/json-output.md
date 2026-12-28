@@ -232,7 +232,7 @@ When a push finishes with failed items, the exit code is 1, `error` is absent, a
 
 ## Examples
 
-A plan with one new file and one drifted file:
+These use the simple format, without `projects`: the argument is a target. A plan with one new file and one drifted file:
 
 ```console
 $ deployer plan prod --json

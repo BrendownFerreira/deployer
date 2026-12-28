@@ -8,14 +8,14 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 |---|---|
 | `open deployer.json` | There is no `deployer.json` in this folder. Go to your project folder, or use `-c <file>` |
 | `a pasta de source não existe` | If `source` is a build folder, run your build first. Otherwise, correct the path |
-| `arquivo de files para`, `arquivo de send_as para` | The local file does not exist. In `files` it is the right side, and its path starts from the folder of `deployer.json`. In `send_as` it is the left side, and starts from the `path` of the project |
+| `arquivo de send_as para`, `arquivo de files para` | The local file does not exist. In `send_as` it is the left side, and starts from the `path` of the project. In `files` (simple format) it is the right side, and starts from the folder of `deployer.json` |
 | `fora do formato do deployer.json` | The file has a wrong or missing field. Each line below the message is one problem. If the field is new, update `deployer` |
-| `só vale em alvo sftp` | `remote` hooks need SFTP. Remove them from this target |
+| `só vale em alvo sftp` | `remote` hooks need SFTP. Remove them from the project, or send it only to SFTP targets (in the simple format, remove them from the target) |
 | `alvo "..." não existe` | The name in the command is not in the config. The message lists the ones that are |
 | `deployer.json não confiável` | The config needs your review. See [Trust](trust.md) |
 | `invalid character` | The JSON is broken, usually by a comma missing between two fields or left after the last one |
-| `está em source e em files` | The same file is in the project and in `files`. Add it to `exclude` |
-| `espera 1 argumento(s), recebeu 0` | Name the target: `deployer push prod`. Only a config with [`projects`](projects.md) goes without it |
+| `está em source e em files` | A file of the project has the same destination as one in `send_as` or `files`. Add it to `exclude` |
+| `espera 1 argumento(s), recebeu 0` | Name the project: `deployer pull site`. In the [simple format](schema.md#simple-format), name the target, also for `plan` and `push` |
 | `projeto "..." não existe` | The message lists the projects of the config. For a target, use `--target` |
 | `vão para o mesmo destino`, `fica dentro do de`, `dentro do destino de`, `é, ou contém, a pasta` | A project would write over another one. See [Two projects on the same server](projects.md#two-projects-on-the-same-server) |
 | `enviam a mesma pasta com hooks.local.before diferentes` | Push these projects one at a time. See [What happens in a push](projects.md#what-happens-in-a-push) |
@@ -80,7 +80,7 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `alterado aqui desde o último pull`, `o conteúdo local é diferente` | A conflict: your copy is not the one from the server. Keep a copy of yours, then name the source and add `--force`, as below |
 | `origem ... pulada` | The source has a `before` command, and a file in conflict or refused, so nothing ran. Solve that and pull again |
 | `o próximo push para "..." enviaria o que veio do servidor` | Add the lines shown to `exclude`. See [Set it up](pull.md#set-it-up) |
-| `existe aqui, sem registro e com outro tamanho` | A different file with that name is already here. Move it, or name the source and add `--force`: `deployer pull prod logs --force` |
+| `existe aqui, sem registro e com outro tamanho` | A different file with that name is already here. Move it, or name the source and add `--force`: `deployer pull site logs --force` (simple format: the target name) |
 | `o git não ignora o que vem do servidor` | Add the line shown to `.gitignore` |
 | `não deu para conferir o .gitignore` | Git did not answer. Run `git status` in the folder to see why |
 | `não rodou [remoto] depois` | A command after the copy did not run because something did not arrive. Files may be left on the server |

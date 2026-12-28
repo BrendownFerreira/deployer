@@ -1,7 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "env_file": ".env",
-  "source": ".",
   "exclude": [
     ".git/",
     "node_modules/",
@@ -28,29 +27,20 @@
   "permissions": {
     "preset": "laravel"
   },
-  "targets": {
-    "prod": {
-      "type": "sftp",
-      "host": "${DEPLOY_PROD_HOST}",
-      "port": "${DEPLOY_PROD_PORT}",
-      "user": "${DEPLOY_PROD_USER}",
-      "path": "${DEPLOY_PROD_PATH}",
-      "key_file": "${DEPLOY_PROD_KEY}",
-      "concurrency": 8,
-      "files": {
-        ".env": ".env.production"
+  "projects": {
+    "site": {
+      "targets": ["prod"],
+      "send_as": { ".env.production": ".env" },
+      "symlinks": {
+        "public/storage": "../storage/app/public",
+        "public_html": { "to": "public", "if_exists": "backup" }
       },
       "hooks": {
         "local": {
-          "before": [
-            "npm run build"
-          ]
+          "before": ["npm run build"]
         },
         "remote": {
           "after": [
-            "[ -L public_html ] || [ ! -d public_html ] || mv -T public_html public_html.old",
-            "ln -sfnT public public_html",
-            "ln -sfnT ../storage/app/public public/storage",
             "/opt/alt/php85/usr/bin/php \"$(command -v composer)\" install --no-dev --optimize-autoloader --no-interaction --prefer-dist",
             "/opt/alt/php85/usr/bin/php artisan migrate --force",
             "/opt/alt/php85/usr/bin/php artisan config:cache",
@@ -59,6 +49,17 @@
           ]
         }
       }
+    }
+  },
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "${DEPLOY_PROD_HOST}",
+      "port": "${DEPLOY_PROD_PORT}",
+      "user": "${DEPLOY_PROD_USER}",
+      "path": "${DEPLOY_PROD_PATH}",
+      "key_file": "${DEPLOY_PROD_KEY}",
+      "concurrency": 8
     }
   }
 }

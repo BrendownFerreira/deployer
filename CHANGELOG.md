@@ -19,6 +19,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `deployer skill update` rewrites the guide where it is already installed. The warning about an old guide now looks at every agent folder and suggests it.
 - `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
 - The key, password and passphrase files named in the config are never sent, even when they are inside the project.
+- A new example, [multi-project.json](docs/examples/multi-project.json): an API, a site, its test copy and the docs.
+
+### Changed
+
+- `deployer init` now writes a config with `projects`: one project and one SFTP target, with example values and no `env_file`, `${VAR}` or password. `deployer validate` accepts it as it is.
+- The examples use `projects`, with `send_as` and `symlinks` in place of `files` and `ln` commands. Those with two targets have one project per target, with the same name, so `deployer push prod` works as before; `deployer push` alone sends both.
+- [static.json](docs/examples/static.json) and [node-hooks.json](docs/examples/node-hooks.json) now keep every `.env` file of your computer out. If you started from them, add `".env"` and `".env.*"` to `exclude`.
+- `deployer help` shows the commands with projects first.
 
 ### Fixed
 

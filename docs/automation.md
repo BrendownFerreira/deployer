@@ -7,12 +7,12 @@ How to run `deployer` in scripts and CI.
 ```sh
 deployer validate --target prod
 deployer trust                  # only for reviewed code: see below
-deployer push prod --yes
+deployer push --target prod --yes
 ```
 
 - `--yes`, or `-y`, answers the `push` or `pull` question. Without a terminal and without `--yes`, they stop with an error instead of waiting.
 - `deployer trust` is needed only for [some configs](trust.md#which-configs-need-it). Never run it on pull requests from other people.
-- With [several projects](projects.md), there is no target in the command: `deployer push --yes` sends them all.
+- `deployer push --yes` sends [every project](projects.md). Name the ones you want, or use `--target`.
 - The update check is off when the `CI` variable is set.
 
 ## Secrets and server key
@@ -59,6 +59,8 @@ jobs:
           deployer push prod --yes
 ```
 
+v0.2.0, pinned here, reads the [simple format](schema.md#simple-format): `prod` is a target.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -73,8 +75,8 @@ jobs:
 Add `--json` to get one JSON object instead of text. `push` and `pull` then need `--yes`:
 
 ```sh
-deployer plan prod --json
-deployer push prod --yes --json
+deployer plan --json
+deployer push --yes --json
 ```
 
 Check the exit code first, then `error` and `result.failed`. The [`--json` reference](json-output.md) describes every field.

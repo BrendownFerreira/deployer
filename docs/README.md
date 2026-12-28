@@ -11,7 +11,7 @@ New here? Start with the [quick start](../README.md#quick-start).
 | [Targets and login](targets.md) | SFTP, FTP and local folders; keys and passwords |
 | [Permissions](permissions.md) | File and folder modes on the server |
 | [Hooks, extra files and variables](hooks.md) | Commands around a deploy, the production `.env`, `${VAR}` |
-| [Several projects](projects.md) | One config and one command for a site, its API and more |
+| [Several projects](projects.md) | Projects in one config: a site, its API and more |
 | [Bringing files back](pull.md) | `deployer pull` for backups, logs and uploads |
 | [Trust](trust.md) | Why `deployer` asks before using some configs |
 | [Automation](automation.md) | Scripts, CI and exit codes |

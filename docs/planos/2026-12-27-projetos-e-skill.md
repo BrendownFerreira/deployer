@@ -329,8 +329,8 @@ Um ramo, `feat/projetos`. Cada etapa fecha com testes escritos antes, suíte no 
 - [x] **7. `owner`.** Aparece no resumo da confiança. Testes: só o que difere entra no plano; nome desconhecido para antes de enviar; `2775` continua depois da troca; recusa do servidor aparece por item.
 - [x] **8. `pull` e `explain` por projeto.** Testes: destino na pasta do projeto; a regra "o que volta não pode ser enviado" confere todos os projetos.
 - [x] **9. Instalador da skill.** Independe das etapas 2 a 8. Testes, com home e projeto temporários: detecção de cada agente; escolha por número, "todos" e Enter; duas instalações deixam um bloco; CRLF, BOM e resto do arquivo iguais; link; sem terminal não pergunta; `update` só onde já existe; aviso em cada pasta.
-- [ ] **10. `init`, exemplos e docs.** Tabela abaixo.
-- [ ] **11. Fechamento.** Suíte no Windows e no Linux, corrida (`-race`) no push de vários projetos, e um teste num servidor SFTP real, **com autorização antes**. Este arquivo sai; as decisões vão para `docs/design/projects.md`.
+- [x] **10. `init`, exemplos e docs.** Tabela abaixo.
+- [ ] **11. Fechamento.** Suíte no Windows e no Linux, corrida (`-race`) no push de vários projetos, e um teste num servidor SFTP real, **com autorização antes**. Quando a próxima beta sair, trocar a versão citada em `docs/install.md`: a v0.3.0-beta.2 não lê `projects`. Este arquivo sai; as decisões vão para `docs/design/projects.md`.
 
 As etapas 1 e 9 são úteis sozinhas e podem sair numa beta antes do resto, se você quiser.
 

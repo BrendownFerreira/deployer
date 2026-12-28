@@ -1,16 +1,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "env_file": ".env",
-  "source": "dist-deploy",
-  "targets": {
-    "prod": {
-      "type": "sftp",
-      "host": "${DEPLOY_SSH_HOST}",
-      "user": "deploy",
-      "path": "/opt/my-app",
-      "concurrency": 8,
-      "exclude": ["data/", "node_modules/", ".env"],
-      "files": { ".env": "${SECRETS_DIR}/my-app.prod.env" },
+  "projects": {
+    "app": {
+      "source": "dist-deploy",
+      "targets": ["prod"],
+      "exclude": ["data/", "node_modules/", ".env", ".env.*"],
+      "send_as": { "${SECRETS_DIR}/my-app.prod.env": ".env" },
       "hooks": {
         "local": { "before": ["npm run build"] },
         "remote": {
@@ -22,6 +18,15 @@
           ]
         }
       }
+    }
+  },
+  "targets": {
+    "prod": {
+      "type": "sftp",
+      "host": "${DEPLOY_SSH_HOST}",
+      "user": "deploy",
+      "path": "/opt/my-app",
+      "concurrency": 8
     }
   }
 }
