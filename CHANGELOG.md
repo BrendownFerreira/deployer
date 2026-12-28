@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0-beta.3] - 2026-12-28
+
 ### Added
 
-- Several projects in one `deployer.json`, with `projects`: each one has its folder, rules and commands, and `deployer push` sends them all with one question. `deployer push site api` and `--target` choose which. Configs without `projects` work as before. See [Several projects](docs/projects.md).
+- Several projects in one `deployer.json`, with `projects`: each one has its folder, rules and commands, and `deployer push` sends them all with one question. `deployer push site api` and `--target` choose which. Configs without `projects` work as before; v0.3.0-beta.2 and earlier refuse a config that has it (exit 2). See [Several projects](docs/projects.md).
 - With `projects`, `deployer pull <project>` brings files into the folder of that project, and `deployer explain <path> --project <name>` shows its rules. See [Bring files back and explain a path](docs/projects.md#bring-files-back-and-explain-a-path).
 - In a project, `send_as` with `"if_exists": "keep"` sends a file only when the server does not have it yet.
 - In a project, `folders` creates folders on the server with the permission you choose, even when they are in `exclude`. See [Create folders on the server](docs/projects.md#create-folders-on-the-server).
@@ -236,6 +238,7 @@ Pre-release: see [Beta versions](docs/install.md#beta-versions).
 - An unreadable newest manifest is a warning, and the plan falls back to a first deploy.
 - The release `SKILL.md` carries the release version.
 
+[0.3.0-beta.3]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.3
 [0.3.0-beta.2]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.2
 [0.3.0-beta.1]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.3.0-beta.1
 [0.2.0]: https://github.com/BrendownFerreira/deployer/releases/tag/v0.2.0
