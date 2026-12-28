@@ -387,3 +387,31 @@ func TestNotIgnoredRunsNothingFromTheRepository(t *testing.T) {
 		})
 	}
 }
+
+// O config alcançado por um link para dentro do "to": o texto não mostra, e um arquivo do servidor cairia por cima dele.
+func TestCheckDestLinkedConfig(t *testing.T) {
+	for name, make := range map[string]func(t *testing.T, proj, real string) string{
+		"pasta": func(t *testing.T, proj, _ string) string {
+			link(t, filepath.Join(proj, "in"), filepath.Join(proj, "atalho"))
+			return filepath.Join(proj, "atalho", "deployer.json")
+		},
+		"arquivo": func(t *testing.T, proj, real string) string {
+			p := filepath.Join(proj, "deployer.json")
+			if err := os.Symlink(real, p); err != nil {
+				t.Skip("a máquina não deixa criar symlink: ", err)
+			}
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := t.TempDir()
+			real := filepath.Join(proj, "in", "deployer.json")
+			write(t, real, "{}")
+			cfgPath := make(t, proj, real)
+			err := CheckDest(&config.Config{Dir: proj}, cfgPath, &config.Target{Name: "prod", Type: "sftp"}, &config.PullSource{Name: "o", Path: "x", To: "in"})
+			if !errors.Is(err, config.ErrConfig) || !strings.Contains(err.Error(), "contém o arquivo de configuração") {
+				t.Error(err)
+			}
+		})
+	}
+}

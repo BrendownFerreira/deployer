@@ -1,6 +1,8 @@
 package perm
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
@@ -197,5 +199,42 @@ func TestFilesModeIgnoresPreset(t *testing.T) {
 	}
 	if m := r.FilesMode("storage/app.env"); m != 0o600 {
 		t.Fatalf("preset não vale para files: %04o", m)
+	}
+}
+
+// Usuário e grupo se decidem separados, na ordem das regras; a parte que ninguém define fica vazia.
+func TestOwnerRules(t *testing.T) {
+	r := mustNew(t,
+		&config.Permissions{Owner: []config.OwnerRule{{Pattern: "*", Owner: "root:adm"}, {Pattern: "*.log", Owner: ":log"}}},
+		&config.Permissions{Owner: []config.OwnerRule{{Pattern: "up/", Owner: "app"}, {Pattern: "up/keep.txt", Owner: "bob:staff"}}})
+	for _, c := range []struct {
+		path, user, group string
+		dir               bool
+	}{
+		{"a.txt", "root", "adm", false},
+		{"a.log", "root", "log", false},
+		{"up", "app", "adm", true},
+		{"up/f.log", "app", "log", false},
+		{"up/keep.txt", "bob", "staff", false},
+	} {
+		if u, g := r.Owner(c.path, c.dir); u != c.user || g != c.group {
+			t.Errorf("%s: %q:%q, queria %q:%q", c.path, u, g, c.user, c.group)
+		}
+	}
+	if u, g := mustNew(t, nil, nil).Owner("a", false); u != "" || g != "" {
+		t.Errorf("sem regra: %q:%q", u, g)
+	}
+	if _, err := New(&config.Permissions{Owner: []config.OwnerRule{{Pattern: "!a", Owner: "x"}}}, nil); err == nil {
+		t.Error(`padrão com "!" aceito`)
+	}
+}
+
+func TestOwnerKeepsFileOrder(t *testing.T) {
+	var p config.Permissions
+	if err := json.Unmarshal([]byte(`{"owner":{"z":"a","*":":b","m":"c:d"}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if want := []config.OwnerRule{{Pattern: "z", Owner: "a"}, {Pattern: "*", Owner: ":b"}, {Pattern: "m", Owner: "c:d"}}; !slices.Equal(p.Owner, want) {
+		t.Errorf("%v", p.Owner)
 	}
 }

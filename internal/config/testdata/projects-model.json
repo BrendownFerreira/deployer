@@ -1,0 +1,83 @@
+{
+  "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
+  "env_file": ".env.servidores",
+  "exclude": ["/.github/", "/.vscode/", "/.claude/", "/.agents/", ".env", ".env.*"],
+  "projects": {
+    "api": {
+      "path": "../minha-api",
+      "to": "api",
+      "targets": ["vps"],
+      "exclude": ["/node_modules/", "/tests/", "/uploads/*"],
+      "send_as": { ".env.production": ".env" },
+      "folders": { "uploads": "2775", "logs": "2775" },
+      "permissions": {
+        "rules": { "bin/start.sh": "+x" },
+        "owner": { "uploads/": ":www-data" }
+      },
+      "hooks": {
+        "remote": { "after": ["npm ci --omit=dev", "sudo -n systemctl restart api"] }
+      }
+    },
+    "site": {
+      "path": ".",
+      "targets": ["hospedagem"],
+      "env_file": ".env",
+      "exclude": ["/node_modules/", "/vendor/", "/public/hot", "/storage/logs/*"],
+      "send_as": { ".env.production": ".env" },
+      "folders": { "storage/app/public": "0775", "storage/framework/sessions": "0775" },
+      "permissions": { "preset": "laravel" },
+      "symlinks": {
+        "public/storage": "../storage/app/public",
+        "public_html": { "to": "public", "if_exists": "backup" }
+      },
+      "hooks": {
+        "local": { "before": ["npm run build"] },
+        "remote": {
+          "after": [
+            "/opt/alt/php85/usr/bin/php \"$(command -v composer)\" install --no-dev --optimize-autoloader --no-interaction --prefer-dist",
+            "/opt/alt/php85/usr/bin/php artisan migrate --force",
+            "/opt/alt/php85/usr/bin/php artisan optimize"
+          ]
+        }
+      },
+      "pull": { "logs": { "path": "storage/logs", "to": "storage/logs/prod" } }
+    },
+    "site-teste": {
+      "extends": "site",
+      "env_file": ".env.teste",
+      "send_as": { ".env.teste": ".env" }
+    },
+    "docs": {
+      "path": "../minha-doc",
+      "source": "dist",
+      "targets": ["ftp-docs"],
+      "hooks": { "local": { "before": ["npm run build"] } }
+    }
+  },
+  "targets": {
+    "vps": {
+      "type": "sftp",
+      "host": "${VPS_HOST}",
+      "user": "deploy",
+      "path": "/var/www",
+      "key_file": "~/.ssh/id_ed25519",
+      "passphrase_file": "~/.secrets/vps.txt"
+    },
+    "hospedagem": {
+      "type": "sftp",
+      "host": "${DEPLOY_HOST}",
+      "port": "${DEPLOY_PORT}",
+      "user": "${DEPLOY_USER}",
+      "path": "${DEPLOY_PATH}",
+      "key_file": "${DEPLOY_KEY}",
+      "concurrency": 8
+    },
+    "ftp-docs": {
+      "type": "ftp",
+      "host": "ftp.example.com",
+      "user": "docs",
+      "password": "uma-senha-fixa",
+      "path": "/docs"
+    }
+  }
+}

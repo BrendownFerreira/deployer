@@ -3,6 +3,7 @@
 `deployer` is a single program for Windows and Linux, on x64 and ARM64. Pick one of the ways below.
 
 - [With Go](#with-go)
+- [From the source code](#from-the-source-code)
 - [Windows](#windows)
 - [Linux](#linux)
 - [Updating](#updating)
@@ -17,9 +18,63 @@ go install github.com/BrendownFerreira/deployer/cmd/deployer@latest
 deployer version
 ```
 
-If the terminal does not find `deployer`, add Go's program folder to your `PATH`. It is the one printed by `go env GOBIN`, or the `bin` folder inside `go env GOPATH` when the first is empty.
+If the terminal does not find `deployer`, [add Go's folder to your `PATH`](#add-gos-folder-to-your-path).
 
 Version `v0.2.0` installed this way calls itself `dev`. It works, but never tells you about new versions. Later versions show their number.
+
+### Add Go's folder to your `PATH`
+
+`go install` puts the program in the folder of `go env GOBIN` or, when that is empty, in the `bin` folder inside `go env GOPATH`.
+
+Windows, in PowerShell:
+
+```powershell
+$bin = go env GOBIN
+if (-not $bin) { $bin = Join-Path (go env GOPATH) "bin" }
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($path -split ";") -notcontains $bin) { [Environment]::SetEnvironmentVariable("Path", "$path;$bin", "User") }
+```
+
+Linux, with bash (for zsh, use `~/.zshrc`):
+
+```sh
+bin=$(go env GOBIN)
+echo "export PATH=\"\$PATH:${bin:-$(go env GOPATH)/bin}\"" >> ~/.bashrc
+```
+
+Then open a **new** terminal and run `deployer version`.
+
+## From the source code
+
+To try a change, or a version that was not released yet. You need Git and Go 1.27.5 or newer.
+
+1. Get the code:
+
+   ```sh
+   git clone https://github.com/BrendownFerreira/deployer.git
+   cd deployer
+   ```
+
+2. Run it without installing. `-c` points to the config of your project:
+
+   ```sh
+   go run ./cmd/deployer help
+   go run ./cmd/deployer plan -c ../my-site/deployer.json
+   ```
+
+3. Install it, to use `deployer` in any folder:
+
+   ```sh
+   go install ./cmd/deployer
+   ```
+
+   It goes to the same folder as in [With Go](#with-go), and replaces the version that is there. If the terminal does not find it, [add that folder to your `PATH`](#add-gos-folder-to-your-path).
+
+To only get the program file, run `go build ./cmd/deployer`: it creates `deployer.exe` on Windows, or `deployer` on Linux, in the current folder. Run it from there with `.\deployer.exe version` or `./deployer version`.
+
+To update, run `git pull` and `go install ./cmd/deployer` again. A program built this way shows `versão de desenvolvimento` ("development version") in `deployer version`, unless the code is exactly the one of a release.
+
+To run the tests, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-and-test).
 
 ## Windows
 

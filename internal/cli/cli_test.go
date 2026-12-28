@@ -347,8 +347,8 @@ func TestStateGuardContainment(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			g, und := newStateGuard(context.Background(), homeT{home: c.home, err: c.homeErr}, &c.tg, c.loc)
-			if g.rel != c.wantRel || und != c.undecided {
-				t.Fatalf("rel=%q undecided=%v, quer %q %v", g.rel, und, c.wantRel, c.undecided)
+			if strings.Join(g.rels, ",") != c.wantRel || und != c.undecided {
+				t.Fatalf("rel=%q undecided=%v, quer %q %v", strings.Join(g.rels, ","), und, c.wantRel, c.undecided)
 			}
 		})
 	}
@@ -431,7 +431,7 @@ func TestEscapeControlRunes(t *testing.T) {
 	// o plano mostrado antes de "Aplicar?" não pode carregar o ESC do destino
 	var out, errb bytes.Buffer
 	a := &app{out: &out, err: &errb}
-	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, nil, config.Hooks{}, false)
+	a.printPlan("prod\x1b[2K", plan.Plan{Upload: []string{"ok.txt\x1b[2K\x1b[1A"}, Foreign: []string{"x\ny"}}, "files", nil, nil, config.Hooks{}, false)
 	a.warn(newReport("plan", "x"), false, "aviso com \x1b[31m")
 	a.finish(newReport("plan", "x"), global{}, errors.New("erro com \x1b[31m"))
 	if s := out.String() + errb.String(); strings.ContainsFunc(strings.ReplaceAll(s, "\n", ""), unicode.IsControl) || !strings.Contains(s, `ok.txt\x1b[2K`) {

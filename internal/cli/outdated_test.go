@@ -70,9 +70,7 @@ func TestSkillMissingHint(t *testing.T) {
 		return slices.ContainsFunc(jsonOf(t, out)["warnings"].([]any), func(x any) bool { return strings.Contains(x.(string), "deployer skill install") })
 	}
 	none, inst := t.TempDir(), t.TempDir()
-	if _, err := skill.Install(inst, "9.0.0"); err != nil {
-		t.Fatal(err)
-	}
+	installIn(t, inst, "9.0.0")
 	if !has(none, "", "plan", "local", "--json") || !has(none, "", "validate", "--json") {
 		t.Error("sem skill, plan e validate --json deveriam recomendá-la")
 	}
@@ -86,7 +84,7 @@ func TestSkillMissingHint(t *testing.T) {
 		t.Error("com a skill instalada não recomenda")
 	}
 	if has("", "", "plan", "local", "--json") {
-		t.Error("sem SkillDir não recomenda")
+		t.Error("sem Home não recomenda")
 	}
 	if has(none, "", "push", "local", "--yes", "--json") {
 		t.Error("push não recomenda: o plan já recomendou")

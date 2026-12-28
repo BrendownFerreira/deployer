@@ -38,12 +38,16 @@ type TargetSummary struct {
 	Hooks  config.Hooks
 	Files  map[string]string
 	Pull   []PullSummary // em ordem de nome
+	Links  map[string]config.Link
+	Owner  []config.OwnerRule // permissions.owner, na ordem em que vale
 	Vars   []Var
 	// LocalPath: path de alvo local (texto cru se tiver ${); todo alvo local é sensível, pois um path
 	// dentro do projeto (.git/hooks) também executa código depois
 	LocalPath string
 	// RemoteKey: key que mora em outra máquina (UNC); só ler o arquivo já entrega a conta do Windows ao host
 	RemoteKey string
+	// SecretFiles: password_file e passphrase_file, como estão no config (Name é o caminho)
+	SecretFiles []Var
 }
 
 type Summary struct {
@@ -52,11 +56,21 @@ type Summary struct {
 	SourceOutside string
 	Vars          []Var // da raiz: só source
 	Targets       []TargetSummary
+	Project       string    // com projects, o projeto deste resumo
+	Dir           string    // a pasta do projeto, quando não é a do config: dela saem send_as, env_file e os hooks locais
+	Projects      []Summary // com projects, um por projeto e alvo que tem algo sensível
 }
 
 // ConfigHash é o hash que a confiança guarda: o do arquivo e, com env_file, também o do conteúdo dele, que escolhe
 // servidor e comandos. O NUL não existe num JSON válido, então os dois não se confundem.
 func ConfigHash(cfg *config.Config, data []byte) string {
+	if len(cfg.Projects) > 0 { // o da raiz e o de cada envio, sempre todos: nenhum passa pelo lugar de outro
+		data = slices.Concat(data, []byte("\x00"), cfg.EnvData)
+		for _, j := range cfg.Jobs() {
+			data = slices.Concat(data, []byte("\x00"), j.Config.EnvData)
+		}
+		return Hash(data)
+	}
 	if cfg.EnvFile != "" {
 		data = slices.Concat(data, []byte("\x00"), cfg.EnvData)
 	}
@@ -118,6 +132,28 @@ func pullFrom(local bool, root, p string) string {
 
 // Assess resume o que o config tem de sensível. Hooks vêm crus de cfg; Files e Vars, dos bytes.
 func Assess(cfg *config.Config, data []byte) (Summary, error) {
+	if len(cfg.Projects) == 0 {
+		return assess(cfg, data)
+	}
+	s := Summary{EnvFile: cfg.EnvName}
+	for _, j := range cfg.Jobs() {
+		p, err := assess(j.Config, j.Data)
+		if err != nil {
+			return Summary{}, err
+		}
+		if p.Sensitive {
+			p.Project = j.Config.Project
+			if j.Config.Dir != j.Config.Base {
+				p.Dir = j.Config.Dir
+			}
+			s.Projects = append(s.Projects, p)
+		}
+	}
+	s.Sensitive = s.EnvFile != "" || len(s.Projects) > 0
+	return s, nil
+}
+
+func assess(cfg *config.Config, data []byte) (Summary, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Summary{}, err
@@ -127,9 +163,9 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		return Summary{}, err
 	}
 	// Resolve antes de tudo: resolver um caminho UNC já conecta ao host, com ${VAR} expandida no nome
-	source, out := paths.Resolve(cfg.Dir, cfg.Source)
+	source, out := paths.Resolve(cfg.Base, cfg.Source)
 	if !out {
-		dir, derr := filepath.EvalSymlinks(cfg.Dir)
+		dir, derr := filepath.EvalSymlinks(cfg.Base)
 		src, err := filepath.EvalSymlinks(existing(source))
 		out = derr != nil || err != nil || outside(dir, src)
 	}
@@ -147,7 +183,12 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 	sort.Strings(names)
 	for _, n := range names {
 		t := cfg.Targets[n]
-		g := TargetSummary{Name: n, Hooks: t.Hooks}
+		g := TargetSummary{Name: n, Hooks: t.Hooks, Links: cfg.Symlinks}
+		for _, p := range []*config.Permissions{cfg.Permissions, t.Permissions} {
+			if p != nil {
+				g.Owner = append(g.Owner, p.Owner...)
+			}
+		}
 		fields, _ := rawT[n].(map[string]any)
 		// password_env manda o valor dessa variável como senha ao host; cru, nunca o expandido por Load
 		if r, _ := fields["password_env"].(string); r != "" && !strings.Contains(r, "${") {
@@ -164,12 +205,14 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		}
 		if t.Type == "sftp" && t.Key != "" {
 			home, _ := os.UserHomeDir()
-			base, k := cfg.Dir, paths.ExpandHome(t.Key, home)
+			base, k := cfg.Base, paths.ExpandHome(t.Key, home)
 			if k != t.Key {
 				base = home // a própria home pode morar na rede: não é isso que o config escolheu
 			}
 			if paths.Remote(base, k) {
-				g.RemoteKey, _ = fields["key"].(string)
+				if g.RemoteKey, _ = fields["key_file"].(string); g.RemoteKey == "" {
+					g.RemoteKey, _ = fields["key"].(string)
+				}
 			}
 		}
 		for name := range t.Files {
@@ -197,6 +240,12 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 		for _, k := range keys {
 			switch k {
 			case "tls": // não é expandido
+			case "password_file", "passphrase_file":
+				r, _ := fields[k].(string)
+				g.SecretFiles = append(g.SecretFiles, Var{k, r})
+				if err := walk(k, r, &g.Vars); err != nil {
+					return Summary{}, err
+				}
 			case "files":
 				files, _ := fields[k].(map[string]any)
 				fk := make([]string, 0, len(files))
@@ -208,7 +257,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 					if v, ok := files[name].(string); ok && g.Files != nil {
 						g.Files[name] = v
 					}
-					if err := walk(fmt.Sprintf("files[%q]", name), files[name], &g.Vars); err != nil {
+					if err := walk(cfg.FilesField(name), files[name], &g.Vars); err != nil {
 						return Summary{}, err
 					}
 				}
@@ -218,7 +267,7 @@ func Assess(cfg *config.Config, data []byte) (Summary, error) {
 				}
 			}
 		}
-		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" {
+		if !g.Hooks.Empty() || len(g.Files) > 0 || len(g.Links) > 0 || len(g.Owner) > 0 || len(g.Pull) > 0 || len(g.Vars) > 0 || g.LocalPath != "" || g.RemoteKey != "" || len(g.SecretFiles) > 0 {
 			s.Targets = append(s.Targets, g)
 		}
 	}

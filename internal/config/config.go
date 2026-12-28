@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,32 +42,45 @@ type Rule struct {
 	Value   RuleValue
 }
 
+// OwnerRule é uma linha de permissions.owner: Owner é "usuario", "usuario:grupo" ou ":grupo".
+type OwnerRule struct{ Pattern, Owner string }
+
 type Permissions struct {
 	Preset   string
 	Defaults *ModePair
-	Rules    []Rule // na ordem do arquivo
+	Rules    []Rule      // na ordem do arquivo
+	Owner    []OwnerRule // na ordem do arquivo
 }
 
 type Target struct {
-	Name          string          `json:"-"`
-	Type          string          `json:"type"`
-	Host          string          `json:"host"`
-	User          string          `json:"user"`
-	Path          string          `json:"path"`
-	Key           string          `json:"key"`
-	PassphraseEnv string          `json:"passphrase_env"`
-	PasswordEnv   string          `json:"password_env"`
-	TLS           string          `json:"tls"`
-	StateDir      string          `json:"state_dir"`
-	Port          int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
-	PortRaw       json.RawMessage `json:"port"` // como está no arquivo
-	Keep          int             `json:"keep"`
-	Concurrency   int             `json:"concurrency"`
-	Exclude       []string
-	ExcludeVar    []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
-	Permissions   *Permissions
-	Hooks         Hooks             `json:"hooks"`
-	Files         map[string]string `json:"files"`
+	Name           string          `json:"-"`
+	Type           string          `json:"type"`
+	Host           string          `json:"host"`
+	User           string          `json:"user"`
+	Path           string          `json:"path"`
+	Key            string          `json:"key"`
+	PassphraseEnv  string          `json:"passphrase_env"`
+	PasswordEnv    string          `json:"password_env"`
+	Password       string          `json:"password"`
+	PasswordFile   string          `json:"password_file"`
+	Passphrase     string          `json:"passphrase"`
+	PassphraseFile string          `json:"passphrase_file"`
+	KeyFile        string          `json:"key_file"` // depois de Load, igual a Key
+	TLS            string          `json:"tls"`
+	StateDir       string          `json:"state_dir"`
+	Port           int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
+	PortRaw        json.RawMessage `json:"port"` // como está no arquivo
+	PathVar        bool            `json:"-"`    // path tinha ${ (o valor expandido não vai para mensagens)
+	// Missing: de host, user, port, path e state_dir, os que ficaram sem valor -> a ${VAR}
+	Missing     map[string]string `json:"-"`
+	Keep        int               `json:"keep"`
+	Concurrency int               `json:"concurrency"`
+	Exclude     []string
+	ExcludeVar  []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
+	Permissions *Permissions
+	Hooks       Hooks             `json:"hooks"`
+	Files       map[string]string `json:"files"`
+	FilesRaw    map[string]string `json:"-"` // Files como está no config: o valor de uma ${VAR} não vai para mensagens
 
 	Pull map[string]*PullSource `json:"pull"`
 
@@ -77,7 +91,12 @@ type Target struct {
 	connErr     error    // idem, só nos campos de conexão; ou a sobreposição abaixo, que também impede o pull
 	overlapErr  error    // alvo local: path e source se sobrepõem, quando err já traz uma variável ausente
 	excErr      error    // idem, só no exclude
+	filesErr    error    // idem, só em files e send_as
+	lost        []lostPath
 }
+
+// lostPath é um arquivo que nunca deveria subir e que não se sabe qual é: falta uma variável no caminho dele.
+type lostPath struct{ field, raw string }
 
 // PullSource é uma origem do bloco pull.
 type PullSource struct {
@@ -131,6 +150,10 @@ func (t *Target) Getenv(name string) string {
 
 // ExcludeErr diz se algum exclude do alvo usa variável não definida.
 func (t *Target) ExcludeErr() error { return t.excErr }
+
+// RulesErr é a variável não definida no que decide o que sobe: exclude e send_as. Com projects, o explain sem
+// --target não cobra as de conexão.
+func (t *Target) RulesErr() error { return cmp.Or(t.excErr, t.filesErr) }
 
 // OverlapErr diz se path e source do alvo local se sobrepõem quando Target só mostraria a variável que falta.
 func (t *Target) OverlapErr() error { return t.overlapErr }
@@ -224,12 +247,21 @@ func (h Hooks) Empty() bool {
 }
 
 type Config struct {
-	EnvFile     string `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
-	EnvName     string `json:"-"`        // como está no config, para mensagens
-	EnvData     []byte `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
-	Dir         string `json:"-"`
-	SourceVar   bool   `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
-	Source      string `json:"source"`
+	EnvFile     string            `json:"env_file"` // caminho absoluto depois do Load; "" = sem arquivo
+	EnvName     string            `json:"-"`        // como está no config, para mensagens
+	EnvData     []byte            `json:"-"`        // o conteúdo que o Load usou: a confiança vale para ele
+	Dir         string            `json:"-"`        // pasta do projeto; sem projects, a do deployer.json
+	Base        string            `json:"-"`        // pasta do deployer.json: dela partem o path local, a chave e os arquivos de senha
+	Project     string            `json:"-"`        // o projeto deste envio; "" sem projects
+	Folders     map[string]Folder `json:"-"`        // pastas do destino a criar
+	KeepFiles   map[string]bool   `json:"-"`        // destinos de Files que, se já existem, ficam como estão
+	Symlinks    map[string]Link   `json:"-"`        // links do destino
+	Projects    []string          `json:"-"`        // nomes, na ordem do arquivo; vazio sem projects
+	jobs        []Job
+	siblings    []*Config // o config e todos os envios dele, para Private
+	to          string    // subpasta do projeto no path do alvo
+	SourceVar   bool      `json:"-"` // o source tinha ${ (o valor expandido não vai para mensagens)
+	Source      string    `json:"source"`
 	Exclude     []string
 	Permissions *Permissions
 	Targets     map[string]*Target
@@ -252,16 +284,24 @@ func (p *Permissions) UnmarshalJSON(b []byte) error {
 		Preset   string          `json:"preset"`
 		Defaults *ModePair       `json:"defaults"`
 		Rules    json.RawMessage `json:"rules"`
+		Owner    json.RawMessage `json:"owner"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	p.Preset, p.Defaults, p.Rules = raw.Preset, raw.Defaults, nil
-	if len(raw.Rules) == 0 {
+	p.Preset, p.Defaults, p.Rules, p.Owner = raw.Preset, raw.Defaults, nil, nil
+	if err := pairs(raw.Rules, func(k string, v RuleValue) { p.Rules = append(p.Rules, Rule{Pattern: k, Value: v}) }); err != nil {
+		return err
+	}
+	return pairs(raw.Owner, func(k, v string) { p.Owner = append(p.Owner, OwnerRule{k, v}) })
+}
+
+// pairs chama add para cada chave de um objeto JSON, na ordem do arquivo, que um map perderia. Ausente não é erro.
+func pairs[V any](raw json.RawMessage, add func(string, V)) error {
+	if len(raw) == 0 {
 		return nil
 	}
-	// Decoder.Token preserva a ordem das chaves, que um map perderia.
-	dec := json.NewDecoder(bytes.NewReader(raw.Rules))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	if _, err := dec.Token(); err != nil { // '{'
 		return err
 	}
@@ -270,11 +310,11 @@ func (p *Permissions) UnmarshalJSON(b []byte) error {
 		if err != nil {
 			return err
 		}
-		var v RuleValue
+		var v V
 		if err := dec.Decode(&v); err != nil {
 			return err
 		}
-		p.Rules = append(p.Rules, Rule{Pattern: k.(string), Value: v})
+		add(k.(string), v)
 	}
 	return nil
 }
@@ -334,14 +374,31 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
 	}
 	c.Dir = filepath.Dir(abs)
+	c.Base = c.Dir
 	env, err := c.loadEnv()
 	if err != nil {
 		return nil, fmt.Errorf("%w: env_file: %v", ErrConfig, err)
 	}
+	if err := c.loadProjects(data, env); err != nil {
+		if errors.Is(err, ErrConfig) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	if len(c.Projects) == 0 {
+		if err := c.finish(env); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// finish expande as variáveis e confere o que o schema não cobre, em source e em cada alvo.
+func (c *Config) finish(env envVars) (err error) {
 	srcVar := strings.Contains(c.Source, "${")
 	c.SourceVar = srcVar
 	if c.Source, _, err = expand(c.Source, env.lookup); err != nil {
-		return nil, fmt.Errorf("%w: source: %v", ErrConfig, env.explain(err))
+		return fmt.Errorf("%w: source: %v", ErrConfig, env.explain(err))
 	}
 	switch {
 	case c.Source == "":
@@ -351,26 +408,31 @@ func Load(path string) (*Config, error) {
 	}
 	for name, t := range c.Targets {
 		t.Name, t.env = name, env
-		pathVar := strings.Contains(t.Path, "${")
+		if err := t.checkSecrets(); err != nil {
+			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+		}
+		t.PathVar = strings.Contains(t.Path, "${")
 		t.ExcludeVar = make([]bool, len(t.Exclude))
 		for i, e := range t.Exclude {
 			t.ExcludeVar[i] = strings.Contains(e, "${")
 		}
-		if err := expandTarget(t, env); err != nil {
-			return nil, fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
+		if err := expandTarget(t, env, c.FilesField); err != nil {
+			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
-		for _, e := range []*error{&t.err, &t.connErr, &t.excErr} {
+		for _, e := range []*error{&t.err, &t.connErr, &t.excErr, &t.filesErr} {
 			if *e != nil {
 				*e = fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, *e)
 			}
 		}
 		if err := c.checkPull(t); err != nil {
-			return nil, err
+			return err
 		}
+		c.joinTo(t)
 		applyDefaults(t)
+		c.resolveSecrets(t)
 		for k := range t.Files {
 			if !validDest(k) {
-				return nil, fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
+				return fmt.Errorf("%w: alvo %q: destino de %s %q: use um caminho relativo ao path, com /", ErrConfig, name, c.FilesKey(), k)
 			}
 		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
@@ -378,17 +440,17 @@ func Load(path string) (*Config, error) {
 			// dentro da origem o destino cresce um nível por push; contendo-a, o --mirror apaga o projeto
 			if t.connErr == nil && t.Path != "" && overlaps(c.Source, t.Path) {
 				err := fmt.Errorf("%w: alvo %q: path %s e a origem %s se sobrepõem (um contém o outro)", ErrConfig, name, t.Path, c.Source)
-				if pathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
+				if t.PathVar || srcVar { // o valor pode ser segredo: só o nome dos campos
 					err = fmt.Errorf("%w: alvo %q: path e source se sobrepõem (um contém o outro)", ErrConfig, name)
 				}
 				if t.err == nil {
-					return nil, err
+					return err
 				}
 				t.connErr, t.overlapErr = err, err // o push segue mostrando a variável ausente; o pull e o validate param aqui
 			}
 		}
 	}
-	return c, nil
+	return nil
 }
 
 func unknownKey(e *jsonschema.ValidationError) bool {
@@ -513,9 +575,30 @@ func overlaps(a, b string) bool {
 	return a == b || under(a, b) || under(b, a)
 }
 
-// Resolve torna p absoluto a partir da pasta do config. "" e caminhos já absolutos ficam como estão;
+// Resolve torna p absoluto a partir da pasta do deployer.json. "" e caminhos já absolutos ficam como estão;
 // um caminho com raiz mas sem unidade ("/x" no Windows) ganha a unidade do diretório atual.
-func (c *Config) Resolve(p string) string {
+func (c *Config) Resolve(p string) string { return resolveIn(c.Base, p) }
+
+// FilesKey é o nome, no formato do arquivo, da chave que preenche Target.Files.
+func (c *Config) FilesKey() string {
+	if c.Project != "" {
+		return "send_as"
+	}
+	return "files"
+}
+
+// FilesField é o campo de Target.Files[dest] nas mensagens. A chave do send_as é a origem, e não o destino.
+func (c *Config) FilesField(dest string) string {
+	if c.Project != "" {
+		return fmt.Sprintf("send_as para %q", dest)
+	}
+	return fmt.Sprintf("files[%q]", dest)
+}
+
+// FromProject é o Resolve a partir da pasta do projeto: a origem de files e de send_as.
+func (c *Config) FromProject(p string) string { return resolveIn(c.Dir, p) }
+
+func resolveIn(dir, p string) string {
 	switch {
 	case p == "" || filepath.IsAbs(p):
 		return p
@@ -525,7 +608,7 @@ func (c *Config) Resolve(p string) string {
 		}
 		return p
 	}
-	return filepath.Join(c.Dir, p)
+	return filepath.Join(dir, p)
 }
 
 func applyDefaults(t *Target) {

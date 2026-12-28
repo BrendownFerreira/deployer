@@ -69,7 +69,7 @@ func TestContractInMem(t *testing.T) {
 			t.Fatal(err)
 		}
 		return tr, "/work"
-	}, contract.Opts{SkipChmod: true})
+	}, contract.Opts{SkipChmod: true, AbsLinks: true})
 }
 
 func TestContractRealFS(t *testing.T) {
@@ -207,6 +207,46 @@ func TestAuthKeyWithPassphrase(t *testing.T) {
 	// passphrase errada: erro, sem a passphrase na mensagem
 	op, _ = env(t, s, map[string]string{"PP": "errada-123"})
 	if _, err = Dial(bg, tg, op); err == nil || strings.Contains(err.Error(), "errada-123") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAuthSecretForms(t *testing.T) {
+	signer, priv := newSigner(t)
+	dir := t.TempDir()
+	key, file := filepath.Join(dir, "k"), filepath.Join(dir, "segredo")
+	writeKey(t, key, priv, "frase-secreta")
+	if err := os.WriteFile(file, []byte("frase-secreta\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withKey := srvOpts{keys: []ssh.PublicKey{signer.PublicKey()}}
+	withPass := srvOpts{password: "frase-secreta"}
+	for name, c := range map[string]struct {
+		srv srvOpts
+		mut func(*config.Target)
+	}{
+		"passphrase":      {withKey, func(tg *config.Target) { tg.Key, tg.Passphrase = key, "frase-secreta" }},
+		"passphrase_file": {withKey, func(tg *config.Target) { tg.Key, tg.PassphraseFile = key, file }},
+		"password":        {withPass, func(tg *config.Target) { tg.Password = "frase-secreta" }},
+		"password_file":   {withPass, func(tg *config.Target) { tg.PasswordFile = file }},
+	} {
+		s := startServer(t, c.srv)
+		tg := target(s)
+		c.mut(tg)
+		op, _ := env(t, s, nil)
+		tr, err := Dial(bg, tg, op)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		tr.Close()
+	}
+
+	// arquivo que falta é erro com o nome do campo, mesmo com outra forma de entrar
+	s := startServer(t, withPass)
+	tg := target(s)
+	tg.PasswordFile = filepath.Join(dir, "falta")
+	op, _ := env(t, s, nil)
+	if _, err := Dial(bg, tg, op); err == nil || !strings.Contains(err.Error(), "password_file") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -742,5 +782,23 @@ func TestListSkipsNamesThatGoNowhere(t *testing.T) {
 		if err != nil || len(is) != 2 || is[0].Path != "ok" || is[1].Path != `a\b` {
 			t.Errorf("%q: %d entradas em %d consultas, %v", bad, len(is), n, err)
 		}
+	}
+}
+
+// Servidor que lê os argumentos do symlink ao contrário cria o link no lugar errado: ele não pode sobrar.
+func TestLinkSwappedArguments(t *testing.T) {
+	c, _ := passwordTransport(t, srvOpts{onCmd: func(r *psftp.Request) error {
+		if r.Method == "Symlink" {
+			r.Filepath, r.Target = r.Target, r.Filepath
+		}
+		return nil
+	}})
+	if err := c.Mkdir(t.Context(), "/site"); err != nil {
+		t.Fatal(err)
+	}
+	err := c.(transport.Linker).Link(t.Context(), "/fora", "/site/web")
+	l, lerr := c.List(t.Context(), "/", nil)
+	if err == nil || !strings.Contains(err.Error(), "ordem") || lerr != nil || len(l) != 1 {
+		t.Errorf("%v; %v %v", err, l, lerr)
 	}
 }

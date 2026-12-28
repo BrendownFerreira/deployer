@@ -56,6 +56,7 @@ func (l *local) info(p, rel string, fi fs.FileInfo) transport.Info {
 		Special: transport.IsSpecial(fi.Mode()) && (link || fi.Mode().Type() != fs.ModeIrregular), // OneDrive é arquivo comum
 		Size:    fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 	}
+	setOwner(&i, fi)
 	if l.caps.Chmod {
 		i.Mode, i.HasMode = transport.UnixMode(fi.Mode()), true
 	}
@@ -158,10 +159,18 @@ func (l *local) Refresh(ctx context.Context, root string, infos []transport.Info
 	return kept, nil
 }
 
+// absent: no Linux, um caminho por dentro de um arquivo dá ENOTDIR; no Windows e no SFTP, é só ausente.
+func absent(err error) error {
+	if errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
+	return err
+}
+
 func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 	fi, err := os.Lstat(filepath.FromSlash(p))
 	if err != nil {
-		return transport.Info{}, err
+		return transport.Info{}, absent(err)
 	}
 	return l.info(filepath.FromSlash(p), p, fi), nil
 }
@@ -169,7 +178,7 @@ func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 func (l *local) Follow(_ context.Context, p string) (transport.Info, error) {
 	fi, err := os.Stat(filepath.FromSlash(p))
 	if err != nil {
-		return transport.Info{}, err
+		return transport.Info{}, absent(err)
 	}
 	return l.info(filepath.FromSlash(p), p, fi), nil
 }
@@ -207,15 +216,20 @@ func refuse(p string) error {
 	return nil
 }
 
-func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (err error) {
+func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) error {
+	_, err := l.write(p, r, mode, nil)
+	return err
+}
+
+func (l *local) write(p string, r io.Reader, mode uint32, chown func(*os.File) error) (refused, err error) {
 	if err := refuse(p); err != nil {
-		return err
+		return nil, err
 	}
 	dst := filepath.FromSlash(p)
 	// CreateTemp usa O_EXCL: um symlink plantado no nome do temporário não redireciona a escrita.
 	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.deployer-tmp")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tmp := f.Name()
 	defer func() {
@@ -223,24 +237,39 @@ func (l *local) Write(_ context.Context, p string, r io.Reader, mode uint32) (er
 			os.Remove(tmp)
 		}
 	}()
+	if refused, err = l.fill(f, r, mode, chown); err != nil {
+		return nil, err
+	}
+	return refused, Patient(func() error { return os.Rename(tmp, dst) })
+}
+
+// fill grava r no temporário aberto e o fecha. chown, se houver, troca o dono antes do modo; recusado, o arquivo
+// fica sem setuid e setgid.
+func (l *local) fill(f *os.File, r io.Reader, mode uint32, chown func(*os.File) error) (refused, err error) {
+	defer func() {
+		if err != nil {
+			f.Close()
+		}
+	}()
 	if _, err = io.Copy(f, r); err != nil {
-		f.Close()
-		return err
+		return nil, err
+	}
+	if chown != nil {
+		refused = chown(f)
 	}
 	if l.caps.Chmod {
 		perm := fs.FileMode(0o644) // mode 0 = padrão
 		if mode != 0 {
 			perm = transport.FileMode(mode)
 		}
+		if refused != nil {
+			perm &^= fs.ModeSetuid | fs.ModeSetgid
+		}
 		if err = f.Chmod(perm); err != nil {
-			f.Close()
-			return err
+			return nil, err
 		}
 	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return Patient(func() error { return os.Rename(tmp, dst) })
+	return refused, f.Close()
 }
 
 // Patient repete op por até 300 ms no Windows, onde um antivírus, outro leitor ou um arquivo ainda
@@ -274,6 +303,53 @@ func (l *local) Remove(_ context.Context, p string) error {
 		return err
 	}
 	return os.Remove(filepath.FromSlash(p))
+}
+
+func (l *local) Link(_ context.Context, to, p string) error {
+	if err := refuse(p); err != nil {
+		return err
+	}
+	dst := filepath.FromSlash(p)
+	fi, err := os.Lstat(dst)
+	if err == nil && !isLink(dst, fi) {
+		return fmt.Errorf("%w: %s", fs.ErrExist, p)
+	}
+	tmp := transport.TempName(dst)
+	if serr := os.Symlink(filepath.FromSlash(to), tmp); serr != nil {
+		return serr
+	}
+	old := ""
+	if err == nil && runtime.GOOS == "windows" { // lá o Rename não substitui um link para pasta
+		if old, err = os.Readlink(dst); err == nil {
+			err = os.Remove(dst)
+		}
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
+	}
+	if err = Patient(func() error { return os.Rename(tmp, dst) }); err != nil {
+		os.Remove(tmp)
+		if old != "" {
+			err = errors.Join(err, os.Symlink(old, dst))
+		}
+	}
+	return err
+}
+
+func (l *local) Readlink(_ context.Context, p string) (string, error) {
+	to, err := os.Readlink(filepath.FromSlash(p))
+	return filepath.ToSlash(to), err
+}
+
+func (l *local) Rename(_ context.Context, from, to string) error {
+	if err := errors.Join(refuse(from), refuse(to)); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.FromSlash(to)); err == nil {
+		return fmt.Errorf("%w: %s", fs.ErrExist, to)
+	}
+	return Patient(func() error { return os.Rename(filepath.FromSlash(from), filepath.FromSlash(to)) })
 }
 
 func (l *local) Close() error { return nil }

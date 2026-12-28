@@ -41,8 +41,9 @@ O config é **sensível** quando tem ao menos uma destas peças, em qualquer alv
 - uma origem em `pull` (o servidor passa a gravar nesta máquina);
 - `${` em `source` ou num campo de alvo;
 - `source` que, resolvido (seguindo symlinks), fica fora da pasta do `deployer.json`;
-- `key` num caminho de rede (`//host/share`, no Windows: só abrir o arquivo já conecta ao host);
+- `key_file` ou `key` num caminho de rede (`//host/share`, no Windows: só abrir o arquivo já conecta ao host);
 - `password_env` preenchido (manda o valor dessa variável como senha ao `host`; `passphrase_env` não conta);
+- `password_file` ou `passphrase_file` (o conteúdo de um arquivo desta máquina vira senha no `host`, e só abri-lo já conecta, se for de rede). `password` e `passphrase` em texto não contam: o config só entrega o que ele mesmo traz;
 - qualquer alvo `local`, mesmo com `path` dentro da pasta (grava e, com `--mirror`, apaga nesta máquina; um `path` como `.git/hooks` com `permissions` 755 vira código executado no próximo `git commit`). `state_dir` não conta.
 
 O `Load` rejeita chave repetida em qualquer objeto (`chave duplicada: targets.x.files`), para que o arquivo lido pela avaliação e o config carregado nunca divirjam.
@@ -79,7 +80,8 @@ Mostra, por alvo, o que o config faz e que a §1 lista, como está escrito no ar
 - cada `files` como `destino ← origem`;
 - cada origem de `pull` como `servidor → destino` e os comandos dela, crus;
 - os nomes das variáveis `${...}` usadas, e o da variável de `password_env`, com o campo;
-- a `key`, quando mora em outra máquina;
+- a chave, quando mora em outra máquina;
+- o caminho de `password_file` e de `passphrase_file`;
 - o `source` quando fica fora da pasta do config: o texto cru se tiver `${`, senão o caminho resolvido;
 - o `path` de todo alvo `local`, com a mesma regra do texto cru.
 

@@ -4,8 +4,6 @@ package sftp
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,12 +17,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/BrendownFerreira/deployer/internal/config"
+	"github.com/BrendownFerreira/deployer/internal/hooks"
 	"github.com/BrendownFerreira/deployer/internal/transport"
 )
 
@@ -140,7 +140,12 @@ type client struct {
 	closed bool
 	redone bool
 	warns  []string
+
+	noShell atomic.Bool // Chown já viu que o servidor não roda o script
 }
+
+// errNoExec: o servidor recusa pedidos de comando.
+var errNoExec = errors.New("sftp: o servidor não executa comandos")
 
 func (s *client) Caps() transport.Caps { return s.caps }
 
@@ -186,11 +191,15 @@ func mapErr(err error) error {
 }
 
 func info(rel string, fi fs.FileInfo) transport.Info {
-	return transport.Info{
+	i := transport.Info{
 		Path: rel, Dir: fi.IsDir(), Symlink: fi.Mode()&fs.ModeSymlink != 0, Special: transport.IsSpecial(fi.Mode()),
 		Size: fi.Size(), MTime: fi.ModTime(), HasMTime: true,
 		Mode: transport.UnixMode(fi.Mode()), HasMode: true,
 	}
+	if st, ok := fi.Sys().(*sftp.FileStat); ok {
+		i.UID, i.GID, i.HasOwner = int(st.UID), int(st.GID), true
+	}
+	return i
 }
 
 // List recomeça do zero quando a conexão cai no meio. A consulta final prova que ela estava viva até o
@@ -426,6 +435,17 @@ func (c ctxReader) Read(b []byte) (int, error) {
 
 // Write recomeça do início quando a conexão cai no meio, se r souber voltar (io.Seeker).
 func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) error {
+	_, err := s.write(ctx, p, r, mode, nil)
+	return err
+}
+
+// WriteAs: dono e modo vão pelo arquivo aberto (FSETSTAT).
+func (s *client) WriteAs(ctx context.Context, root, rel string, r io.Reader, mode uint32, uid, gid int) (refused, err error) {
+	p := transport.Join(root, rel)
+	return s.write(ctx, p, r, mode, &[2]int{uid, gid})
+}
+
+func (s *client) write(ctx context.Context, p string, r io.Reader, mode uint32, own *[2]int) (refused, err error) {
 	sk, _ := r.(io.Seeker)
 	var start int64
 	if sk != nil {
@@ -436,7 +456,7 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 	}
 	var last error
 	var tmp string
-	err := s.do(ctx, func(l *link) error {
+	err = s.do(ctx, func(l *link) error {
 		if last != nil {
 			l.c.Remove(tmp) // o temporário da tentativa anterior
 			if sk == nil {
@@ -446,24 +466,22 @@ func (s *client) Write(ctx context.Context, p string, r io.Reader, mode uint32) 
 				return nil
 			}
 		}
-		var rnd [8]byte
-		if _, err := rand.Read(rnd[:]); err != nil {
-			return err
-		}
-		tmp = p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
-		last = l.write(ctx, tmp, p, r, mode)
+		tmp = transport.TempName(p)
+		refused, last = l.write(ctx, tmp, p, r, mode, own)
 		return last
 	})
 	if err == nil {
 		err = last
 	}
-	return err
+	return refused, err
 }
 
-func (l *link) write(ctx context.Context, tmp, p string, r io.Reader, mode uint32) (err error) {
+// write: com own, o temporário troca de dono ainda aberto, e nada vai pelo caminho dele, que outra conta pode
+// ter trocado por um link.
+func (l *link) write(ctx context.Context, tmp, p string, r io.Reader, mode uint32, own *[2]int) (refused, err error) {
 	f, err := l.c.OpenFile(tmp, createExcl)
 	if err != nil {
-		return mapErr(err)
+		return nil, mapErr(err)
 	}
 	closed := false
 	defer func() {
@@ -488,30 +506,74 @@ func (l *link) write(ctx context.Context, tmp, p string, r io.Reader, mode uint3
 	restricted := false
 	if canRestrict {
 		cerr := f.Chmod(0o600)
-		if cerr != nil {
+		if cerr != nil && own == nil {
 			cerr = l.c.Chmod(tmp, 0o600)
 		}
 		if cerr != nil && mode != 0 {
-			return cerr
+			return nil, cerr
 		}
 		restricted = cerr == nil
 	}
 	if _, err = io.Copy(f, ctxReader{ctx, r}); err != nil {
-		return err
+		return nil, err
+	}
+	if own != nil {
+		if refused, err = chownFile(f, own[0], own[1]); err != nil {
+			return nil, err
+		}
+		if refused != nil {
+			final &^= fs.ModeSetuid | fs.ModeSetgid
+		}
 	}
 	if restricted || mode != 0 {
 		// alguns servidores recusam FSETSTAT (pelo handle) e aceitam SETSTAT (pelo caminho)
-		if err = f.Chmod(final); err != nil {
-			if err = l.c.Chmod(tmp, final); err != nil {
-				return err
-			}
+		// com dono, essa recusa falha o envio do arquivo: ir pelo caminho reabriria a corrida do link
+		if err = f.Chmod(final); err != nil && own == nil {
+			err = l.c.Chmod(tmp, final)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	closed = true
 	if err = f.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return l.rename(tmp, p)
+	return refused, l.rename(tmp, p)
+}
+
+// chownFile troca o dono do arquivo aberto. O setstat exige os dois números, e o -1 é completado com o atual.
+// refused é a resposta do servidor; err é não dar para seguir.
+func chownFile(f *sftp.File, uid, gid int) (refused, err error) {
+	if uid < 0 || gid < 0 {
+		fi, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if uid, gid, err = fill(fi, uid, gid); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.Chown(uid, gid); netErr(err) {
+		return nil, err
+	} else {
+		return err, nil
+	}
+}
+
+// fill completa o -1 com o dono que fi informa.
+func fill(fi fs.FileInfo, uid, gid int) (int, int, error) {
+	st, ok := fi.Sys().(*sftp.FileStat)
+	if !ok {
+		return 0, 0, transport.ErrUnsupported
+	}
+	if uid < 0 {
+		uid = int(st.UID)
+	}
+	if gid < 0 {
+		gid = int(st.GID)
+	}
+	return uid, gid, nil
 }
 
 func (l *link) rename(from, to string) error {
@@ -529,8 +591,145 @@ func (l *link) rename(from, to string) error {
 	return l.c.Rename(from, to)
 }
 
+// Link cria o link com outro nome e o renomeia: o caminho nunca fica sem nada, se o servidor tem posix-rename.
+func (s *client) Link(ctx context.Context, to, p string) error {
+	tmp := ""
+	return s.do(ctx, func(l *link) error {
+		if tmp != "" { // o da tentativa que perdeu a conexão
+			l.c.Remove(tmp)
+		}
+		if fi, err := l.c.Lstat(p); err == nil {
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				return fmt.Errorf("%w: %s", fs.ErrExist, p)
+			}
+			if cur, err := l.c.ReadLink(p); err == nil && cur == to {
+				return nil
+			}
+		}
+		tmp = transport.TempName(p)
+		err := l.c.Symlink(to, tmp)
+		if err == nil { // há servidor que lê os dois argumentos na ordem inversa, e cria em to um link para tmp
+			if cur, rerr := l.c.ReadLink(to); rerr == nil && cur == tmp {
+				l.c.Remove(to)
+				return errors.New("este servidor recebe os dados do link na ordem trocada, e o link não foi criado")
+			}
+			var cur string
+			if cur, err = l.c.ReadLink(tmp); err == nil && cur != to {
+				err = fmt.Errorf("o servidor criou o link para %q", cur)
+			}
+		}
+		if err == nil {
+			err = l.rename(tmp, p)
+		}
+		if err != nil {
+			l.c.Remove(tmp)
+		}
+		return mapErr(err)
+	})
+}
+
+func (s *client) Readlink(ctx context.Context, p string) (to string, err error) {
+	err = s.do(ctx, func(l *link) (err error) {
+		to, err = l.c.ReadLink(p)
+		return mapErr(err)
+	})
+	return to, err
+}
+
+func (s *client) Rename(ctx context.Context, from, to string) error {
+	again := false
+	return s.do(ctx, func(l *link) error {
+		_, ferr := l.c.Lstat(from)
+		if _, err := l.c.Lstat(to); err == nil {
+			if again && errors.Is(ferr, fs.ErrNotExist) { // a tentativa que perdeu a resposta já tinha renomeado
+				return nil
+			}
+			return fmt.Errorf("%w: %s", fs.ErrExist, to)
+		}
+		if ferr != nil {
+			return mapErr(ferr)
+		}
+		again = true
+		return mapErr(l.c.Rename(from, to))
+	})
+}
+
 func (s *client) Chmod(ctx context.Context, p string, mode uint32) error {
 	return mapErr(s.do(ctx, func(l *link) error { return l.c.Chmod(p, transport.FileMode(mode)) }))
+}
+
+// chownMark é a primeira linha de chownScript: prova de que há um shell do outro lado.
+const chownMark = "deployer-chown"
+
+// chownScript troca o dono de "$3" na pasta "$2" da raiz "$1". Entra na pasta e confere onde está: daí em diante um
+// link posto no caminho não desvia o chown, que roda no nome, sem seguir link. O "x" guarda a quebra de linha
+// que um nome de pasta tenha no fim. Uma linha só e sem exclamação: o login pode ser csh ou tcsh, que não
+// repassam isso intacto ao sh -c.
+const chownScript = `printf '%s\n' ` + chownMark + `; ` +
+	`LC_ALL=C; export LC_ALL; unset CDPATH; ` +
+	`cd -P -- "$1" || exit 1; ` +
+	`r=$(pwd -P && echo x) || exit 1; r=${r%??}; want=$r; ` +
+	`[ "$2" = . ] || want=${r%/}/$2; ` +
+	`cd -P -- "./$2" || exit 1; ` +
+	`d=$(pwd -P && echo x) || exit 1; ` +
+	`[ "${d%??}" = "$want" ] || { echo 'há um link no caminho: o dono não é trocado' >&2; exit 1; }; ` +
+	`[ -L "./$3" ] && { echo 'é um link: o dono não é trocado' >&2; exit 1; }; ` +
+	`exec chown -h -- "$4" "./$3"`
+
+// Chown troca o dono por um comando (chownScript). Depois da marca, a falha é do item e não há outro caminho:
+// quem ataca provocaria a queda.
+func (s *client) Chown(ctx context.Context, root, rel string, uid, gid int) error {
+	if !s.noShell.Load() {
+		spec := ""
+		if uid >= 0 {
+			spec = strconv.Itoa(uid)
+		}
+		if gid >= 0 {
+			spec += ":" + strconv.Itoa(gid)
+		}
+		cmd := "sh -c " + hooks.Quote(chownScript) + " sh"
+		for _, a := range []string{root, path.Dir(rel), path.Base(rel), spec} {
+			cmd += " " + hooks.Quote(a)
+		}
+		var out, errb bytes.Buffer
+		exit, err := s.Run(ctx, cmd, &out, &errb)
+		marked := strings.Contains(out.String(), chownMark+"\n")
+		switch {
+		case err != nil && (marked || !errors.Is(err, errNoExec)):
+			return err
+		case marked && exit == 0:
+			return nil
+		case !marked && err == nil && exit != 0 && exit != 1: // nologin e /bin/false saem com 1
+			return fmt.Errorf("chown por comando saiu com %d sem rodar: %s", exit, strings.TrimSpace(errb.String()))
+		case marked:
+			msg := strings.ReplaceAll(strings.TrimSpace(errb.String()), "\n", "; ")
+			if msg == "" {
+				msg = fmt.Sprintf("chown saiu com %d", exit)
+			}
+			if strings.Contains(msg, "Operation not permitted") || strings.Contains(msg, "Permission denied") {
+				return fmt.Errorf("%s: %w", msg, fs.ErrPermission)
+			}
+			return errors.New(msg)
+		}
+		s.noShell.Store(true)
+	}
+	// shortcut: sem shell, o setstat vai pelo caminho e segue links. Entre o Lstat e ele, quem é dono de uma pasta
+	// do caminho pode trocar o item por um link; o protocolo SFTP não tem como prender a pasta.
+	p := transport.Join(root, rel)
+	return mapErr(s.do(ctx, func(l *link) error {
+		fi, err := l.c.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s é um link: o dono não é trocado", p)
+		}
+		u, g, err := fill(fi, uid, gid)
+		if err != nil {
+			return err
+		}
+		return l.c.Chown(p, u, g)
+	}))
 }
 
 func (s *client) Mkdir(ctx context.Context, p string) error {
@@ -558,6 +757,10 @@ func (s *client) Run(ctx context.Context, cmd string, stdout, stderr io.Writer) 
 	var sess *ssh.Session
 	err := s.do(ctx, func(l *link) (err error) {
 		sess, err = l.ssh.NewSession()
+		var oc *ssh.OpenChannelError
+		if errors.As(err, &oc) && oc.Reason == ssh.Prohibited {
+			err = fmt.Errorf("%w: %w", errNoExec, err)
+		}
 		return err
 	})
 	if err != nil {
@@ -566,6 +769,9 @@ func (s *client) Run(ctx context.Context, cmd string, stdout, stderr io.Writer) 
 	defer sess.Close()
 	sess.Stdout, sess.Stderr = stdout, stderr
 	if err := sess.Start(cmd); err != nil {
+		if !netErr(err) { // o servidor recusou o pedido: não roda comandos
+			err = fmt.Errorf("%w: %w", errNoExec, err)
+		}
 		return -1, err
 	}
 	done := make(chan error, 1)

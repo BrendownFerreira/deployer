@@ -178,57 +178,26 @@ func TestGetVerify(t *testing.T) {
 }
 
 // O local que sumiu durante a cópia e voltou antes do rename não foi comparado: fica como está, ainda que
-// pareça o mesmo. A volta tem de cair entre a comparação e o rename; o laço repete até acertar essa janela.
+// pareça o mesmo.
 func TestGetVerifyKeepsFileThatCameBack(t *testing.T) {
 	x := destFixture(t)
 	p, away := filepath.Join(x.proj, "in", "f"), filepath.Join(x.proj, "fora")
-	var wait time.Duration
-	lost := 0
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
-		write(t, p, "meu!")
-		it := x.item(t, "f", Verify)
-		back := make(chan bool)
-		tr := during{Transport: x.tr, act: func() {
-			if err := os.Rename(p, away); err != nil {
+	write(t, p, "meu!")
+	move := func(from, to string) func() {
+		return func() {
+			if err := os.Rename(from, to); err != nil {
 				t.Error(err)
 			}
-			go func() {
-				for s := time.Now(); time.Since(s) < wait; {
-					runtime.Gosched()
-				}
-				if _, err := os.Lstat(p); err == nil { // o baixado já chegou
-					back <- false
-					return
-				}
-				back <- os.Rename(away, p) == nil
-			}()
-		}}
-		_, err := x.d.Get(bg, tr, x.from, "f", it)
-		came := <-back
-		if came && errors.Is(err, ErrLocalChanged) {
-			if got := read(t, p); got != "meu!" {
-				t.Fatalf("mexeu no que voltou: %q", got)
-			}
-			x.noTemp(t)
-			return
 		}
-		if came && err == nil && read(t, p) == "novo" {
-			lost++
-		}
-		// A janela anda com o disco: voltou antes da comparação, espera mais; senão, menos.
-		if step := wait/16 + 5*time.Microsecond; errors.Is(err, ErrDiffers) {
-			wait += step
-		} else {
-			wait = max(0, wait-step)
-		}
-		os.Remove(p)
-		os.Remove(away)
 	}
-	// Alguns perdidos são a corrida aceita entre a conferência e o rename; a regressão perde centenas.
-	if lost >= 100 {
-		t.Fatalf("o arquivo que voltou foi sobrescrito %d vez(es) e nunca preservado", lost)
+	x.d.compared = move(away, p)
+	if _, err := x.d.Get(bg, during{Transport: x.tr, act: move(p, away)}, x.from, "f", x.item(t, "f", Verify)); !errors.Is(err, ErrLocalChanged) {
+		t.Errorf("err = %v", err)
 	}
-	t.Skip("disco instável demais: a volta nunca caiu entre a comparação e o rename")
+	if got := read(t, p); got != "meu!" {
+		t.Errorf("mexeu no que voltou: %q", got)
+	}
+	x.noTemp(t)
 }
 
 func TestGetFailureLeavesNothing(t *testing.T) {

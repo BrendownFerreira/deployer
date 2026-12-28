@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -59,8 +60,8 @@ func expand(s string, lookup func(string) (string, bool)) (out string, used []st
 
 // expandTarget expande os campos de texto do alvo no lugar e preenche Run e HookSecrets, os do alvo e os
 // das origens do pull. Uma variável não definida vai para o dono do campo (só falha quem o usa); erro de
-// sintaxe é devolvido.
-func expandTarget(t *Target, env envVars) error {
+// sintaxe é devolvido. field é o nome de files[destino] no formato do arquivo (Config.FilesField).
+func expandTarget(t *Target, env envVars, field func(string) string) error {
 	var syntax error
 	var undef errUndefined
 	push := true // false nas origens: variável delas não impede push nem plan
@@ -83,11 +84,18 @@ func expandTarget(t *Target, env envVars) error {
 		return out, used
 	}
 	for n, p := range map[string]*string{"host": &t.Host, "user": &t.User, "path": &t.Path, "key": &t.Key,
-		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv} {
+		"state_dir": &t.StateDir, "passphrase_env": &t.PassphraseEnv, "password_env": &t.PasswordEnv, "key_file": &t.KeyFile,
+		"password": &t.Password, "password_file": &t.PasswordFile, "passphrase": &t.Passphrase, "passphrase_file": &t.PassphraseFile} {
 		before := *p
 		*p, _ = one(n, *p, &t.connErr)
+		if *p == "" && (n == "key" || n == "key_file" || n == "password_file" || n == "passphrase_file") && before != "" {
+			t.lost = append(t.lost, lostPath{n, before})
+		}
 		if before != "" && *p == "" { // o schema exige não vazio; só o nome do campo, nunca o valor
 			fail(&t.connErr, fmt.Errorf("%s vazio depois de ${...}", n))
+			if n == "host" || n == "user" || n == "path" || n == "state_dir" {
+				t.missing(n, before, env)
+			}
 		}
 	}
 	if len(t.PortRaw) > 0 { // o schema garante: inteiro 1..65535, ou texto com ${
@@ -96,21 +104,26 @@ func expandTarget(t *Target, env envVars) error {
 			var n float64 // 22e2 e 22.0 também são inteiros para o schema, e Atoi os recusaria
 			_ = json.Unmarshal(t.PortRaw, &n)
 			t.Port = whole(n)
-		} else if s, _ = one("port", s, &t.connErr); t.connErr == nil {
+		} else {
+			raw := s
+			s, _ = one("port", s, &t.connErr) // lida também com outro campo em falta: faz parte do destino
 			if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 65535 {
 				t.Port = n
 			} else { // só o nome do campo, nunca o valor
 				fail(&t.connErr, errors.New("port depois de ${...} não é um número de 1 a 65535"))
+				t.missing("port", raw, env)
 			}
 		}
 	}
 	for i := range t.Exclude {
 		t.Exclude[i], _ = one(fmt.Sprintf("exclude[%d]", i), t.Exclude[i], &t.excErr)
 	}
+	t.FilesRaw = maps.Clone(t.Files)
 	for k, v := range t.Files {
-		t.Files[k], _ = one(fmt.Sprintf("files[%q]", k), v, &t.err)
+		t.Files[k], _ = one(field(k), v, &t.filesErr)
 		if v != "" && t.Files[k] == "" {
-			fail(&t.err, fmt.Errorf("files[%q] vazio depois de ${...}", k))
+			fail(&t.filesErr, fmt.Errorf("%s vazio depois de ${...}", field(k)))
+			t.lost = append(t.lost, lostPath{"send_as", v})
 		}
 	}
 	hooks := func(prefix string, h Hooks, own *error, secrets *[]string) Hooks {
@@ -137,6 +150,22 @@ func expandTarget(t *Target, env envVars) error {
 		}
 	}
 	return syntax
+}
+
+// missing anota em Missing a variável que deixou field sem valor: a primeira não definida; todas definidas, todas.
+func (t *Target) missing(field, raw string, env envVars) {
+	names, _ := VarNames(raw)
+	v := strings.Join(names, "}, ${")
+	for _, n := range names {
+		if _, ok := env.lookup(n); !ok {
+			v = n
+			break
+		}
+	}
+	if t.Missing == nil {
+		t.Missing = map[string]string{}
+	}
+	t.Missing[field] = "${" + v + "}"
 }
 
 // VarNames devolve os nomes das variáveis ${NOME} de s, na ordem; "$$" não conta.

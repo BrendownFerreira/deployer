@@ -83,7 +83,7 @@ type client struct {
 }
 
 // Dial abre a primeira conexão (valida host, TLS e login) e devolve o transporte.
-// A senha vem de Getenv(tg.PasswordEnv) e nunca aparece em erro ou aviso.
+// A senha vem de tg.LoginPassword e nunca aparece em erro ou aviso.
 func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transport, error) {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
@@ -98,11 +98,12 @@ func Dial(ctx context.Context, tg *config.Target, o Options) (transport.Transpor
 	if mode != "explicit" && mode != "implicit" && mode != "none" {
 		return nil, fmt.Errorf("ftp: tls %q inválido (use explicit, implicit ou none)", tg.TLS)
 	}
-	var pass string
-	if tg.PasswordEnv != "" {
-		if pass = o.Getenv(tg.PasswordEnv); pass == "" {
-			return nil, fmt.Errorf("ftp: variável de ambiente %s (password_env) vazia ou ausente", tg.PasswordEnv)
-		}
+	pass, err := tg.LoginPassword(o.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("ftp: %w", err)
+	}
+	if pass == "" && tg.PasswordEnv != "" {
+		return nil, fmt.Errorf("ftp: variável de ambiente %s (password_env) vazia ou ausente", tg.PasswordEnv)
 	}
 	if tg.Port == 0 {
 		return nil, errors.New("ftp: porta não definida")

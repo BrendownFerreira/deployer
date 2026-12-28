@@ -1,12 +1,23 @@
 # Targets and login
 
-A target is a place you deploy to. Give each one a name and use it in the commands: `deployer push prod`, `deployer push staging`.
+A target is a place you deploy to: only the server, the login and the base folder. Give each one a name and write it in the `targets` of a [project](projects.md). `deployer push --target prod` sends only what goes there.
 
 - [SFTP](#sftp): most servers and VPS
 - [FTP](#ftp): shared hosting
 - [Local folder](#local-folder): a folder, a NAS or a network share
 
-Passwords never go in `deployer.json`. The file has only the **name** of an environment variable, and you set the variable in your terminal:
+## Passwords and passphrases
+
+Pick one way for the password, and one for the passphrase of an SSH key. Two of the same row is an error.
+
+| | Text | In a file | In a variable |
+|---|---|---|---|
+| Password | `password` | `password_file` | `password_env` |
+| Passphrase | `passphrase` | `passphrase_file` | `passphrase_env` |
+
+- **Text:** `"password": "my-password"`. Whoever can read `deployer.json` can read it, also in the history of your repository. `"password": "${PROD_PASSWORD}"` takes it from a [variable](hooks.md#variables) instead. In the text, write `$$` for a `$` that comes before another `$` or a `{`.
+- **In a file:** `"password_file": "~/.secrets/prod.txt"`. The file has only the password. A relative path starts from the folder of `deployer.json`. It must be plain UTF-8 text; the line break at the end is ignored.
+- **In a variable:** `"password_env": "PROD_PASSWORD"` has only the **name** of the variable, which you set in your terminal:
 
 ```sh
 read -rsp 'Password: ' PROD_PASSWORD && export PROD_PASSWORD     # Linux (bash)
@@ -17,6 +28,10 @@ $env:PROD_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Password' -AsS
 ```
 
 Both ask for the password, so that it does not stay in the history of your terminal. The variable lasts until you close that terminal. Set it again in a new one, or keep it in an [`env_file`](hooks.md#variables).
+
+The output shows `***` in place of a password or passphrase. A password, passphrase or key file inside your project is never sent to a server.
+
+If the path of one of these files uses a variable, define it, also when you push to another target. Without it, `deployer` cannot tell which file is the secret one: when the file may be inside what you send, the push is refused. In a config without `projects`, `key` only warns, as configs that already worked must keep working.
 
 ## SFTP
 
@@ -33,14 +48,14 @@ If `ssh deploy@example.com` already works with an SSH agent or a default key wit
 
 | To log in with | Add |
 |---|---|
-| A specific key | `"key": "~/.ssh/deploy_key"` |
-| A key with a passphrase | `"key": "..."` and `"passphrase_env": "DEPLOY_KEY_PASS"` |
-| A password | `"password_env": "PROD_PASSWORD"` |
+| A specific key | `"key_file": "~/.ssh/deploy_key"` |
+| A key with a passphrase | `"key_file": "..."` and [a passphrase](#passwords-and-passphrases) |
+| A password | [One of the three ways](#passwords-and-passphrases) |
 | Another port | `"port": 2222` |
 
 Keys must be in the OpenSSH or PEM format (`.pem`). A PuTTY key (`.ppk`) does not work: open it in PuTTYgen and use *Conversions > Export OpenSSH key*.
 
-It tries, in this order: `key`, the key file in the `DEPLOYER_SSH_KEY` variable, the SSH agent, the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`), and the password. The agent is the one in `SSH_AUTH_SOCK` on Linux, and the OpenSSH agent on Windows (not Pageant). A key with a passphrase and no `passphrase_env` works only through the agent. If the file named by `key` or `DEPLOYER_SSH_KEY` does not exist, that is an error: the next option is not tried.
+It tries, in this order: `key_file`, the key file in the `DEPLOYER_SSH_KEY` variable, the SSH agent, the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`), and the password. The agent is the one in `SSH_AUTH_SOCK` on Linux, and the OpenSSH agent on Windows (not Pageant). A key with a passphrase that you did not give works only through the agent. If the file named by `key_file` or `DEPLOYER_SSH_KEY` does not exist, that is an error: the next option is not tried.
 
 ### The first connection to a server
 
@@ -59,8 +74,10 @@ for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
 It shows one line for each key of the server. The fingerprint is right when it is the same as **one** of them. Then run once:
 
 ```sh
-deployer push prod --dry-run --accept-new-host
+deployer push --target prod --dry-run --accept-new-host
 ```
+
+Without `--target`, it accepts the new key of every server in the file.
 
 That saves the server's key and shows the plan, without deploying. If the key of a known server **changes**, it is always an error, because someone may be intercepting the connection. If you know why it changed, see `key mismatch` in [Troubleshooting](troubleshooting.md#connection).
 
@@ -76,7 +93,7 @@ That saves the server's key and shows the plan, without deploying. If the key of
 }
 ```
 
-Your hosting panel shows the host, the user and the folder, usually under "FTP accounts". If the login already lands inside the site folder, `path` is `/`. Before you run `plan`, set the `PROD_PASSWORD` variable with the [command at the top of this page](#targets-and-login). The first time, `deployer` asks for your [trust](trust.md), because the config names a password variable.
+Your hosting panel shows the host, the user and the folder, usually under "FTP accounts". If the login already lands inside the site folder, `path` is `/`. Before you run `plan`, set the `PROD_PASSWORD` variable with the [command above](#passwords-and-passphrases), or give the password in another way. With a variable or a file, `deployer` asks for your [trust](trust.md) the first time.
 
 The connection is encrypted by default. If your provider needs something else, set `tls`:
 
@@ -97,7 +114,7 @@ FTP does less than SFTP: it cannot run commands on the server, and some servers 
 }
 ```
 
-`path` can be a folder on this computer or on the network. It cannot be the folder you send (`source`), or be inside it, or contain it.
+`path` can be a folder on this computer or on the network. It cannot be the folder you send (the project's `source`), or be inside it, or contain it.
 
 A local target asks for your [trust](trust.md) the first time.
 

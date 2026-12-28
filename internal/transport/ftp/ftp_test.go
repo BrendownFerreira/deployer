@@ -144,6 +144,27 @@ func TestDialRejectsBadInput(t *testing.T) {
 	}
 }
 
+func TestDialPasswordForms(t *testing.T) {
+	s := startServer(t, srvCfg{})
+	f := filepath.Join(t.TempDir(), "senha")
+	if err := os.WriteFile(f, []byte(testPass+"\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, mut := range map[string]func(*config.Target){
+		"texto":   func(tg *config.Target) { tg.Password = testPass },
+		"arquivo": func(tg *config.Target) { tg.PasswordFile = f },
+	} {
+		tg := target(s, "none")
+		tg.PasswordEnv = ""
+		mut(tg)
+		tr, err := Dial(bg, tg, opts(s))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		tr.Close()
+	}
+}
+
 func TestRenameFallback(t *testing.T) {
 	refuse := func(fs afero.Fs, _, new string) error {
 		if _, err := fs.Stat(new); err == nil {

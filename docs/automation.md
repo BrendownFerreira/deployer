@@ -7,19 +7,20 @@ How to run `deployer` in scripts and CI.
 ```sh
 deployer validate --target prod
 deployer trust                  # only for reviewed code: see below
-deployer push prod --yes
+deployer push --target prod --yes
 ```
 
 - `--yes`, or `-y`, answers the `push` or `pull` question. Without a terminal and without `--yes`, they stop with an error instead of waiting.
 - `deployer trust` is needed only for [some configs](trust.md#which-configs-need-it). Never run it on pull requests from other people.
+- `deployer push --yes` sends [every project](projects.md). Name the ones you want, or use `--target`.
 - The update check is off when the `CI` variable is set.
 
 ## Secrets and server key
 
-Give the CI job the password or key as a secret, never in the config:
+Give the CI job the password or key as a secret:
 
-- **Password:** put it in the variable named by `password_env`.
-- **Key:** write it to a file and put the path in `DEPLOYER_SSH_KEY`. If the target has `key`, write the file at that path instead: a `key` file that does not exist is an error.
+- **Password:** put it in the variable named by `password_env`, or write it to the file in `password_file`.
+- **Key:** write it to a file and put the path in `DEPLOYER_SSH_KEY`. If the target has `key_file`, write the file at that path instead: a key file that does not exist is an error.
 - **Server key:** connect once from your computer and check the fingerprint. Then save the output of `ssh-keygen -F example.com` as a secret (`ssh-keygen -F "[example.com]:2222"` for another port), and write it to `~/.ssh/known_hosts` in the job. Avoid `--accept-new-host` in CI: a fresh machine would accept any server.
 
 For FTP, set [`state_dir`](deploying.md#where-the-history-is-kept). A CI machine starts empty, so without it every push would be a first deploy.
@@ -58,6 +59,8 @@ jobs:
           deployer push prod --yes
 ```
 
+v0.2.0, pinned here, reads the [simple format](schema.md#simple-format): `prod` is a target.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -72,8 +75,8 @@ jobs:
 Add `--json` to get one JSON object instead of text. `push` and `pull` then need `--yes`:
 
 ```sh
-deployer plan prod --json
-deployer push prod --yes --json
+deployer plan --json
+deployer push --yes --json
 ```
 
 Check the exit code first, then `error` and `result.failed`. The [`--json` reference](json-output.md) describes every field.

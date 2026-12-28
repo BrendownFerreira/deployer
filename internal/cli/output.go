@@ -26,14 +26,29 @@ type report struct {
 	Format   int          `json:"format"`
 	Command  string       `json:"command"`
 	Target   string       `json:"target"`
-	Plan     any          `json:"plan"`   // *jsonPlan no plan e no push; *jsonPull no pull
-	Result   any          `json:"result"` // *jsonResult no push; *jsonPullResult no pull
+	Project  string       `json:"project,omitempty"` // só no pull com projects
+	Plan     any          `json:"plan"`              // *jsonPlan no plan e no push; *jsonPull no pull
+	Result   any          `json:"result"`            // *jsonResult no push; *jsonPullResult no pull
 	Warnings []string     `json:"warnings"`
 	Update   *update.Info `json:"update"` // aviso de versão (design §7.8); null quando não há
 	Error    string       `json:"error,omitempty"`
 	Version  string       `json:"version,omitempty"` // só em version --check
 
+	Projects []jsonProject `json:"projects,omitempty"` // só com projects no config; Plan e Result da raiz ficam null
+
+	label  string          // na frente de cada aviso em modo texto
 	warned map[string]bool // os de Warnings: procurar na lista seria quadrático
+}
+
+// jsonProject é o envio de um projeto a um alvo.
+type jsonProject struct {
+	Project  string   `json:"project"`
+	Target   string   `json:"target"`
+	Status   string   `json:"status"`
+	Plan     any      `json:"plan"`
+	Result   any      `json:"result"`
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type jsonChmod struct {
@@ -53,6 +68,29 @@ type jsonPlan struct {
 	UntrackedOverwritten []string    `json:"untracked_overwritten"`
 	Files                []jsonFile  `json:"files"`
 	Hooks                jsonHooks   `json:"hooks"`
+
+	Folders  []jsonFolder `json:"folders,omitzero"` // só com projects
+	Owner    []jsonOwner  `json:"owner,omitzero"`
+	Symlinks []jsonLink   `json:"symlinks,omitzero"`
+}
+
+type jsonOwner struct {
+	Path  string `json:"path"`
+	Owner string `json:"owner"` // "usuario", "usuario:grupo" ou ":grupo", como o config pede
+}
+
+type jsonLink struct {
+	Path   string `json:"path"`
+	To     string `json:"to"`
+	Action string `json:"action"`           // as ações de plan.Link
+	Backup string `json:"backup,omitempty"` // em "backup": o nome novo do que está no lugar
+	Items  *int   `json:"items,omitempty"`  // em "replace" de uma pasta: quantos itens dela serão apagados
+}
+
+type jsonFolder struct {
+	Path   string `json:"path"`
+	Mode   string `json:"mode"`   // como está no config
+	Action string `json:"action"` // "create", "chmod" ou "same"
 }
 
 type jsonHookList struct {
@@ -111,7 +149,8 @@ func toJSONPlan(p plan.Plan, files map[string]string) *jsonPlan {
 		}
 		fl = append(fl, jsonFile{d, act})
 	}
-	return &jsonPlan{p.FirstDeploy, nz(p.Mkdir), nz(p.Upload), ch, nz(p.Delete), nz(p.RemoveDir), nz(p.Drift), nz(p.Foreign), nz(p.UntrackedOverwritten), fl, newJSONHooks(config.Hooks{})}
+	return &jsonPlan{FirstDeploy: p.FirstDeploy, Mkdir: nz(p.Mkdir), Upload: nz(p.Upload), Chmod: ch, Delete: nz(p.Delete), RemoveDir: nz(p.RemoveDir),
+		Drift: nz(p.Drift), Foreign: nz(p.Foreign), UntrackedOverwritten: nz(p.UntrackedOverwritten), Files: fl, Hooks: newJSONHooks(config.Hooks{})}
 }
 
 func (a *app) writeJSON(r *report) {
@@ -148,7 +187,8 @@ func needsRun(h config.Hooks) bool {
 	return len(h.Remote.Before)+len(h.Remote.After)+len(h.Local.After) > 0
 }
 
-func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Hooks, verbose bool) {
+// printPlan mostra o plano. files: destino -> como mostrá-lo.
+func (a *app) printPlan(target string, p plan.Plan, filesKey string, files map[string]string, folders []jsonFolder, hk config.Hooks, verbose bool) {
 	first := ""
 	if p.FirstDeploy {
 		first = " (primeiro deploy)"
@@ -158,6 +198,11 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 	a.section("Divergências (alterados no destino, serão sobrescritos)", "!", p.Drift, verbose)
 	a.section("Pastas novas", "+", p.Mkdir, verbose)
 	a.section("Enviar", "+", p.Upload, verbose)
+	own := make([]string, len(p.Chown))
+	for i, c := range p.Chown {
+		own[i] = c.Path + " → " + c.Owner
+	}
+	a.section("Dono", "~", own, verbose)
 	ch := make([]string, len(p.Chmod))
 	for i, c := range p.Chmod {
 		ch[i] = fmt.Sprintf("%s %s", manifest.ModeString(c.Mode), c.Path)
@@ -168,13 +213,25 @@ func (a *app) printPlan(target string, p plan.Plan, files []string, hk config.Ho
 	a.section("Estrangeiros (no destino, desconhecidos; use --mirror para apagar)", "?", p.Foreign, verbose)
 	a.section("Não rastreados que serão sobrescritos", "!", p.UntrackedOverwritten, verbose)
 	if len(files) > 0 {
-		fmt.Fprintf(a.out, "Arquivos de files (%d):\n", len(files))
-		for _, d := range files {
+		fmt.Fprintf(a.out, "Arquivos de %s (%d):\n", filesKey, len(files))
+		for _, d := range slices.Sorted(maps.Keys(files)) {
 			mark := "="
 			if slices.Contains(p.Upload, d) {
 				mark = "+"
 			}
-			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(d))
+			fmt.Fprintf(a.out, "  %s %s\n", mark, esc(files[d]))
+		}
+	}
+	if len(folders) > 0 {
+		fmt.Fprintf(a.out, "Pastas de folders (%d):\n", len(folders))
+		for _, f := range folders {
+			fmt.Fprintf(a.out, "  %s %s %s\n", map[string]string{"create": "+", "chmod": "~", "same": "="}[f.Action], f.Mode, esc(f.Path))
+		}
+	}
+	if len(p.Links) > 0 {
+		fmt.Fprintf(a.out, "Links (%d):\n", len(p.Links))
+		for _, l := range p.Links {
+			fmt.Fprintln(a.out, "  "+esc(linkShown(l)))
 		}
 	}
 	if !hk.Empty() {
@@ -326,6 +383,17 @@ func printHooks(w io.Writer, prefix string, hooks config.Hooks) {
 // printTrust lista o que o config faria de sensível, para a pessoa decidir se confia.
 func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 	fmt.Fprintf(w, "deployer.json: %s\n", esc(cfgPath))
+	printSummary(w, s)
+	for _, p := range s.Projects {
+		fmt.Fprintf(w, "\nprojeto %s:\n", esc(p.Project))
+		printSummary(w, p)
+	}
+}
+
+func printSummary(w io.Writer, s trust.Summary) {
+	if s.Dir != "" {
+		fmt.Fprintf(w, "pasta do projeto: %s\n", esc(s.Dir))
+	}
 	if s.EnvFile != "" {
 		fmt.Fprintf(w, "env_file: %s (dá valor às variáveis abaixo; confira também esse arquivo)\n", esc(s.EnvFile))
 	}
@@ -340,9 +408,26 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		if t.RemoteKey != "" {
 			fmt.Fprintf(w, "  key em outra máquina: %s\n", esc(t.RemoteKey))
 		}
+		for _, f := range t.SecretFiles {
+			fmt.Fprintf(w, "  %s: %s\n", esc(f.Field), esc(f.Name))
+		}
 		printHooks(w, "", t.Hooks)
 		for _, d := range slices.Sorted(maps.Keys(t.Files)) {
+			if s.Project != "" {
+				fmt.Fprintf(w, "  send_as: %s \u2192 %s\n", esc(t.Files[d]), esc(d))
+				continue
+			}
 			fmt.Fprintf(w, "  files: %s \u2190 %s\n", esc(d), esc(t.Files[d]))
+		}
+		for _, l := range slices.Sorted(maps.Keys(t.Links)) {
+			how := ""
+			if t.Links[l].IfExists != "" {
+				how = " (if_exists: " + t.Links[l].IfExists + ")"
+			}
+			fmt.Fprintf(w, "  symlinks: %s \u2192 %s%s\n", esc(l), esc(t.Links[l].To), how)
+		}
+		for _, r := range t.Owner {
+			fmt.Fprintf(w, "  owner: %s \u2192 %s\n", esc(r.Pattern), esc(r.Owner))
 		}
 		for _, p := range t.Pull {
 			fmt.Fprintf(w, "  pull %s: %s \u2192 %s\n", esc(p.Name), esc(p.From), esc(p.To))
@@ -353,7 +438,11 @@ func printTrust(w io.Writer, cfgPath string, s trust.Summary) {
 		}
 	}
 	if s.SourceOutside != "" {
-		fmt.Fprintf(w, "source fora da pasta do config: %s\n", esc(s.SourceOutside))
+		what := "source"
+		if s.Project != "" {
+			what = "origem"
+		}
+		fmt.Fprintf(w, "%s fora da pasta do config: %s\n", what, esc(s.SourceOutside))
 	}
 	for _, v := range s.Vars {
 		fmt.Fprintf(w, "  ${%s} em %s\n", esc(v.Name), esc(v.Field))

@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Several projects in one `deployer.json`, with `projects`: each one has its folder, rules and commands, and `deployer push` sends them all with one question. `deployer push site api` and `--target` choose which. Configs without `projects` work as before. See [Several projects](docs/projects.md).
+- With `projects`, `deployer pull <project>` brings files into the folder of that project, and `deployer explain <path> --project <name>` shows its rules. See [Bring files back and explain a path](docs/projects.md#bring-files-back-and-explain-a-path).
+- In a project, `send_as` with `"if_exists": "keep"` sends a file only when the server does not have it yet.
+- In a project, `folders` creates folders on the server with the permission you choose, even when they are in `exclude`. See [Create folders on the server](docs/projects.md#create-folders-on-the-server).
+- In a project, `symlinks` creates links on the server, such as `public_html` to `public`. `if_exists` says what to do with a real folder in the way: keep it, rename it or delete it. Not on FTP. See [Create links on the server](docs/projects.md#create-links-on-the-server).
+- In a project, `permissions.owner` sets the user and group of what is sent and of `folders`. Names are checked before anything is sent. Not on FTP. See [Owner and group](docs/permissions.md#owner-and-group).
+- New ways to give a password or the passphrase of a key: as text in the config (`password`, `passphrase`) or in a file (`password_file`, `passphrase_file`). `password_env` and `passphrase_env` still work. Two ways for the same one is an error. See [Passwords and passphrases](docs/targets.md#passwords-and-passphrases).
+- `skill install` in a terminal asks where to install (user or project) and for which agents: Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode, Devin and Antigravity. In a project it also adds a short reference to `CLAUDE.md`, `AGENTS.md` and others that exist. New options: `--global`, `--agent`, `-y` and `--no-reference`. Without a terminal and without options it works as before. See [Coding agents](docs/coding-agents.md).
+- `deployer skill update` rewrites the guide where it is already installed. The warning about an old guide now looks at every agent folder and suggests it.
+- `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
+- The key, password and passphrase files named in the config are never sent, even when they are inside the project. If the path of one of them uses a variable that is not set and the file may be inside what you send, the push is refused; for `key` in a config without `projects`, it only warns.
+- A new example, [multi-project.json](docs/examples/multi-project.json): an API, a site, its test copy and the docs.
+
+### Changed
+
+- `deployer init` now writes a config with `projects`: one project and one SFTP target, with example values and no `env_file`, `${VAR}` or password. `deployer validate` accepts it as it is.
+- The examples use `projects`, with `send_as` and `symlinks` in place of `files` and `ln` commands. Those with two targets have one project per target, with the same name, so `deployer push prod` works as before; `deployer push` alone sends both.
+- [static.json](docs/examples/static.json) and [node-hooks.json](docs/examples/node-hooks.json) now keep every `.env` file of your computer out. If you started from them, add `".env"` and `".env.*"` to `exclude`.
+- `deployer help` shows the commands with projects first.
+
+### Fixed
+
+- `push --mirror` no longer deletes the history that another target of the same config keeps inside the destination, in a `state_dir`.
+- A password or passphrase with more than one line is now hidden in the output line by line too, not only as a whole.
+- `pull` refuses a destination that holds the config file, as when `deployer.json` is a link to a file inside `to`: a file from the server could overwrite it.
+
 ## [0.3.0-beta.2] - 2026-12-26
 
 ### Added

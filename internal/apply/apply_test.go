@@ -526,7 +526,7 @@ func TestUploadFromFilesSource(t *testing.T) {
 	}
 	loc := []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}
 	run := func(dst string) Result {
-		res, _ := Run(context.Background(), Params{T: local_(), Root: dst, Src: src, Local: loc, Files: map[string]string{".env": ext},
+		res, _ := Run(context.Background(), Params{T: local_(), Root: dst, Src: src, Local: loc, Files: map[string]string{".env": ext}, FilesKey: "send_as",
 			Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
 		return res
 	}
@@ -539,7 +539,7 @@ func TestUploadFromFilesSource(t *testing.T) {
 	}
 	os.Remove(ext)
 	res := run(root(t))
-	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Err, `arquivo de files para ".env"`) || strings.Contains(res.Failed[0].Err, ext) {
+	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Err, `arquivo de send_as para ".env"`) || strings.Contains(res.Failed[0].Err, ext) {
 		t.Fatalf("res = %+v", res)
 	}
 }
@@ -628,5 +628,29 @@ func TestForceDeleteDespiteFailure(t *testing.T) {
 		Root: dst, Src: src, Plan: pl, Local: loc, Prev: m, Remote: remote, Concurrency: 1, ForceDelete: true})
 	if len(res.Failed) != 1 || !slices.Equal(res.Deleted, []string{"app-1.js"}) {
 		t.Fatalf("res = %+v", res)
+	}
+}
+
+// cancelMkdir cancela logo depois de criar a pasta d: a troca de dono dela nem é tentada.
+type cancelMkdir struct {
+	transport.Transport
+	cancel context.CancelFunc
+}
+
+func (c cancelMkdir) Mkdir(ctx context.Context, p string) error {
+	err := c.Transport.Mkdir(ctx, p)
+	if strings.HasSuffix(p, "/d") {
+		c.cancel()
+	}
+	return err
+}
+
+func TestChownCancelledStaysPending(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, man := Run(ctx, Params{T: cancelMkdir{local_(), cancel}, Root: root(t), Local: []manifest.Entry{{Path: "d", Kind: manifest.Dir, Mode: "0755"}},
+		Plan: plan.Plan{Mkdir: []string{"d"}, Chown: []plan.Chown{{Path: "d", UID: 1, GID: -1}}}})
+	if len(man.Entries) != 1 || !man.Entries[0].Chown {
+		t.Errorf("%+v", man.Entries)
 	}
 }

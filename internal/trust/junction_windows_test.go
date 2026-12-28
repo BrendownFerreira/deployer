@@ -67,4 +67,8 @@ func TestAssessHomeKey(t *testing.T) {
 	if s, err := Assess(cfg, data); err != nil || !s.Sensitive || s.Targets[0].RemoteKey != "~/repo/rede/k" {
 		t.Errorf("key por link de rede: %+v, %v", s, err)
 	}
+	cfg, data = load(t, "", `{"source":"src","targets":{"r":{"type":"sftp","host":"h","user":"u","path":"/p","key_file":"~/repo/rede/k"}}}`)
+	if s, err := Assess(cfg, data); err != nil || !s.Sensitive || s.Targets[0].RemoteKey != "~/repo/rede/k" {
+		t.Errorf("key_file por link de rede: %+v, %v", s, err)
+	}
 }

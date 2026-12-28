@@ -14,7 +14,7 @@
 
 ## Set it up
 
-Inside a target, name each thing you want to bring. Each one is a *source*:
+Inside a [project](projects.md#bring-files-back-and-explain-a-path) (in the [simple format](schema.md#simple-format), a target), name each thing you want to bring. Each one is a *source*:
 
 ```json
 "pull": {
@@ -25,8 +25,8 @@ Inside a target, name each thing you want to bring. Each one is a *source*:
 
 | Field | Meaning |
 |---|---|
-| `path` | The file or folder on the server, inside the target's `path` |
-| `to` | Where to put it, starting from the folder of `deployer.json`. If missing, the same as `path` |
+| `path` | The file or folder on the server, inside the target's `path` plus the project's `to` |
+| `to` | Where to put it, starting from the project's `path`. If missing, the same as `path` |
 | `latest` | How many files to bring, starting from the newest |
 | `exclude` | Leave these out, with the same patterns as in a push |
 
@@ -43,7 +43,7 @@ If you use `push --mirror`, also exclude the `path` of each source, even when it
 Now run it. The first time, it asks for your [trust](trust.md):
 
 ```sh
-deployer pull prod
+deployer pull site
 ```
 
 ## Reading the plan
@@ -70,14 +70,14 @@ Baixar? [s/N]
 
 | Command | Brings |
 |---|---|
-| `deployer pull prod` | Every source |
-| `deployer pull prod database logs` | The sources you name |
-| `deployer pull prod logs/laravel.log` | One file, or one folder, of a source |
-| `deployer pull prod database --all` | Every file, ignoring `latest` |
+| `deployer pull site` | Every source of the project `site` |
+| `deployer pull site database logs` | The sources you name |
+| `deployer pull site logs/laravel.log` | One file, or one folder, of a source |
+| `deployer pull site database --all` | Every file, ignoring `latest` |
 
 Add `--dry-run` to only see the plan, and `--yes` (or `-y`) to skip the question.
 
-To get an older backup, list them with `deployer pull prod database --all --dry-run`, then ask for the one you want: `deployer pull prod database/<name>`.
+To get an older backup, list them with `deployer pull site database --all --dry-run`, then ask for the one you want: `deployer pull site database/<name>`.
 
 ## When a file already exists here
 
@@ -89,7 +89,7 @@ To get an older backup, list them with `deployer pull prod database --all --dry-
 | Came from an earlier `pull`, and you did not change it | Replaced by the server's new version, **even if that one is smaller or empty** |
 | Was changed by you, or came from somewhere else and is different | Conflict: it stays as it is |
 
-To replace the files in conflict, name the source and add `--force`: `deployer pull prod logs --force`. Until then `pull` exits with code 1, even if everything else arrived.
+To replace the files in conflict, name the source and add `--force`: `deployer pull site logs --force`. Until then `pull` exits with code 1, even if everything else arrived.
 
 The record of what was brought is in the `pull` folder, inside the [state folder](deploying.md#where-the-history-is-kept) of your computer. Deleting it loses no file, but the next `pull` has only your copies to compare with: files that changed on the server since then become conflicts.
 
@@ -99,31 +99,35 @@ The record of what was brought is in the `pull` folder, inside the [state folder
 
 ## Backups outside the site folder
 
-A source is always inside the `path` of its target. If your backups are somewhere else, create another target for them:
+A source is always inside the destination folder of its project. If your backups are somewhere else, create another project and target for them:
 
 ```json
-"backups": {
-  "type": "sftp",
-  "host": "example.com",
-  "user": "deploy",
-  "path": "/var/backups/my-site",
-  "exclude": ["**"],
-  "pull": { "database": { "path": "database", "to": "backups/database", "latest": 1 } }
+{
+  "exclude": [".env", ".env.*", "/backups/"],
+  "projects": {
+    "site": { "targets": ["prod"] },
+    "backups": {
+      "targets": ["backups"],
+      "exclude": ["**"],
+      "pull": { "database": { "path": "database", "to": "backups/database", "latest": 1 } }
+    }
+  },
+  "targets": {
+    "prod":    { "type": "sftp", "host": "example.com", "user": "deploy", "path": "/var/www/my-site" },
+    "backups": { "type": "sftp", "host": "example.com", "user": "deploy", "path": "/var/backups/my-site" }
+  }
 }
 ```
 
-`to` is where the files land in your project. Add `"/backups/"` to the root `exclude`, then run `deployer pull backups`. The `"exclude": ["**"]` of this target leaves out everything, so a `push` to it by mistake sends nothing.
+`to` is where the files land in your project. The `"/backups/"` line keeps the next push from sending them back. Run `deployer pull backups`. The `"exclude": ["**"]` leaves out everything, so a `push` sends nothing to this target.
 
 ## Making a backup on demand
 
-A source can have its own [hooks](hooks.md), on SFTP. This target makes a dump, brings it and deletes it from the server:
+A source can have its own [hooks](hooks.md), on SFTP. This project makes a dump, brings it and deletes it from the server:
 
 ```json
 "backups": {
-  "type": "sftp",
-  "host": "example.com",
-  "user": "deploy",
-  "path": "/home/deploy",
+  "targets": ["home"],
   "exclude": ["**"],
   "pull": {
     "dump": {
@@ -139,9 +143,9 @@ A source can have its own [hooks](hooks.md), on SFTP. This target makes a dump, 
 }
 ```
 
-`dump.sh` stands for your own script, one that prints the dump. Add `"/dump/"` to the root `exclude`, then run `deployer pull backups`. The plan says `ainda não existe; o before a cria` and `0 arquivos`, because the dump does not exist yet. Answer `y`.
+`home` is a target like the ones above, with `"path": "/home/deploy"`. `dump.sh` stands for your own script, one that prints the dump. Add `"/dump/"` to the root `exclude`, then run `deployer pull backups`. The plan says `ainda não existe; o before a cria` and `0 arquivos`, because the dump does not exist yet. Answer `y`.
 
-> **Keep dumps out of the web root.** If the web server publishes the folder, anyone can download your database. That is why this example is a target of its own, in the user's home. `umask 077` also keeps other users of the server from reading the file.
+> **Keep dumps out of the web root.** If the web server publishes the folder, anyone can download your database. That is why this example is a project of its own, in the user's home. `umask 077` also keeps other users of the server from reading the file.
 
 **The `after` commands run only when everything arrived.** After any failure, conflict, skipped link or change in the folder during the copy, they do not run: a warning names each command, and the exit code is 1. Your dump is still on the server.
 
@@ -155,7 +159,7 @@ Three tips:
 
 If the folder never stops changing, `after` may never run. Let `before` move it aside, and point `path` at the new name.
 
-A source with hooks is always brought whole: you cannot ask for one of its files. The hooks of the target itself do not run in a `pull`. While a push holds the target, a source with `remote` commands is refused, with exit code 3: wait, or name the other sources.
+A source with hooks is always brought whole: you cannot ask for one of its files. The hooks of the project itself do not run in a `pull`. While a push holds the target, a source with `remote` commands is refused, with exit code 3: wait, or name the other sources.
 
 ## Safety
 

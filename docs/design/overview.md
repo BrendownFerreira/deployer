@@ -72,13 +72,15 @@ O schema é estrito: campo desconhecido é erro, o que pega erro de digitação.
 
 ### 5.3 Autenticação SFTP (em ordem de tentativa)
 
-1. `key` do schema, quando informado (passphrase via `passphrase_env`).
+1. `key_file` (ou `key`) do schema, quando informado, com a frase de `passphrase`, `passphrase_file` ou `passphrase_env`.
 2. Variável de ambiente `DEPLOYER_SSH_KEY` (caminho de uma chave), quando definida.
 3. Agente SSH do sistema: `SSH_AUTH_SOCK` no Unix e o pipe do OpenSSH Agent no Windows.
 4. Chaves padrão em `~/.ssh/` (`id_ed25519`, `id_ecdsa`, `id_rsa`).
-5. Senha via `password_env`, quando informado.
+5. Senha de `password`, `password_file` ou `password_env`, quando informada.
 
-Um arquivo indicado em `key` ou `DEPLOYER_SSH_KEY` que não existe é erro: não passa para a próxima opção. Nada disso é obrigatório no schema. Com o agente SSH ou as chaves padrão, basta `host`, `user` e `path`.
+Um arquivo indicado em `key_file` ou `DEPLOYER_SSH_KEY` que não existe é erro: não passa para a próxima opção. Nada disso é obrigatório no schema. Com o agente SSH ou as chaves padrão, basta `host`, `user` e `path`.
+
+Só uma forma de cada segredo por alvo; a senha em texto é permitida ([projects.md](projects.md) §4).
 
 **Host key:** verificada contra `~/.ssh/known_hosts`. Host desconhecido causa falha com uma mensagem clara. Com `--accept-new-host`, o deployer grava a chave e segue (o mesmo comportamento de `StrictHostKeyChecking=accept-new`). Não existe modo que ignore a verificação.
 
@@ -105,7 +107,7 @@ Segredos nunca aparecem em logs, na saída `--json` nem no estado.
 - **Garantia contínua.** O manifesto grava o modo de cada entrada. Quando uma regra muda, o `plan` lista cada entrada em `Permissões (chmod)`, com o modo novo, mesmo sem arquivo alterado; a regra que decidiu sai no `deployer explain`. Se alguém mudar uma permissão no servidor, aparece como divergência e é corrigida no `push`.
 - **Arquivos excluídos nunca são tocados.** Isso inclui os logs e caches que o próprio servidor cria.
 - **`deployer explain <caminho>`** mostra se o caminho é excluído e por qual padrão, e o modo final com a cadeia de regras que o produziu.
-- **Fora de escopo:** dono e grupo (`chown`), que exigem root no destino. Quem precisa usa um hook remoto.
+- **Dono e grupo** (`permissions.owner`, só com `projects`): ver [projects.md](projects.md) §6.3, com os limites contra links.
 
 ## 6. Estado (fora do projeto)
 
@@ -132,7 +134,7 @@ Cada alvo tem uma subpasta com o nome `<hash curto de type+host+port+path+user>/
   lock                             # existe só durante um push
 ```
 
-- O manifesto traz: versão do formato, algoritmo de hash, data, máquina de origem e, por arquivo, `path` (sempre com `/`), `size`, `hash` e o stat remoto observado após o envio (`rsize`, `rmtime`).
+- O manifesto traz: versão do formato, algoritmo de hash, data, máquina de origem e, por arquivo, `path` (sempre com `/`), `size`, `hash` e o stat remoto observado após o envio (`rsize`, `rmtime`). `chown: true` marca a entrada cuja troca de dono pedida ainda não foi feita, para o próximo push tentar de novo.
 - Ao gravar um manifesto novo, os excedentes de `keep` são apagados. O log é truncado em 200 linhas.
 
 ### 6.3 Cache local de hash (só na origem)
@@ -154,6 +156,7 @@ Para não recalcular hashes de projetos grandes a cada `plan`, a origem guarda e
 | `deployer explain <caminho>` | Mostra exclusão e permissão final de um caminho, com as regras que decidiram (§5.4) |
 | `deployer version` (ou `--version`, `-v`) | Versão, commit e data do build. `--check` consulta a última release na hora (§7.8) |
 | `deployer skill install` | Instala a skill de uso para agentes (§7.9) |
+| `deployer skill update` | Regrava a skill onde ela já está (§7.9) |
 | `deployer skill show` | Imprime a skill no stdout |
 | `deployer help [comando]` (ou `--help`, `-h`) | Mostra a ajuda geral ou a de um comando |
 
@@ -250,14 +253,14 @@ Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovaç�
 
 O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no binário (`go:embed`). A skill instalada sempre corresponde à versão do binário que a instalou.
 
-- `deployer skill install` grava `SKILL.md` em `~/.claude/skills/deployer/` por padrão. `--dir <pasta>` grava em outra pasta-raiz de skills (ex.: `~/.agents/skills`); a subpasta `deployer/` é criada dentro dela. `--project` grava na pasta de skills do projeto atual (`./.claude/skills/deployer/`).
-- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou. Quando o binário é atualizado e encontra uma skill instalada de versão mais antiga no caminho padrão, o aviso da §7.8 também sugere rodar `deployer skill install` de novo.
-- Sem a skill na pasta padrão nem no projeto, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
-- Reinstalar sobrescreve só esse arquivo; nada mais na pasta é tocado.
+- `deployer skill install` grava `deployer/SKILL.md` e `skill update` a regrava; o uso está no [guia](../coding-agents.md) e o porquê em [projects.md](projects.md) §8.
+- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou; um aviso aponta as desatualizadas.
+- Sem a skill em nenhuma pasta da tabela, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
+- Reinstalar sobrescreve só esse arquivo; fora da pasta dele, só o bloco de referência muda.
 - Quem não usa o comando pode baixar o `SKILL.md` da release, que já traz a versão. O do repositório diz só `dev`.
 
 **O que a skill ensina** (curta, voltada à execução):
-1. Procurar `deployer.json` na raiz do projeto; se não existir, `deployer init` e preencher, sem nunca colocar senha (usar `*_env`).
+1. Procurar `deployer.json` na raiz do projeto; se não existir, `deployer init` e preencher, sem escrever senha por conta própria.
 2. `deployer validate` antes de qualquer coisa.
 3. Sempre `deployer plan <alvo> --json` antes de `deployer push <alvo> --yes --json`. Mostrar ao usuário as deleções, as divergências e os arquivos não rastreados sobrescritos antes do `push`. Nunca usar `--mirror` nem `--accept-new-host` sem pedido explícito do usuário.
 4. Os códigos de saída e o que fazer em cada um (ex.: `3` = lock ocupado, não forçar sem perguntar).

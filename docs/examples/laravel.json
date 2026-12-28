@@ -1,7 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/BrendownFerreira/deployer/main/schema/deployer.schema.json",
   "env_file": ".env",
-  "source": ".",
   "exclude": [
     ".git/",
     "node_modules/",
@@ -23,13 +22,22 @@
   "permissions": {
     "preset": "laravel"
   },
+  "projects": {
+    "prod": {
+      "targets": ["prod"]
+    },
+    "shared-hosting": {
+      "extends": "prod",
+      "targets": ["shared-hosting"]
+    }
+  },
   "targets": {
     "prod": {
       "type": "sftp",
       "host": "${DEPLOY_PROD_HOST}",
       "user": "${DEPLOY_PROD_USER}",
       "path": "${DEPLOY_PROD_PATH}",
-      "key": "~/.ssh/deploy_ed25519",
+      "key_file": "~/.ssh/deploy_ed25519",
       "passphrase_env": "DEPLOY_KEY_PASS",
       "concurrency": 8
     },

@@ -10,6 +10,13 @@
     "source": { "type": "string", "minLength": 1, "description": "Pasta de origem, relativa ao deployer.json (padrão \".\")." },
     "exclude": { "$ref": "#/$defs/exclude" },
     "permissions": { "$ref": "#/$defs/permissions" },
+    "projects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/project" },
+      "description": "Projetos, enviados na ordem do arquivo. Com esta chave, source não vai na raiz e os alvos só têm a conexão."
+    },
     "targets": {
       "type": "object",
       "minProperties": 1,
@@ -23,6 +30,82 @@
       "type": "array",
       "items": { "type": "string", "minLength": 1 },
       "description": "Padrões no estilo gitignore. O alvo soma aos da raiz."
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extends": { "type": "string", "minLength": 1, "description": "Herda outro projeto. Chave escrita aqui substitui a herdada inteira; só o exclude soma." },
+        "path": { "type": "string", "minLength": 1, "description": "Pasta do projeto, relativa ao deployer.json (padrão \".\"). Pode ser outro repositório." },
+        "source": { "type": "string", "minLength": 1, "description": "O que enviar, relativo a path (padrão \".\")." },
+        "to": { "type": "string", "minLength": 1, "description": "Subpasta dentro do path do alvo." },
+        "targets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Alvos que recebem este projeto, na ordem de envio." },
+        "env_file": { "type": "string", "minLength": 1, "description": "Variáveis deste projeto, relativo a path. Vence o env_file da raiz." },
+        "exclude": { "$ref": "#/$defs/exclude" },
+        "send_as": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/sendAs" },
+          "description": "Arquivo daqui (relativo a path) e o nome dele no destino. Sempre envia, mesmo que o arquivo esteja no exclude."
+        },
+        "folders": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/folder" },
+          "description": "Pastas do destino e o modo de cada uma, criadas antes do envio."
+        },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "symlinks": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/symlink" },
+          "description": "Link no destino e para onde ele aponta, a partir da pasta do link."
+        },
+        "hooks": { "$ref": "#/$defs/hooks" },
+        "pull": { "$ref": "#/$defs/pull" }
+      }
+    },
+    "sendAs": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to"],
+          "properties": {
+            "to": { "type": "string", "minLength": 1 },
+            "if_exists": { "enum": ["replace", "keep"] }
+          }
+        }
+      ]
+    },
+    "folder": {
+      "oneOf": [
+        { "$ref": "#/$defs/modeString" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "$ref": "#/$defs/modeString" },
+            "if_exists": { "enum": ["keep"] }
+          }
+        }
+      ]
+    },
+    "symlink": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to"],
+          "properties": {
+            "to": { "type": "string", "minLength": 1 },
+            "if_exists": { "enum": ["keep", "backup", "replace"] }
+          }
+        }
+      ]
     },
     "modeString": {
       "type": "string",
@@ -58,6 +141,12 @@
           "type": "object",
           "propertyNames": { "minLength": 1 },
           "additionalProperties": { "$ref": "#/$defs/modeValue" }
+        },
+        "owner": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1, "pattern": "^([^\\s:-][^\\s:]*)?(:[^\\s:-][^\\s:]*)?$" },
+          "description": "Dono por padrão: usuario, usuario:grupo ou :grupo. Só com projects."
         }
       }
     },
@@ -68,6 +157,13 @@
         "before": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "after": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
+    },
+    "pull": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/pullSource" },
+      "description": "O que o comando pull traz do servidor, por nome."
     },
     "pullSource": {
       "type": "object",
@@ -103,9 +199,14 @@
         },
         "user": { "type": "string", "minLength": 1 },
         "path": { "type": "string", "minLength": 1 },
-        "key": { "type": "string", "minLength": 1 },
-        "passphrase_env": { "type": "string", "minLength": 1 },
-        "password_env": { "type": "string", "minLength": 1 },
+        "key": { "type": "string", "minLength": 1, "description": "Nome antigo de key_file; um caminho relativo parte da pasta em que o comando roda." },
+        "key_file": { "type": "string", "minLength": 1, "description": "Chave privada SSH, relativa ao deployer.json. Aceita ~." },
+        "passphrase": { "type": "string", "minLength": 1, "description": "Frase da chave, como texto ou ${VAR}. Use só um entre passphrase, passphrase_file e passphrase_env." },
+        "passphrase_file": { "type": "string", "minLength": 1, "description": "Arquivo com a frase da chave, relativo ao deployer.json. Aceita ~." },
+        "passphrase_env": { "type": "string", "minLength": 1, "description": "Nome da variável de ambiente com a frase da chave." },
+        "password": { "type": "string", "minLength": 1, "description": "Senha, como texto ou ${VAR}. Use só um entre password, password_file e password_env." },
+        "password_file": { "type": "string", "minLength": 1, "description": "Arquivo com a senha, relativo ao deployer.json. Aceita ~." },
+        "password_env": { "type": "string", "minLength": 1, "description": "Nome da variável de ambiente com a senha." },
         "tls": { "enum": ["explicit", "implicit", "none"] },
         "state_dir": { "type": "string", "minLength": 1 },
         "keep": { "type": "integer", "minimum": 1 },
@@ -113,13 +214,7 @@
         "exclude": { "$ref": "#/$defs/exclude" },
         "permissions": { "$ref": "#/$defs/permissions" },
         "hooks": { "$ref": "#/$defs/hooks" },
-        "pull": {
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": { "minLength": 1 },
-          "additionalProperties": { "$ref": "#/$defs/pullSource" },
-          "description": "O que o comando pull traz do servidor, por nome."
-        },
+        "pull": { "$ref": "#/$defs/pull" },
         "files": {
           "type": "object",
           "propertyNames": { "minLength": 1 },

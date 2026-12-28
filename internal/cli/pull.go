@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,17 +34,44 @@ func (e leakError) Error() string { return strings.Join(e.lines, "\n") }
 func (e leakError) Unwrap() error { return config.ErrConfig }
 
 func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
-	cfg, err := config.Load(o.config)
+	file, err := config.Load(o.config)
 	if err != nil {
+		if hasProjects(o.config) { // o primeiro argumento não é o alvo
+			rep.Target, rep.Project = o.tname, o.args[0]
+		}
 		return err
 	}
-	if err := a.gate(ctx, o, cfg); err != nil {
+	switch {
+	case len(file.Projects) > 0: // o primeiro argumento é o projeto, e não o alvo
+		rep.Target, rep.Project = o.tname, o.args[0]
+	case o.tname != "":
+		c, _ := findCommand("pull")
+		return usageError{"--target só vale com projects; uso: " + c.usage()}
+	}
+	if err := a.gate(ctx, o, file); err != nil {
 		return err
+	}
+	// cfg é o config do que se traz: com projects, o do projeto pedido, na forma do formato sem projects
+	cfg, target := file, o.target
+	if len(file.Projects) > 0 {
+		jobs, err := projectJobs(file, o.args[0], o.tname)
+		if err != nil {
+			return err
+		}
+		if len(jobs) > 1 {
+			var l []string
+			for _, j := range jobs {
+				l = append(l, j.Target.Name)
+			}
+			return fmt.Errorf("%w: projeto %q tem mais de um alvo: use --target (alvos: %s)", config.ErrConfig, o.args[0], strings.Join(l, ", "))
+		}
+		cfg, target = jobs[0].Config, jobs[0].Target.Name
+		rep.Target = target
 	}
 	names, asks := pull.ParseAsks(o.sources)
-	tg, list, err := cfg.PullTarget(o.target, names)
+	tg, list, err := cfg.PullTarget(target, names)
 	if err != nil {
-		return err
+		return config.InProject(cfg.Project, err)
 	}
 	if o.force && len(names) == 0 {
 		return fmt.Errorf("%w: --force exige ao menos uma origem escrita na linha", config.ErrConfig)
@@ -51,29 +79,22 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 	var secrets []string
 	for _, src := range list {
 		if len(asks[src.Name].Paths) > 0 && !src.Hooks.Empty() {
-			return fmt.Errorf("%w: alvo %q: origem %q tem hooks: peça a origem inteira", config.ErrConfig, tg.Name, src.Name)
+			return config.InProject(cfg.Project, fmt.Errorf("%w: alvo %q: origem %q tem hooks: peça a origem inteira", config.ErrConfig, tg.Name, src.Name))
 		}
 		secrets = append(secrets, src.HookSecrets...)
 	}
 	a.addSecrets(tg, secrets)
 	for _, src := range list {
 		if err := pull.CheckDest(cfg, o.config, tg, src); err != nil {
-			return err
+			return config.InProject(cfg.Project, err)
 		}
 		if _, err := match.NewBare(src.Exclude); err != nil {
-			return fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, tg.Name, src.Name, err)
+			return config.InProject(cfg.Project, fmt.Errorf("%w: alvo %q: origem %q: %v", config.ErrConfig, tg.Name, src.Name, err))
 		}
 	}
-	var targets []pull.PushExclude
-	for _, n := range slices.Sorted(maps.Keys(cfg.Targets)) {
-		x := pull.PushExclude{Target: n, Err: cfg.Targets[n].ExcludeErr()}
-		if x.Err == nil { // com a variável ausente o padrão ficou vazio, e o match falharia sem citá-la
-			pats := pushExcludes(cfg, cfg.Targets[n], o.config)
-			if x.M, err = match.New(pats); err != nil {
-				return inTarget(n, patternErr(cfg, cfg.Targets[n], pats, err))
-			}
-		}
-		targets = append(targets, x)
+	rules, err := rulesOfPush(file, o.config)
+	if err != nil {
+		return err
 	}
 	stateDir, err := paths.StateDir()
 	if err != nil {
@@ -91,7 +112,7 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 	}
 	defer t.Close()
 	warn := func(msgs ...string) { a.warn(rep, o.json, msgs...) }
-	p := &puller{a: a, o: o, cfg: cfg, tg: tg, t: t, stateDir: stateDir, targets: targets, asks: asks, warn: warn,
+	p := &puller{a: a, o: o, cfg: cfg, tg: tg, t: t, stateDir: stateDir, rules: rules, asks: asks, warn: warn,
 		links: map[string]map[string]bool{}, gitWarned: map[string]bool{},
 		res: &jsonPullResult{Downloaded: []jsonPulled{}, Verified: []jsonPulled{}, Failed: []jsonFailure{}, Hooks: []jsonPullHook{}}}
 	defer func() {
@@ -125,7 +146,7 @@ func (a *app) pull(ctx context.Context, o opts, rep *report) (err error) {
 			a.printFailure(s.Cfg.Name, "source", s.Err, s.Err.Error())
 		}
 	}
-	if err := checkLeaks(ctx, cfg, srcs, targets, o.verbose); err != nil {
+	if err := checkLeaks(ctx, cfg, srcs, rules, o.verbose); err != nil {
 		return err
 	}
 	for _, s := range srcs {
@@ -192,7 +213,7 @@ type puller struct {
 	t        transport.Transport
 	remote   hooks.Exec // nil quando nenhuma origem tem hooks.remote
 	stateDir string
-	targets  []pull.PushExclude
+	rules    []pushRules
 	asks     map[string]pull.Ask
 	warn     func(...string)
 	res      *jsonPullResult
@@ -428,7 +449,7 @@ func (p *puller) recheck(ctx context.Context, s *pull.Source, shown []pull.Item)
 	if err := pull.CheckDest(p.cfg, p.o.config, p.tg, s.Cfg); err != nil {
 		return err
 	}
-	return checkLeaks(ctx, p.cfg, []*pull.Source{s}, p.targets, p.o.verbose)
+	return checkLeaks(ctx, p.cfg, []*pull.Source{s}, p.rules, p.o.verbose)
 }
 
 type hookPhase struct {
@@ -591,8 +612,41 @@ func locals(s *pull.Source) (out []string) {
 	return out
 }
 
-// checkLeaks barra o que o próximo push enviaria de volta, com as linhas de exclude que faltam.
-func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, targets []pull.PushExclude, verbose bool) error {
+// hasProjects diz se o arquivo que o Load recusou é JSON com projects. Ilegível ou JSON quebrado: false.
+func hasProjects(cfgPath string) bool {
+	var v struct{ Projects json.RawMessage }
+	data, err := os.ReadFile(cfgPath)
+	return err == nil && json.Unmarshal(data, &v) == nil && v.Projects != nil
+}
+
+// pushRules é o que o próximo push de um projeto deixa de fora, por alvo. Sem projects há um só, sem nome.
+type pushRules struct {
+	project, source string
+	targets         []pull.PushExclude
+}
+
+// rulesOfPush monta as regras de todos os projetos e alvos: o "to" de um pode cair no source de outro.
+func rulesOfPush(file *config.Config, cfgPath string) (out []pushRules, err error) {
+	for _, j := range file.Jobs() {
+		cfg, tg := j.Config, j.Target
+		if len(out) == 0 || out[len(out)-1].project != cfg.Project {
+			out = append(out, pushRules{project: cfg.Project, source: cfg.Source})
+		}
+		x := pull.PushExclude{Target: tg.Name, Err: tg.ExcludeErr()}
+		if x.Err == nil { // com a variável ausente o padrão ficou vazio, e o match falharia sem citá-la
+			pats := pushExcludes(cfg, tg, cfgPath)
+			if x.M, err = match.New(pats); err != nil {
+				return nil, config.InProject(cfg.Project, inTarget(tg.Name, patternErr(cfg, tg, pats, err)))
+			}
+		}
+		out[len(out)-1].targets = append(out[len(out)-1].targets, x)
+	}
+	return out, nil
+}
+
+// checkLeaks barra o que o próximo push enviaria de volta, com as linhas de exclude que faltam. cfg é o do que se
+// traz; rules, o de todos os pushes.
+func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, rules []pushRules, verbose bool) error {
 	var out []string
 	add := func(l []string, s string) []string {
 		if slices.Contains(l, s) {
@@ -600,41 +654,65 @@ func checkLeaks(ctx context.Context, cfg *config.Config, srcs []*pull.Source, ta
 		}
 		return append(l, s)
 	}
-	missing := map[string][]string{} // por alvo
-	for _, s := range srcs {         // uma chamada por origem: o erro do to igual ao source não diz de qual é
-		rels := locals(s)
-		if s.State == pull.StateHook {
-			rels = []string{s.Cfg.To + "/"}
+	lines := false
+	for _, r := range rules {
+		// sem projects, um bloco por alvo; com eles, um por projeto, que cita os alvos: o exclude é do projeto
+		missing := map[string][]string{} // por alvo; com projects, tudo em ""
+		calls := [][]pull.PushExclude{r.targets}
+		if r.project != "" {
+			calls = slices.Collect(slices.Chunk(r.targets, 1))
 		}
-		leaks := pull.Leaks(cfg.Source, cfg.Dir, rels, targets)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		for _, l := range leaks {
-			switch {
-			case l.Err != nil && l.Target == "":
-				out = add(out, fmt.Sprintf("origem %q: %v", s.Cfg.Name, l.Err))
-			case l.Err != nil:
-				out = add(out, l.Err.Error()+" (o pull confere o exclude de todos os alvos, para o que veio do servidor não voltar num push)")
-			default:
-				missing[l.Target] = add(missing[l.Target], jsonLine(l.Line))
+		var names []string       // os alvos que enviariam, só com projects
+		for _, s := range srcs { // uma chamada por origem: o erro do to igual ao source não diz de qual é
+			rels := locals(s)
+			if s.State == pull.StateHook {
+				rels = []string{s.Cfg.To + "/"}
+			}
+			var leaks []pull.Leak
+			for _, c := range calls {
+				leaks = append(leaks, pull.Leaks(r.source, cfg.Dir, rels, c)...)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for _, l := range leaks {
+				switch {
+				case l.Err != nil && l.Target == "":
+					of := ""
+					if r.project != "" {
+						of = fmt.Sprintf(" (source do projeto %q)", r.project)
+					}
+					out = add(out, fmt.Sprintf("origem %q: %v%s", s.Cfg.Name, l.Err, of))
+				case l.Err != nil:
+					out = add(out, l.Err.Error()+" (o pull confere o exclude de todos os alvos, para o que veio do servidor não voltar num push)")
+				case r.project != "":
+					names = add(names, fmt.Sprintf("%q", l.Target))
+					missing[""] = add(missing[""], jsonLine(l.Line))
+				default:
+					missing[l.Target] = add(missing[l.Target], jsonLine(l.Line))
+				}
 			}
 		}
-	}
-	for _, n := range slices.Sorted(maps.Keys(missing)) {
-		out = append(out, fmt.Sprintf("o próximo push para %q enviaria o que veio do servidor; acrescente ao exclude do deployer.json:", n))
-		for i, l := range missing[n] {
-			if i == listLimit && !verbose {
-				out = append(out, more(len(missing[n]), ""))
-				break
+		for _, n := range slices.Sorted(maps.Keys(missing)) {
+			lines = true
+			head := fmt.Sprintf("o próximo push para %q enviaria o que veio do servidor; acrescente ao exclude do deployer.json:", n)
+			if r.project != "" {
+				head = fmt.Sprintf("o próximo push de %q para %s enviaria o que veio do servidor; acrescente ao exclude do projeto %[1]q no deployer.json:", r.project, strings.Join(names, ", "))
 			}
-			out = append(out, "  "+l)
+			out = append(out, head)
+			for i, l := range missing[n] {
+				if i == listLimit && !verbose {
+					out = append(out, more(len(missing[n]), ""))
+					break
+				}
+				out = append(out, "  "+l)
+			}
 		}
 	}
 	if len(out) == 0 {
 		return nil
 	}
-	if len(missing) > 0 {
+	if lines {
 		out = append(out, "excluir do push não apaga nada no servidor")
 	}
 	return leakError{out}
@@ -700,7 +778,7 @@ type jsonPullResult struct {
 type jsonPulled struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
-	Local  string `json:"local"` // relativo à pasta do deployer.json
+	Local  string `json:"local"` // relativo à pasta do projeto
 	Bytes  int64  `json:"bytes"`
 	Grew   bool   `json:"grew,omitempty"`
 }

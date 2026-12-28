@@ -17,6 +17,8 @@ type Input struct {
 	Remote map[string]transport.Info // listagem já podada pelo exclude
 	Caps   transport.Caps
 	Mirror bool
+	Keep   []string         // fora da listagem, mas o destino pode tê-los com outras maiúsculas: nem eles nem o que está dentro são tocados
+	Owners map[string]Chown // o dono pedido, por caminho de Local
 }
 
 type Chmod struct {
@@ -25,21 +27,55 @@ type Chmod struct {
 	Dir  bool
 }
 
+// Chown é um item cujo dono o push troca. Owner é o texto do config; UID e GID -1 ficam como estão.
+type Chown struct {
+	Path, Owner string
+	UID, GID    int
+}
+
+func (c Chown) differs(r transport.Info) bool {
+	return !r.HasOwner || c.UID >= 0 && c.UID != r.UID || c.GID >= 0 && c.GID != r.GID
+}
+
+// Ações de um Link.
+const (
+	LinkCreate  = "create"
+	LinkUpdate  = "update"  // é um link para outro lugar
+	LinkSame    = "same"    // já está certo
+	LinkKeep    = "keep"    // há outra coisa no lugar, e ela fica
+	LinkBackup  = "backup"  // o que há no lugar vira Aside
+	LinkReplace = "replace" // o que há no lugar é apagado
+)
+
+// Link é um link de symlinks. Quem o monta é quem consulta o destino, e não Build.
+type Link struct {
+	Path, To, Action string
+	Cur              string   // para onde o link atual aponta, em LinkUpdate
+	Aside            string   // em backup e replace: o nome livre para onde vai o que está no lugar
+	Dir              bool     // o que está no lugar é uma pasta
+	Items            []string // em replace: o que há dentro dela, do mais fundo para o mais raso
+}
+
+// Todo diz se o link muda algo no destino.
+func (l Link) Todo() bool { return l.Action != LinkSame && l.Action != LinkKeep }
+
 type Plan struct {
 	FirstDeploy          bool
 	Mkdir                []string // da mais rasa para a mais funda
 	Upload               []string
 	Chmod                []Chmod
+	Chown                []Chown  // o que será enviado ou criado, e o que já existe com outro dono
 	Delete               []string // arquivos e symlinks
 	RemoveDir            []string // da mais funda para a mais rasa
 	Drift                []string
 	Foreign              []string
 	UntrackedOverwritten []string
+	Links                []Link
 }
 
 // Empty diz se não há nada a executar (Foreign e FirstDeploy são só informativos).
 func (p Plan) Empty() bool {
-	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Delete)+len(p.RemoveDir) == 0
+	return len(p.Mkdir)+len(p.Upload)+len(p.Chmod)+len(p.Chown)+len(p.Delete)+len(p.RemoveDir) == 0 && !slices.ContainsFunc(p.Links, Link.Todo)
 }
 
 func depth(p string) int { return strings.Count(p, "/") }
@@ -131,7 +167,7 @@ func Build(in Input) Plan {
 			}
 			continue
 		}
-		inPrev = inPrev && pe.Kind == manifest.File
+		inPrev = inPrev && pe.Kind == manifest.File && pe.Hash != "" // sem hash: já estava lá, o deployer não o enviou
 		switch {
 		case inRemote && r.Symlink: // nunca chmod: seguiria o link
 			p.Upload = append(p.Upload, e.Path)
@@ -154,14 +190,62 @@ func Build(in Input) Plan {
 		}
 	}
 
+	// O que é enviado ou criado nasce do login: a troca vale mesmo que o destino já tivesse o dono certo.
+	born := map[string]bool{}
+	for _, l := range [][]string{p.Upload, p.Mkdir} {
+		for _, path := range l {
+			born[path] = true
+		}
+	}
+	for _, e := range in.Local {
+		c, ok := in.Owners[e.Path]
+		if !ok || underLink(e.Path) {
+			continue
+		}
+		r, found := in.Remote[e.Path]
+		if !born[e.Path] {
+			if !found {
+				continue
+			}
+			// Setuid e setgid de arquivo não se repõem pelo caminho (a troca os apaga, e o chmod seguiria um link
+			// posto no meio): com o dono ou o modo a mudar, o arquivo é reenviado e recebe os dois antes do nome.
+			same := func(x Chmod) bool { return x.Path == e.Path }
+			m, err := manifest.ParseMode(e.Mode)
+			setid := err == nil && in.Caps.Chmod && e.Kind == manifest.File && m&0o6000 != 0
+			if !c.differs(r) && !(setid && slices.ContainsFunc(p.Chmod, same)) {
+				continue
+			}
+			if setid {
+				p.Upload = append(p.Upload, e.Path)
+				p.Chmod = slices.DeleteFunc(p.Chmod, same)
+			}
+		}
+		p.Chown = append(p.Chown, c)
+	}
+	slices.SortFunc(p.Chown, func(a, b Chown) int { return strings.Compare(a.Path, b.Path) })
+
 	// Um item do destino que só difere de um local nas maiúsculas fica: num destino que ignora
 	// maiúsculas é o mesmo arquivo, e o Delete (que roda depois do Upload) levaria o recém-enviado.
 	folded := make(map[string]struct{}, len(local))
 	for path := range local {
 		folded[strings.ToLower(path)] = struct{}{}
 	}
+	kept := make(map[string]struct{}, len(in.Keep))
+	for _, path := range in.Keep {
+		kept[strings.ToLower(path)] = struct{}{}
+	}
+	underKept := func(path string) bool {
+		low := strings.ToLower(path)
+		_, found := kept[low]
+		ancestors(low, func(d string) {
+			if _, ok := kept[d]; ok {
+				found = true
+			}
+		})
+		return found
+	}
 	for path, r := range in.Remote {
-		if _, ok := local[path]; ok {
+		if _, ok := local[path]; ok || underKept(path) {
 			continue
 		}
 		if pe, ok := prev(path); ok && pe.Files { // "files" nunca é apagado, nem com --mirror
@@ -184,6 +268,13 @@ func Build(in Input) Plan {
 	}
 	nonEmpty := map[string]struct{}{}
 	mark := func(d string) { nonEmpty[d] = struct{}{} }
+	if in.Prev != nil {
+		for _, pe := range in.Prev.Entries { // o que nunca é apagado pode estar no exclude, fora da listagem, e segura a pasta dele
+			if pe.Files {
+				ancestors(pe.Path, mark)
+			}
+		}
+	}
 	for path := range in.Remote {
 		_, c := cand[path]
 		_, g := gone[path]
@@ -191,7 +282,7 @@ func Build(in Input) Plan {
 			ancestors(path, mark)
 		}
 	}
-	sortDeep(dirCands, true)
+	SortDeep(dirCands, true)
 	for _, d := range dirCands {
 		if _, keep := nonEmpty[d]; keep {
 			continue
@@ -199,7 +290,7 @@ func Build(in Input) Plan {
 		p.RemoveDir = append(p.RemoveDir, d)
 	}
 
-	sortDeep(p.Mkdir, false)
+	SortDeep(p.Mkdir, false)
 	sort.Slice(p.Chmod, func(i, j int) bool { return p.Chmod[i].Path < p.Chmod[j].Path })
 	for _, l := range [][]string{p.Upload, p.Delete, p.Drift, p.Foreign, p.UntrackedOverwritten} {
 		slices.Sort(l)
@@ -207,8 +298,8 @@ func Build(in Input) Plan {
 	return p
 }
 
-// sortDeep ordena por profundidade (desc = mais funda primeiro) e, em empate, por nome.
-func sortDeep(l []string, desc bool) {
+// SortDeep ordena por profundidade (desc = mais funda primeiro) e, em empate, por nome.
+func SortDeep(l []string, desc bool) {
 	sort.Slice(l, func(i, j int) bool {
 		di, dj := depth(l[i]), depth(l[j])
 		if di != dj {

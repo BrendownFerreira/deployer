@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -27,6 +29,16 @@ func (e envVars) lookup(name string) (string, bool) {
 	return v, ok
 }
 
+// over junta e com o env_file da raiz: o do projeto vence.
+func (e envVars) over(root envVars) envVars {
+	vals := maps.Clone(root.vals)
+	if vals == nil {
+		vals = map[string]string{}
+	}
+	maps.Copy(vals, e.vals)
+	return envVars{vals, cmp.Or(e.hint, root.hint)}
+}
+
 func (e envVars) explain(err error) error {
 	if errors.As(err, new(errUndefined)) {
 		return fmt.Errorf("%w%s", err, e.hint)
@@ -44,8 +56,8 @@ func (c *Config) loadEnv() (envVars, error) {
 	if strings.Contains(c.EnvName, "${") {
 		return envVars{}, errors.New("não aceita ${...}: é ele que dá valor às variáveis")
 	}
-	c.EnvFile = c.Resolve(c.EnvName)
-	if paths.Remote(c.Dir, c.EnvFile) {
+	c.EnvFile = resolveIn(c.Dir, c.EnvName)
+	if paths.Remote(c.Base, c.EnvFile) {
 		return envVars{}, fmt.Errorf("%q fica em outra máquina; use um arquivo desta", c.EnvName)
 	}
 	fi, err := os.Stat(c.EnvFile)

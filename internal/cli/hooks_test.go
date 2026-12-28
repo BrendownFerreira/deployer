@@ -24,11 +24,28 @@ type fakeRunner struct {
 	cmds     []string
 	codes    map[string]int    // por trecho do comando
 	on       map[string]func() // idem: roda antes de devolver o código
+	out      map[string]string // idem: o que sai em stdout
 	echo     bool
 	exists   map[string]bool // a.txt existia no destino quando o comando rodou
 	dstDir   map[string]bool // a pasta do destino existia quando o comando rodou
 	failPath string          // Write de um caminho com este sufixo falha
 	warns    []string
+	failLink bool
+}
+
+func (f *fakeRunner) Link(ctx context.Context, to, p string) error {
+	if f.failLink {
+		return os.ErrPermission
+	}
+	return f.Transport.(transport.Linker).Link(ctx, to, p)
+}
+
+func (f *fakeRunner) Readlink(ctx context.Context, p string) (string, error) {
+	return f.Transport.(transport.Linker).Readlink(ctx, p)
+}
+
+func (f *fakeRunner) Rename(ctx context.Context, from, to string) error {
+	return f.Transport.(transport.Linker).Rename(ctx, from, to)
 }
 
 func (f *fakeRunner) Warnings() []string { return f.warns }
@@ -48,6 +65,11 @@ func (f *fakeRunner) Run(_ context.Context, cmd string, stdout, _ io.Writer) (in
 	f.dstDir[cmd] = err == nil && fi.IsDir()
 	if f.echo {
 		io.WriteString(stdout, "recebi: "+cmd+"\n")
+	}
+	for k, text := range f.out {
+		if strings.Contains(cmd, k) {
+			io.WriteString(stdout, text)
+		}
 	}
 	for k, do := range f.on {
 		if strings.Contains(cmd, k) {

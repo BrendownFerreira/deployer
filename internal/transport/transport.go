@@ -4,11 +4,14 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -23,6 +26,8 @@ type Info struct {
 	HasMTime     bool
 	Mode         uint32
 	HasMode      bool
+	UID, GID     int
+	HasOwner     bool
 }
 
 // Caps declara o que o transporte sabe fazer.
@@ -70,6 +75,32 @@ type Runner interface {
 	Run(ctx context.Context, cmd string, stdout, stderr io.Writer) (exit int, err error)
 }
 
+// Linker é do destino que sabe criar links simbólicos.
+type Linker interface {
+	// Link faz p ser um link para to, no lugar do link que houver ali; fs.ErrExist se p for outra coisa.
+	Link(ctx context.Context, to, p string) error
+	Readlink(ctx context.Context, p string) (string, error)
+	// Rename nunca substitui: fs.ErrExist se to já existe.
+	Rename(ctx context.Context, from, to string) error
+}
+
+// Owner é do destino que sabe trocar o dono. -1 deixa o usuário ou o grupo como está.
+// Com o login root e pastas de outra conta, essa conta pode trocar um item por um link durante o push.
+type Owner interface {
+	// Chown troca o dono de rel dentro de root (que pode ser um link). rel ser um link, ou passar por um, é erro.
+	Chown(ctx context.Context, root, rel string, uid, gid int) error
+	// WriteAs é o Write de rel dentro de root com o dono e o modo dados ao temporário ainda aberto, antes de
+	// renomear, e não pelo caminho. No local, o envio não passa por pasta que seja link; no SFTP o temporário é
+	// aberto e renomeado pelo caminho, e uma pasta trocada por link o desvia. Recusa da troca não perde o envio: o arquivo sobe sem setuid e setgid, e o motivo vem em refused.
+	WriteAs(ctx context.Context, root, rel string, r io.Reader, mode uint32, uid, gid int) (refused, err error)
+}
+
+// RootChmoder é do destino (local no Linux) que muda o modo de rel dentro de root (que pode ser um link) sem
+// seguir link: rel ser um, ou passar por um, é erro.
+type RootChmoder interface {
+	ChmodIn(ctx context.Context, root, rel string, mode uint32) error
+}
+
 var (
 	ErrUnsupported = errors.New("unsupported")
 	ErrChanged     = errors.New("o conteúdo mudou")
@@ -85,6 +116,16 @@ func IsTemp(p string) bool {
 	}
 	return strings.Trim(rest[i+1:], "0123456789abcdef") == ""
 }
+
+// TempName é um nome novo de temporário para p, na mesma pasta.
+func TempName(p string) string {
+	var rnd [8]byte
+	rand.Read(rnd[:]) // nunca devolve erro
+	return p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
+}
+
+// IsAbs diz se p é absoluto no destino ou nesta máquina: num alvo local no Windows, "C:/x" não passa em path.IsAbs.
+func IsAbs(p string) bool { return path.IsAbs(p) || filepath.IsAbs(filepath.FromSlash(p)) }
 
 // Join une elementos de caminho de transporte (sempre "/"). Um "//" inicial (e não "///") fica:
 // é a raiz UNC de um alvo local no Windows (//nas/share), que path.Join reduziria a "/".

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -79,5 +81,33 @@ func TestUsageErrorsAreShort(t *testing.T) {
 	}
 	if code, _, errs := run(t, false, "help", "nada"); code != 2 || errs != "erro: comando desconhecido: nada\nveja os comandos: deployer help\n" {
 		t.Errorf("help nada: código %d %q", code, errs)
+	}
+}
+
+// O help ensina projects primeiro, e os exemplos dele valem no config do init: nenhum é erro de uso.
+func TestHelpExamplesRunOnInit(t *testing.T) {
+	tmp := t.TempDir()
+	for _, k := range []string{"LOCALAPPDATA", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HOME", "USERPROFILE"} {
+		t.Setenv(k, tmp)
+	}
+	cfg := filepath.Join(tmp, "deployer.json")
+	// um servidor que recusa a conexão: o comando chega até ela sem sair desta máquina
+	write(t, cfg, strings.Replace(string(exampleJSON), `"host": "example.com"`, `"host": "127.0.0.1", "port": 1`, 1))
+	for _, name := range []string{"plan", "push", "explain", "validate"} {
+		c, _ := findCommand(name)
+		for _, ex := range c.examples {
+			args := append(strings.Fields(ex)[1:], "-c", cfg)
+			if slices.Contains(args, ".env") {
+				continue // explain de um projeto: o mesmo caminho do exemplo anterior
+			}
+			if code, _, errs := run(t, false, args...); code == 2 {
+				t.Errorf("%s: %s", ex, errs)
+			}
+		}
+	}
+	for _, name := range []string{"plan", "push", "pull"} {
+		if _, out, _ := run(t, false, "help", name); !strings.Contains(out, "Uso:\n  deployer "+name+" <projeto>") && !strings.Contains(out, "Uso:\n  deployer "+name+" [projeto...]") {
+			t.Errorf("help %s: %s", name, out)
+		}
 	}
 }
