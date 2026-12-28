@@ -170,9 +170,10 @@ func shServer(t *testing.T) (o transport.Owner, root string, calls func() []stri
 		}
 	}
 	_, o, sent = owned(t, srvOpts{onExec: func(cmd string, out io.Writer) int {
-		c := exec.Command(sh, "-c", cmd)
+		// o PATH é posto já dentro do sh: o bin/sh.exe do Git põe as pastas dele na frente do que herda
+		c := exec.Command(sh, "-c", `PATH="$(cd bin && pwd):$PATH"; export PATH; `+cmd)
 		c.Dir = tmp
-		c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "LOG="+filepath.ToSlash(log))
+		c.Env = append(os.Environ(), "LOG="+filepath.ToSlash(log))
 		c.Stdout, c.Stderr = out, out.(ssh.Channel).Stderr()
 		var ee *exec.ExitError
 		if err := c.Run(); errors.As(err, &ee) {

@@ -159,10 +159,18 @@ func (l *local) Refresh(ctx context.Context, root string, infos []transport.Info
 	return kept, nil
 }
 
+// absent: no Linux, um caminho por dentro de um arquivo dá ENOTDIR; no Windows e no SFTP, é só ausente.
+func absent(err error) error {
+	if errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
+	return err
+}
+
 func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 	fi, err := os.Lstat(filepath.FromSlash(p))
 	if err != nil {
-		return transport.Info{}, err
+		return transport.Info{}, absent(err)
 	}
 	return l.info(filepath.FromSlash(p), p, fi), nil
 }
@@ -170,7 +178,7 @@ func (l *local) Stat(_ context.Context, p string) (transport.Info, error) {
 func (l *local) Follow(_ context.Context, p string) (transport.Info, error) {
 	fi, err := os.Stat(filepath.FromSlash(p))
 	if err != nil {
-		return transport.Info{}, err
+		return transport.Info{}, absent(err)
 	}
 	return l.info(filepath.FromSlash(p), p, fi), nil
 }
