@@ -24,7 +24,7 @@ type Agent struct {
 const agentsDir, claudeDir = ".agents/skills", ".claude/skills"
 
 // Agents é a tabela de agentes, na ordem em que a lista aparece.
-// Conferida na documentação oficial de cada um em 2026-12-27.
+// Conferida na documentação oficial de cada um em 2026-12-27; fontes em docs/design/projects.md.
 var Agents = []Agent{
 	{"claude", "Claude Code", claudeDir, []string{".claude"}, []string{".claude", "CLAUDE.md"}, []string{"CLAUDE.md"}},
 	{"codex", "Codex", agentsDir, []string{".codex"}, []string{".codex", ".agents", "AGENTS.md"}, []string{"AGENTS.md"}},

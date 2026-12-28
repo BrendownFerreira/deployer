@@ -34,7 +34,7 @@ func get(t *testing.T, p string) string {
 	return string(b)
 }
 
-// A tabela do plano: nome, raiz de skills, sinais no usuário e no projeto, arquivos de referência.
+// A tabela de agentes: nome, raiz de skills, sinais no usuário e no projeto, arquivos de referência.
 func TestAgentsDetection(t *testing.T) {
 	want := []struct {
 		name, dir          string

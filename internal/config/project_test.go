@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -41,14 +40,13 @@ func names(c *Config) (out []string) {
 	return out
 }
 
-// O exemplo do plano é a base do formato: tem de carregar inteiro.
-func TestPlanModelLoads(t *testing.T) {
-	b, err := os.ReadFile("../../docs/planos/2026-12-27-projetos-e-skill.md")
+// O modelo com todas as chaves de projects (extends, send_as, symlinks, owner, pull, senha em texto) carrega inteiro.
+func TestProjectModelLoads(t *testing.T) {
+	b, err := os.ReadFile("testdata/projects-model.json")
 	if err != nil {
-		t.Skip("o plano sai no fim do trabalho")
+		t.Fatal(err)
 	}
-	m := regexp.MustCompile("(?s)```json\r?\n(.*?)```").FindSubmatch(b)
-	_, c, err := proj(t, string(m[1]), nil)
+	_, c, err := proj(t, string(b), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

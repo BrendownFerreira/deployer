@@ -80,7 +80,7 @@ O schema é estrito: campo desconhecido é erro, o que pega erro de digitação.
 
 Um arquivo indicado em `key_file` ou `DEPLOYER_SSH_KEY` que não existe é erro: não passa para a próxima opção. Nada disso é obrigatório no schema. Com o agente SSH ou as chaves padrão, basta `host`, `user` e `path`.
 
-**Uma forma de cada vez:** duas formas do mesmo segredo são erro, em vez de uma ordem escondida. Texto e arquivo têm campos separados para o programa nunca adivinhar se um valor é senha ou caminho. A senha em texto não é recusada nem gera aviso: a escolha é de quem escreve o config.
+Só uma forma de cada segredo por alvo; a senha em texto é permitida ([projects.md](projects.md) §4).
 
 **Host key:** verificada contra `~/.ssh/known_hosts`. Host desconhecido causa falha com uma mensagem clara. Com `--accept-new-host`, o deployer grava a chave e segue (o mesmo comportamento de `StrictHostKeyChecking=accept-new`). Não existe modo que ignore a verificação.
 
@@ -107,7 +107,7 @@ Segredos nunca aparecem em logs, na saída `--json` nem no estado.
 - **Garantia contínua.** O manifesto grava o modo de cada entrada. Quando uma regra muda, o `plan` lista cada entrada em `Permissões (chmod)`, com o modo novo, mesmo sem arquivo alterado; a regra que decidiu sai no `deployer explain`. Se alguém mudar uma permissão no servidor, aparece como divergência e é corrigida no `push`.
 - **Arquivos excluídos nunca são tocados.** Isso inclui os logs e caches que o próprio servidor cria.
 - **`deployer explain <caminho>`** mostra se o caminho é excluído e por qual padrão, e o modo final com a cadeia de regras que o produziu.
-- **Dono e grupo** (`permissions.owner`, só com `projects`): só o que difere entra no plano, e a recusa do servidor é falha do item. Com login root e uma pasta que outra conta pode escrever, essa conta pode trocar uma pasta por um link durante o push. No SFTP o envio e a mudança de permissões seguem o link, e o arquivo enviado leva o dono pedido: o protocolo não prende pasta, e conferir cada envio custaria um comando por arquivo. No local, o envio com dono (temporário criado, ajustado e renomeado pelo `os.Root` da pasta, aberta componente por componente) e o chmod do que já existe (`O_PATH` e `/proc`, porque `Root.Chmod` segue o link no item) não seguem. A troca de dono do que já existe também não segue: no SFTP é um comando que entra na pasta, confere com `pwd -P` e roda `chown -h`; no local, a pasta é aberta componente por componente, recusando link. Ela vem depois de todos os chmod e vai dos filhos para os pais. O arquivo enviado recebe dono e modo no temporário aberto, antes do rename; o que já existe e pede setuid ou setgid, com dono ou modo a mudar, é reenviado, porque trocar o dono apaga os bits e repô-los seria pelo caminho. Servidor sem comandos (exec recusado, ou saída 0 ou 1 sem a marca do script) fica com o `setstat` pelo caminho; outra saída é erro do item, e depois que o shell respondeu não há volta, ou o atacante provocaria a queda.
+- **Dono e grupo** (`permissions.owner`, só com `projects`): ver [projects.md](projects.md) §6.3, com os limites contra links.
 
 ## 6. Estado (fora do projeto)
 
@@ -253,10 +253,10 @@ Quem assume um lock existente espera 2 s e confere se ficou com ele. A renovaç�
 
 O texto da skill fica em `skill/SKILL.md` no repositório e é embutido no binário (`go:embed`). A skill instalada sempre corresponde à versão do binário que a instalou.
 
-- `deployer skill install` grava `deployer/SKILL.md` nas pastas de skills dos agentes escolhidos, do usuário ou do projeto, e no projeto acrescenta a referência nos arquivos de instrução que já existem. A conversa, a tabela e as opções estão no [guia](../coding-agents.md); a tabela mora no código em `skill/agents.go`. Sem terminal e sem opções, grava em `~/.claude/skills`.
-- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou. Quando alguma pasta da tabela tem uma skill de versão mais antiga que o binário, um aviso sugere `deployer skill update`, que regrava onde ela já está e não rebaixa uma mais nova.
+- `deployer skill install` grava `deployer/SKILL.md` e `skill update` a regrava; o uso está no [guia](../coding-agents.md) e o porquê em [projects.md](projects.md) §8.
+- O arquivo instalado traz, no frontmatter, a versão do deployer que o gerou; um aviso aponta as desatualizadas.
 - Sem a skill em nenhuma pasta da tabela, `plan --json` e `validate --json` a recomendam em `warnings` (fora de CI): quem usa `--json` costuma ser agente.
-- Reinstalar sobrescreve só esse arquivo; nada mais na pasta é tocado. Fora dela, só o bloco de referência muda.
+- Reinstalar sobrescreve só esse arquivo; fora da pasta dele, só o bloco de referência muda.
 - Quem não usa o comando pode baixar o `SKILL.md` da release, que já traz a versão. O do repositório diz só `dev`.
 
 **O que a skill ensina** (curta, voltada à execução):
