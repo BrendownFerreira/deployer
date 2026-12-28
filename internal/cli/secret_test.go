@@ -119,3 +119,80 @@ func TestMultilineSecretIsMasked(t *testing.T) {
 		t.Fatalf("código %d: %s\n%s", code, out, errs)
 	}
 }
+
+// Sem projects, a variável que falta no caminho de um segredo de outro alvo também recusa o push. key e files já
+// eram assim em versões publicadas: key só avisa e files segue como era.
+func TestMissingVariableInOtherTargetSecret(t *testing.T) {
+	for name, c := range map[string]struct {
+		field, val string
+		code       int
+		warn       bool
+	}{
+		"key_file":        {"key_file", "${DEPLOYER_TESTE_AUSENTE}/id", 2, false},
+		"password_file":   {"password_file", "${DEPLOYER_TESTE_AUSENTE}/id", 2, false},
+		"passphrase_file": {"passphrase_file", "${DEPLOYER_TESTE_AUSENTE}/id", 2, false},
+		"key":             {"key", "${DEPLOYER_TESTE_AUSENTE}/id", 0, true},
+		"key fora":        {"key", "~/.ssh/${DEPLOYER_TESTE_AUSENTE}", 0, false},
+		"files":           {"files", "${DEPLOYER_TESTE_AUSENTE}/id", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, func(cfg, tg map[string]any) {
+				var v any = c.val
+				if c.field == "files" {
+					v = obj{".env": c.val}
+				}
+				cfg["targets"].(map[string]any)["vps"] = obj{"type": "sftp", "host": "h", "user": "u", "path": "/p", c.field: v}
+			})
+			write(t, filepath.Join(f.src, "chaves", "id"), "x")
+			t.Chdir(f.src)
+			code, out, errs := run(t, false, "push", "local", "--yes", "--json", "-c", f.cfg)
+			if code != c.code {
+				t.Fatalf("saída %d, queria %d: %s", code, c.code, errs)
+			}
+			_, sent := os.Stat(filepath.Join(f.dst, "a.txt"))
+			if (sent == nil) != (c.code == 0) {
+				t.Errorf("envio: %v", sent)
+			}
+			if c.code == 2 && !strings.Contains(errs, `alvo "vps": `+c.field+`: "${DEPLOYER_TESTE_AUSENTE}/id"`) {
+				t.Errorf("erro: %s", errs)
+			}
+			warned := false
+			for _, w := range jsonOf(t, out)["warnings"].([]any) {
+				warned = warned || strings.Contains(w.(string), `alvo "vps"`) && strings.Contains(w.(string), "DEPLOYER_TESTE_AUSENTE") && strings.Contains(w.(string), "pode subir")
+			}
+			if warned != c.warn {
+				t.Errorf("aviso: %v %s", warned, out)
+			}
+		})
+	}
+}
+
+// Com projects, a variável que só o env_file do projeto dá vale: o alvo da raiz só conta se nenhum projeto o usa.
+func TestProjectEnvFileSatisfiesTargetSecret(t *testing.T) {
+	for name, c := range map[string]struct {
+		unused bool
+		code   int
+	}{"só os usados": {false, 0}, "alvo sem projeto": {true, 2}} {
+		t.Run(name, func(t *testing.T) {
+			x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+				targets["s"].(map[string]any)["key_file"] = "../a/${DEPLOYER_TESTE_K}/id"
+				for n := range p {
+					p[n]["env_file"] = ".env.p"
+				}
+				if c.unused {
+					targets["solto"] = obj{"type": "sftp", "host": "h", "user": "u", "path": "/p", "key_file": "../a/${DEPLOYER_TESTE_AUSENTE}/id"}
+				}
+			})
+			for _, n := range []string{"a", "b", "c"} {
+				write(t, filepath.Join(x.root, n, ".env.p"), "DEPLOYER_TESTE_K=chaves\n")
+			}
+			trustCfg(t, x.cfg)
+			for _, cmd := range [][]string{{"plan"}, {"push", "--yes"}} {
+				code, _, errs := runHk(t, x.env, append(cmd, "-c", x.cfg)...)
+				if code != c.code || c.code == 2 && !strings.Contains(errs, `alvo "solto"`) {
+					t.Errorf("%v: %d %s", cmd, code, errs)
+				}
+			}
+		})
+	}
+}

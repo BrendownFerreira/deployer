@@ -58,7 +58,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	}
 	if len(cfg.Projects) > 0 {
 		rep.Target = ""
-	} else if len(o.args) != 1 || o.tname != "" {
+	} else if o.tname != "" {
+		rep.Command, rep.Target = o.name, ""
+		c, _ := findCommand(o.name)
+		return usageError{"--target só vale com projects; uso: " + c.usage()}
+	} else if len(o.args) != 1 {
 		rep.Command, rep.Target = o.name, ""
 		return usage(o.name, len(o.args))
 	}
@@ -69,7 +73,11 @@ func (a *app) exec(ctx context.Context, o opts, rep *report) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := checkDestinations(cfg, o.config, true); err != nil {
+	var mirrored []config.Job
+	if o.mirror {
+		mirrored = jobs
+	}
+	if err := checkDestinations(cfg, o.config, true, mirrored...); err != nil {
 		return err
 	}
 	if !o.noHooks {
@@ -267,8 +275,9 @@ func sameSource(jobs []config.Job) error {
 // checkDestinations recusa dois envios no mesmo destino, ou um dentro do outro sem que o de fora o exclua: cada um
 // apagaria ou cobriria o que é do outro. Também o destino local em cima da origem de outro projeto. Confere o
 // arquivo inteiro, também o que não foi pedido agora.
+// mirrored são os envios pedidos com --mirror: nenhum pode ter no destino o de um envio que não se sabe qual é.
 // trusted: o config já passou pelo gate; sem isso, os links não são seguidos.
-func checkDestinations(cfg *config.Config, cfgPath string, trusted bool) error {
+func checkDestinations(cfg *config.Config, cfgPath string, trusted bool, mirrored ...config.Job) error {
 	if len(cfg.Projects) == 0 {
 		return nil
 	}
@@ -283,18 +292,20 @@ func checkDestinations(cfg *config.Config, cfgPath string, trusted bool) error {
 		srv, path string
 		fold      bool
 	}
-	var all []dest
-	for _, j := range cfg.Jobs() {
+	destOf := func(j config.Job) dest {
 		tg := j.Target
-		// variável ausente deixa o campo vazio: sem destino não há o que comparar, e quem o usa já recebe o erro
-		if tg.Path == "" || tg.Type != "local" && tg.Host == "" {
-			continue
-		}
 		d := dest{j: j, srv: server(tg) + "\x00" + tg.User, path: path.Clean(tg.Path)}
 		if tg.Type == "local" {
 			d.path, d.fold = disk(tg.Path), runtime.GOOS == "windows"
 		}
-		all = append(all, d)
+		return d
+	}
+	var all []dest
+	for _, j := range cfg.Jobs() {
+		// variável ausente deixa o campo vazio: sem destino não há o que comparar, e quem o usa já recebe o erro
+		if tg := j.Target; tg.Path != "" && (tg.Type == "local" || tg.Host != "") {
+			all = append(all, destOf(j))
+		}
 	}
 	name := func(d dest) string { return jobLabel(d.j) }
 	for _, d := range all {
@@ -307,48 +318,107 @@ func checkDestinations(cfg *config.Config, cfgPath string, trusted bool) error {
 			}
 		}
 	}
+	// clash é o erro de in ser o destino de out, ou ficar dentro dele sem que out o deixe em paz
+	clash := func(out, in dest) error {
+		rel, ok := below(out.path, in.path, out.fold)
+		if !ok {
+			return nil
+		}
+		if rel == "" {
+			return fmt.Errorf("%w: %s e %s vão para o mesmo destino; mude o \"to\" de um deles", config.ErrConfig, name(out), name(in))
+		}
+		m, _, err := compileRules(out.j.Config, out.j.Target, cfgPath, trusted)
+		if err != nil {
+			return config.InProject(out.j.Config.Project, err)
+		}
+		if !m.Excluded(rel, true) {
+			fix := fmt.Sprintf("acrescente %q ao exclude de %q", match.Literal(rel)+"/", out.j.Config.Project)
+			if in.j.Target.PathVar || out.j.Target.PathVar { // o valor pode ser segredo
+				fix = fmt.Sprintf("acrescente essa pasta ao exclude de %q", out.j.Config.Project)
+			}
+			return fmt.Errorf("%w: o destino de %s fica dentro do de %s; %s", config.ErrConfig, name(in), name(out), fix)
+		}
+		for _, f := range slices.Sorted(maps.Keys(out.j.Target.Files)) { // o send_as não obedece ao exclude
+			if _, ok := below(rel, f, out.fold); ok {
+				return fmt.Errorf("%w: o send_as de %s grava %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
+			}
+		}
+		for _, l := range slices.Sorted(maps.Keys(out.j.Config.Symlinks)) { // trocar a pasta por um link levaria o outro projeto junto
+			_, over := below(l, rel, out.fold)
+			if _, ok := below(rel, l, out.fold); ok || over {
+				return fmt.Errorf("%w: o symlinks de %s cria %q no destino de %s, ou no caminho dele", config.ErrConfig, name(out), l, name(in))
+			}
+		}
+		for _, f := range slices.Sorted(maps.Keys(out.j.Config.Folders)) {
+			if sub, ok := below(rel, f, out.fold); ok && sub != "" { // a própria pasta do outro projeto pode ser criada
+				return fmt.Errorf("%w: o folders de %s cria %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
+			}
+		}
+		return nil
+	}
 	for i, out := range all {
 		for k, in := range all {
 			if i == k || out.srv != in.srv {
 				continue
 			}
-			rel, ok := below(out.path, in.path, out.fold)
-			if !ok {
+			if err := clash(out, in); err != nil {
+				return err
+			}
+		}
+	}
+	for _, j := range mirrored {
+		for _, u := range cfg.Jobs() {
+			tg, other := j.Target, u.Target
+			if other == tg || len(other.Missing) == 0 || !maySameServer(tg, other) {
 				continue
 			}
-			if rel == "" {
-				return fmt.Errorf("%w: %s e %s vão para o mesmo destino; mude o \"to\" de um deles", config.ErrConfig, name(out), name(in))
-			}
-			m, _, err := compileRules(out.j.Config, out.j.Target, cfgPath, trusted)
-			if err != nil {
-				return config.InProject(out.j.Config.Project, err)
-			}
-			if !m.Excluded(rel, true) {
-				fix := fmt.Sprintf("acrescente %q ao exclude de %q", match.Literal(rel)+"/", out.j.Config.Project)
-				if in.j.Target.PathVar || out.j.Target.PathVar { // o valor pode ser segredo
-					fix = fmt.Sprintf("acrescente essa pasta ao exclude de %q", out.j.Config.Project)
-				}
-				return fmt.Errorf("%w: o destino de %s fica dentro do de %s; %s", config.ErrConfig, name(in), name(out), fix)
-			}
-			for _, f := range slices.Sorted(maps.Keys(out.j.Target.Files)) { // o send_as não obedece ao exclude
-				if _, ok := below(rel, f, out.fold); ok {
-					return fmt.Errorf("%w: o send_as de %s grava %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
+			risk := stateAtRisk(tg, other)
+			if !risk && (other.Missing["user"] != "" || other.User == tg.User) {
+				risk = other.Missing["path"] != ""
+				if !risk {
+					mine, theirs := destOf(j), destOf(u)
+					risk = clash(mine, theirs) != nil || clash(theirs, mine) != nil
 				}
 			}
-			for _, l := range slices.Sorted(maps.Keys(out.j.Config.Symlinks)) { // trocar a pasta por um link levaria o outro projeto junto
-				_, over := below(l, rel, out.fold)
-				if _, ok := below(rel, l, out.fold); ok || over {
-					return fmt.Errorf("%w: o symlinks de %s cria %q no destino de %s, ou no caminho dele", config.ErrConfig, name(out), l, name(in))
-				}
-			}
-			for _, f := range slices.Sorted(maps.Keys(out.j.Config.Folders)) {
-				if sub, ok := below(rel, f, out.fold); ok && sub != "" { // a própria pasta do outro projeto pode ser criada
-					return fmt.Errorf("%w: o folders de %s cria %q dentro do destino de %s", config.ErrConfig, name(out), f, name(in))
-				}
+			if risk {
+				return fmt.Errorf("%w: --mirror recusado: falta valor para %s em %s, que pode ter arquivos ou histórico no destino de %s, e o --mirror os apagaria; defina a variável ou envie sem --mirror",
+					config.ErrConfig, missing(other), jobLabel(u), jobLabel(j))
 			}
 		}
 	}
 	return nil
+}
+
+// maySameServer diz se other pode ser o servidor de tg: o que falta pode ser igual, e o que se sabe e difere não é.
+func maySameServer(tg, other *config.Target) bool {
+	return other.Type == tg.Type && (other.Missing["host"] != "" || strings.EqualFold(other.Host, tg.Host)) &&
+		(other.Missing["port"] != "" || other.Port == tg.Port)
+}
+
+// stateAtRisk diz se falta a variável sem a qual não se sabe se o histórico de other fica no destino de tg.
+func stateAtRisk(tg, other *config.Target) bool {
+	if other == tg || !maySameServer(tg, other) {
+		return false
+	}
+	if other.Missing["state_dir"] != "" {
+		return true
+	}
+	if other.StateDir == "" || other.StateDir == tg.StateDir || other.Missing["host"] == "" && other.Missing["port"] == "" {
+		return false // com o servidor e a pasta conhecidos, ou iguais aos de tg, o plano já o poupa
+	}
+	_, in := below(path.Clean(tg.Path), path.Clean(other.StateDir), false)
+	return in || transport.IsAbs(tg.Path) != transport.IsAbs(other.StateDir)
+}
+
+// missing lista as variáveis que faltam em tg: só os nomes, nunca os valores.
+func missing(tg *config.Target) string {
+	var vars []string
+	for _, f := range []string{"host", "user", "port", "path", "state_dir"} {
+		if v := tg.Missing[f]; v != "" {
+			vars = append(vars, v+" ("+f+")")
+		}
+	}
+	return strings.Join(vars, ", ")
 }
 
 // server identifica o servidor de um alvo, sem o usuário.

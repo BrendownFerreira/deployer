@@ -257,7 +257,7 @@ func assess(cfg *config.Config, data []byte) (Summary, error) {
 					if v, ok := files[name].(string); ok && g.Files != nil {
 						g.Files[name] = v
 					}
-					if err := walk(fmt.Sprintf("files[%q]", name), files[name], &g.Vars); err != nil {
+					if err := walk(cfg.FilesField(name), files[name], &g.Vars); err != nil {
 						return Summary{}, err
 					}
 				}

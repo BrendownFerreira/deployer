@@ -223,7 +223,7 @@ Besides the ones shared with `push`, `warnings` may hold: an empty source (`vazi
 |---|---|---|
 | 0 | Success | absent |
 | 1 | Error: network or login failure, no `--yes` where one is needed, cancelled, state not saved, or a `push` or `pull` in which some items failed (see [`pull`](#pull)) | present, except when the only problem is failed items or, in `pull`, an `after` that did not run (see `warnings`) or, with `--dry-run`, a source in `error` (see `plan.sources[].error`) |
-| 2 | Configuration or usage error: invalid `deployer.json`, unknown target or `pull` source, bad flag, untrusted config, `--mirror` refused because the state folder's position is unknown, or a `pull` destination that `push` would send back | present |
+| 2 | Configuration or usage error: invalid `deployer.json`, unknown target or `pull` source, bad flag, untrusted config, `--mirror` refused because the state folder's position is unknown or because [another project may be on the same destination](projects.md#two-projects-on-the-same-server), or a `pull` destination that `push` would send back | present |
 | 3 | The target is in use: another push holds its lock. The message says who and since when. In `pull`, only when a requested source has remote hooks, and never with `--dry-run` | present |
 
 A `plan`, `push` or `pull` on a sensitive config nobody trusted yet cannot ask with `--json`: it exits 2 with `error` containing `deployer.json não confiável: revise-o e rode deployer trust -c "<path>"` (the full message starts with `config: `). Run `deployer trust` (see [Trust](trust.md)) first. `--yes` does not count.

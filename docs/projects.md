@@ -117,7 +117,7 @@ It is sent again whenever it changes. To send it only once and then leave the se
 "send_as": { ".env.example": { "to": ".env", "if_exists": "keep" } }
 ```
 
-If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push. If the path starts with the variable, it is taken as a path inside the project. The same goes for `key_file`, `password_file` and `passphrase_file` of every target in the file, including those this push does not use; these start from the folder of `deployer.json`.
+If the name of the file on your computer uses a variable, as in `secrets/${STAGE}.env`, define it even when you push another project that sends the same folder. Without it, `deployer` cannot tell which file is the secret one, and refuses the push. If the path starts with the variable, it is taken as a path inside the project. The same goes for `key_file`, `password_file` and `passphrase_file` of every target in the file, including those this push does not use; these start from the folder of `deployer.json`. Each project reads a target with its own `env_file` over the one at the top; a target that no project uses has only the one at the top.
 
 ## Create folders on the server
 
@@ -176,6 +176,8 @@ Each project deletes and replaces only inside its own destination, so two of the
 - a `local` target over the folder that another project sends.
 
 For a site in `/var/www` with an API in `/var/www/api`, add `"/api/"` to the `exclude` of the site. The message gives the exact line.
+
+`push --mirror` also refuses, before connecting, when another project, or another target of the same project, has no value for the `host`, `user`, `port` or `path` of its target (a variable that is not set) and could be on the same destination: the message names the project, the target and the variable. The same goes when the missing value could put its `state_dir` inside your destination. Define the variable, or push without `--mirror`.
 
 The check compares the servers, users and folders as they are written. If one server has two names, two users reach the same folder, or a folder on the server is a link to another one, `deployer` cannot tell that they are the same.
 

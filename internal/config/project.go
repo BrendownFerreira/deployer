@@ -78,16 +78,33 @@ func (c *Config) Private() []string {
 	return out
 }
 
-// LostPrivate é o erro de um envio cuja origem pode conter um arquivo de Private de outro projeto ou alvo que não se
-// sabe qual é, porque falta uma variável no caminho dele: sem isto ele subiria com o próprio nome.
-func (c *Config) LostPrivate() error {
+// LostPrivate é o erro de um envio cuja origem pode conter um arquivo de segredo de outro projeto ou alvo que não se
+// sabe qual é, porque falta uma variável no caminho dele: sem isto ele subiria com o próprio nome. Sem projects,
+// key e files já eram assim em versões publicadas, e um config que funcionava não passa a ser recusado: key só
+// vira aviso, e files fica como era. O envio de c já foi cobrado das variáveis dele antes daqui.
+func (c *Config) LostPrivate() (warnings []string, err error) {
 	home, _ := os.UserHomeDir()
-	for _, s := range c.siblings {
-		if s == c {
-			continue
+	all := c.siblings
+	if all == nil { // sem projects
+		all = []*Config{c}
+	}
+	used := map[string]bool{} // alvo de projeto vale como cada envio o expandiu, com o env_file dele
+	for _, s := range all {
+		if s.Project != "" {
+			for n := range s.Targets {
+				used[n] = true
+			}
 		}
+	}
+	for _, s := range all {
 		for _, n := range slices.Sorted(maps.Keys(s.Targets)) {
+			if s.Project == "" && used[n] {
+				continue
+			}
 			for _, l := range s.Targets[n].lost {
+				if l.field == "send_as" && c.siblings == nil {
+					continue
+				}
 				dir, _, _ := strings.Cut(l.raw, "${")
 				// a parte do caminho que se conhece. Se ele começa pela variável, vale como relativo
 				dir = dir[:strings.LastIndexAny(dir, `/\`)+1] + "."
@@ -101,13 +118,17 @@ func (c *Config) LostPrivate() error {
 				}
 				_, in := paths.Under(c.Source, dir)
 				_, over := paths.Under(dir, c.Source)
-				if in || over {
-					return InProject(s.Project, fmt.Errorf("%w: alvo %q: %s: %q pode estar na pasta que este envio publica, e falta a variável que diz qual arquivo é; defina-a", ErrConfig, n, l.field, l.raw))
+				switch {
+				case !in && !over:
+				case l.field == "key" && c.siblings == nil:
+					warnings = append(warnings, fmt.Sprintf("alvo %q: falta a variável de key %q, e a chave desse alvo pode subir neste envio; defina-a", n, l.raw))
+				default:
+					return warnings, InProject(s.Project, fmt.Errorf("%w: alvo %q: %s: %q pode estar na pasta que este envio publica, e falta a variável que diz qual arquivo é; defina-a", ErrConfig, n, l.field, l.raw))
 				}
 			}
 		}
 	}
-	return nil
+	return warnings, nil
 }
 
 // InProject põe o nome do projeto em err; "" devolve err como veio.
@@ -371,7 +392,7 @@ func (c *Config) loadProjects(data []byte, env envVars) error {
 		t.Name, t.env = n, env
 		err := t.checkSecrets()
 		if err == nil {
-			err = expandTarget(t, env)
+			err = expandTarget(t, env, c.FilesField)
 		}
 		if err != nil {
 			return fmt.Errorf("alvo %q: %v", n, err)

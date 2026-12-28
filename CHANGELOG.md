@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `skill install` in a terminal asks where to install (user or project) and for which agents: Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode, Devin and Antigravity. In a project it also adds a short reference to `CLAUDE.md`, `AGENTS.md` and others that exist. New options: `--global`, `--agent`, `-y` and `--no-reference`. Without a terminal and without options it works as before. See [Coding agents](docs/coding-agents.md).
 - `deployer skill update` rewrites the guide where it is already installed. The warning about an old guide now looks at every agent folder and suggests it.
 - `key_file`, the new name of `key`. A relative path starts from the folder of `deployer.json`. `key` still works as before.
-- The key, password and passphrase files named in the config are never sent, even when they are inside the project.
+- The key, password and passphrase files named in the config are never sent, even when they are inside the project. If the path of one of them uses a variable that is not set and the file may be inside what you send, the push is refused; for `key` in a config without `projects`, it only warns.
 - A new example, [multi-project.json](docs/examples/multi-project.json): an API, a site, its test copy and the docs.
 
 ### Changed
@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `push --mirror` no longer deletes the history that another target of the same config keeps inside the destination, in a `state_dir`.
+- A password or passphrase with more than one line is now hidden in the output line by line too, not only as a whole.
 - `pull` refuses a destination that holds the config file, as when `deployer.json` is a link to a file inside `to`: a file from the server could overwrite it.
 
 ## [0.3.0-beta.2] - 2026-12-26

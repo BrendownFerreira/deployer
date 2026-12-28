@@ -298,7 +298,11 @@ func (a *app) cmdTrust(args []string) int {
 	case sum.Sensitive:
 		fmt.Fprintf(a.out, "confiado: %s\n", esc(g.config))
 	default:
-		fmt.Fprintln(a.out, "nada a confiar: o config não tem hooks, files, pull, ${VAR}, env_file nem source fora da pasta")
+		files := "files"
+		if len(cfg.Projects) > 0 {
+			files = "send_as"
+		}
+		fmt.Fprintf(a.out, "nada a confiar: o config não tem hooks, %s, pull, ${VAR}, env_file nem source fora da pasta\n", files)
 	}
 	return 0
 }
@@ -342,6 +346,9 @@ func (a *app) explain(g global, tname, proj, arg string) error {
 	perms := func(steps []perm.Step) {
 		fmt.Fprintln(a.out, "  permissão:")
 		for _, s := range steps {
+			if s.Source == "files" { // a base 0600 de perm; com projects a chave do config é send_as
+				s.Source = cfg.FilesKey()
+			}
 			fmt.Fprintf(a.out, "    %-16s %-22s %-8s -> %04o\n", s.Source, esc(s.Pattern), s.Value, s.Result)
 		}
 		fmt.Fprintf(a.out, "  modo final: %04o\n", steps[len(steps)-1].Result)

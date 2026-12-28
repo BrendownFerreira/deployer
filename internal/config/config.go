@@ -71,14 +71,16 @@ type Target struct {
 	Port           int             `json:"-"`    // de PortRaw: número, ou texto com ${VAR} expandido em Load
 	PortRaw        json.RawMessage `json:"port"` // como está no arquivo
 	PathVar        bool            `json:"-"`    // path tinha ${ (o valor expandido não vai para mensagens)
-	Keep           int             `json:"keep"`
-	Concurrency    int             `json:"concurrency"`
-	Exclude        []string
-	ExcludeVar     []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
-	Permissions    *Permissions
-	Hooks          Hooks             `json:"hooks"`
-	Files          map[string]string `json:"files"`
-	FilesRaw       map[string]string `json:"-"` // Files como está no config: o valor de uma ${VAR} não vai para mensagens
+	// Missing: de host, user, port, path e state_dir, os que ficaram sem valor -> a ${VAR}
+	Missing     map[string]string `json:"-"`
+	Keep        int               `json:"keep"`
+	Concurrency int               `json:"concurrency"`
+	Exclude     []string
+	ExcludeVar  []bool `json:"-"` // exclude[i] tinha ${ (o valor expandido não vai para mensagens)
+	Permissions *Permissions
+	Hooks       Hooks             `json:"hooks"`
+	Files       map[string]string `json:"files"`
+	FilesRaw    map[string]string `json:"-"` // Files como está no config: o valor de uma ${VAR} não vai para mensagens
 
 	Pull map[string]*PullSource `json:"pull"`
 
@@ -414,7 +416,7 @@ func (c *Config) finish(env envVars) (err error) {
 		for i, e := range t.Exclude {
 			t.ExcludeVar[i] = strings.Contains(e, "${")
 		}
-		if err := expandTarget(t, env); err != nil {
+		if err := expandTarget(t, env, c.FilesField); err != nil {
 			return fmt.Errorf("%w: alvo %q: %v", ErrConfig, name, err)
 		}
 		for _, e := range []*error{&t.err, &t.connErr, &t.excErr, &t.filesErr} {
@@ -430,7 +432,7 @@ func (c *Config) finish(env envVars) (err error) {
 		c.resolveSecrets(t)
 		for k := range t.Files {
 			if !validDest(k) {
-				return fmt.Errorf("%w: alvo %q: destino de files %q: use um caminho relativo ao path, com /", ErrConfig, name, k)
+				return fmt.Errorf("%w: alvo %q: destino de %s %q: use um caminho relativo ao path, com /", ErrConfig, name, c.FilesKey(), k)
 			}
 		}
 		if t.Type == "local" { // como o source: relativo ao deployer.json (em sftp/ftp é relativo ao login do servidor)
@@ -583,6 +585,14 @@ func (c *Config) FilesKey() string {
 		return "send_as"
 	}
 	return "files"
+}
+
+// FilesField é o campo de Target.Files[dest] nas mensagens. A chave do send_as é a origem, e não o destino.
+func (c *Config) FilesField(dest string) string {
+	if c.Project != "" {
+		return fmt.Sprintf("send_as para %q", dest)
+	}
+	return fmt.Sprintf("files[%q]", dest)
 }
 
 // FromProject é o Resolve a partir da pasta do projeto: a origem de files e de send_as.

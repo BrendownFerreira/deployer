@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -267,4 +268,69 @@ func TestSymlinkUndecidedState(t *testing.T) {
 			t.Errorf("%s: %v", how, err)
 		}
 	}
+}
+
+// Alvo absoluto em destino local: no Windows "C:/..." não passa em path.IsAbs, e era lido como relativo ao link.
+func TestSymlinkAbsoluteTargetOnLocal(t *testing.T) {
+	// local com os symlinks dados, cada "to" a partir da pasta a do destino, escrito absoluto
+	local := func(t *testing.T, links map[string]string) *multi {
+		var x *multi
+		x = linksFx(t, obj{}, func(p map[string]obj, targets map[string]any) {
+			s := targets["s"].(map[string]any)
+			s["type"] = "local"
+			delete(s, "host")
+			delete(s, "user")
+			l := obj{}
+			for k, to := range links {
+				l[k] = obj{"to": s["path"].(string) + "/a/" + to, "if_exists": "replace"}
+			}
+			p["a"]["symlinks"] = l
+		})
+		return x
+	}
+	opens := func(t *testing.T, x *multi, p, file string) {
+		t.Helper()
+		if _, err := os.ReadDir(x.at(p)); err != nil || !x.has("a/"+p+"/"+file) {
+			t.Errorf("%s não abre: %v", p, err)
+		}
+	}
+	t.Run("o --mirror adia o link", func(t *testing.T) {
+		x := local(t, map[string]string{"public_html": "public"})
+		write(t, x.at("public_html/index.html"), "no ar")
+		if err := os.Symlink("public_html", x.at("public")); err != nil {
+			t.Fatal(err)
+		}
+		if out := x.text(t, 0, "push", "a", "--yes", "--mirror"); x.read("public_html/index.html") != "no ar" || !strings.Contains(out, "próximo push") {
+			t.Errorf("o site saiu do ar: %s", out)
+		}
+		x.text(t, 0, "push", "a", "--yes", "--mirror")
+		if x.read("public_html/index.html") != "novo" {
+			t.Error("não convergiu")
+		}
+	})
+	if runtime.GOOS == "windows" {
+		t.Run("a caixa do alvo não importa no Windows", func(t *testing.T) {
+			x := local(t, map[string]string{"public_html": "PUBLIC"})
+			write(t, x.at("public_html/index.html"), "no ar")
+			if err := os.Symlink("public_html", x.at("public")); err != nil {
+				t.Fatal(err)
+			}
+			if out := x.text(t, 0, "push", "a", "--yes", "--mirror"); !strings.Contains(out, "próximo push") {
+				t.Errorf("não adiou: %s", out)
+			}
+		})
+	}
+	t.Run("refaz o link criado antes do alvo", func(t *testing.T) {
+		x := local(t, map[string]string{"atual": "rel"})
+		x.text(t, 0, "push", "a", "--yes")
+		write(t, filepath.Join(x.root, "a", "rel", "x.txt"), "x")
+		x.text(t, 0, "push", "a", "--yes")
+		x.text(t, 0, "push", "a", "--yes")
+		opens(t, x, "atual", "x.txt")
+	})
+	t.Run("cria antes o link por onde o outro passa", func(t *testing.T) {
+		x := local(t, map[string]string{"atual": "zz", "zz": "public"})
+		x.text(t, 0, "push", "a", "--yes")
+		opens(t, x, "atual", "index.html")
+	})
 }

@@ -31,6 +31,8 @@ Both ask for the password, so that it does not stay in the history of your termi
 
 The output shows `***` in place of a password or passphrase. A password, passphrase or key file inside your project is never sent to a server.
 
+If the path of one of these files uses a variable, define it, also when you push to another target. Without it, `deployer` cannot tell which file is the secret one: when the file may be inside what you send, the push is refused. In a config without `projects`, `key` only warns, as configs that already worked must keep working.
+
 ## SFTP
 
 ```json

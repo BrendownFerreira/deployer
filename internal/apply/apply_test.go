@@ -526,7 +526,7 @@ func TestUploadFromFilesSource(t *testing.T) {
 	}
 	loc := []manifest.Entry{{Path: ".env", Kind: manifest.File, Hash: "h", Mode: "0600", Files: true}}
 	run := func(dst string) Result {
-		res, _ := Run(context.Background(), Params{T: local_(), Root: dst, Src: src, Local: loc, Files: map[string]string{".env": ext},
+		res, _ := Run(context.Background(), Params{T: local_(), Root: dst, Src: src, Local: loc, Files: map[string]string{".env": ext}, FilesKey: "send_as",
 			Plan: plan.Plan{Upload: []string{".env"}}, Concurrency: 1})
 		return res
 	}
@@ -539,7 +539,7 @@ func TestUploadFromFilesSource(t *testing.T) {
 	}
 	os.Remove(ext)
 	res := run(root(t))
-	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Err, `arquivo de files para ".env"`) || strings.Contains(res.Failed[0].Err, ext) {
+	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0].Err, `arquivo de send_as para ".env"`) || strings.Contains(res.Failed[0].Err, ext) {
 		t.Fatalf("res = %+v", res)
 	}
 }

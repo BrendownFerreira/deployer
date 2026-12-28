@@ -71,7 +71,7 @@ Search this page (Ctrl+F) for a few words of the message you got; the program wr
 | `SITE CHMOD recusado pelo servidor` | This FTP server does not accept permission changes. The files were sent without them |
 | `rename não atômico` | This FTP server cannot replace a file in one step, so the file was missing for an instant |
 | `tratado como primeiro deploy` | The saved history could not be read. Everything is sent again, and nothing is deleted unless you use `--mirror` |
-| `--mirror recusado` | It cannot tell whether the state folder is inside `path`, and will not risk deleting it. Write `path` and `state_dir` as full paths |
+| `--mirror recusado` | It cannot tell whether the state folder is inside `path`, and will not risk deleting it. Write `path` and `state_dir` as full paths. If the message is `falta valor para ${...}`, another project may be on the same destination: set that variable, or push without `--mirror` ([projects](projects.md#two-projects-on-the-same-server)) |
 
 ## Pull
 

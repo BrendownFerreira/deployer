@@ -387,3 +387,51 @@ func TestPullJSONLoadError(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// Com projects, a chave do config é send_as; sem, files. O resumo da confiança, o explain e os erros dizem a certa.
+func TestProjectsSaySendAsNotFiles(t *testing.T) {
+	t.Setenv("DEPLOYER_TESTE_ORIGEM", "a.txt")
+	x := explainFx(t, func(p map[string]obj, _ map[string]any) { p["a"]["send_as"] = obj{"${DEPLOYER_TESTE_ORIGEM}": ".env"} })
+	code, out, errs := runHk(t, x.env, "trust", "-c", x.cfg)
+	if code != 0 || !strings.Contains(out, `${DEPLOYER_TESTE_ORIGEM} em send_as para ".env"`) || strings.Contains(out, "files") {
+		t.Errorf("trust: %d %s %s", code, out, errs)
+	}
+	for _, arg := range []string{"a.txt", ".env"} {
+		code, out, errs = runHk(t, x.env, "explain", arg, "--project", "a", "-c", x.cfg)
+		if code != 0 || !strings.Contains(out, "    send_as ") || strings.Contains(out, "files") {
+			t.Errorf("explain %s: %d %s %s", arg, code, out, errs)
+		}
+	}
+	t.Setenv("DEPLOYER_TESTE_ORIGEM", "")
+	for val, want := range map[string]string{"${DEPLOYER_TESTE_ORIGEM}": `send_as para ".env" vazio depois de ${...}`, "${": `send_as para ".env": ${...} inválido`} {
+		x = explainFx(t, func(p map[string]obj, _ map[string]any) { p["a"]["send_as"] = obj{val: ".env"} })
+		code, _, errs = runHk(t, x.env, "plan", "a", "-c", x.cfg)
+		if code != 2 || !strings.Contains(errs, want) || strings.Contains(errs, "files") {
+			t.Errorf("%q: %d %s", val, code, errs)
+		}
+	}
+	y := multiFx(t, func(p map[string]obj, _ map[string]any) {
+		for n := range p {
+			delete(p[n], "path") // dentro da pasta do config não há o que confiar
+		}
+	})
+	if _, out, _ := runHk(t, y.env, "trust", "-c", y.cfg); !strings.Contains(out, "send_as") || strings.Contains(out, "files") {
+		t.Errorf("nada a confiar: %s", out)
+	}
+}
+
+// Sem projects continua files, no resumo e no explain.
+func TestSimpleFormatStillSaysFiles(t *testing.T) {
+	t.Setenv("DEPLOYER_TESTE_ORIGEM", "a.txt")
+	f := setup(t, func(_, tg map[string]any) { tg["files"] = obj{".env": "${DEPLOYER_TESTE_ORIGEM}"} })
+	if _, out, _ := run(t, false, "trust", "-c", f.cfg); !strings.Contains(out, `em files[".env"]`) {
+		t.Errorf("trust: %s", out)
+	}
+	if _, out, _ := run(t, false, "explain", ".env", "--target", "local", "-c", f.cfg); !strings.Contains(out, "    files ") {
+		t.Errorf("explain: %s", out)
+	}
+	t.Setenv("DEPLOYER_TESTE_ORIGEM", "")
+	if code, _, errs := run(t, false, "plan", "local", "-c", f.cfg); code != 2 || !strings.Contains(errs, `files[".env"] vazio`) {
+		t.Errorf("plan: %d %s", code, errs)
+	}
+}

@@ -141,7 +141,7 @@ func (d *deploy) planLinks(guard stateGuard, undecided bool) (out []plan.Link, e
 				// no Windows, o link criado antes de o alvo existir não abre a pasta que nasceu depois: é refeito
 				if _, err := d.t.Follow(d.ctx, at(p)); err != nil && runtime.GOOS == "windows" {
 					to := l.To
-					if !path.IsAbs(to) {
+					if !transport.IsAbs(to) {
 						to = transport.Join(path.Dir(at(p)), to)
 					}
 					if _, err := d.t.Follow(d.ctx, to); err == nil {
@@ -215,11 +215,15 @@ func (d *deploy) protected() []string {
 // para o próximo push criar de verdade: até lá o que está no lugar do link continua servindo.
 func (d *deploy) ready(links []plan.Link, p plan.Plan) []plan.Link {
 	return slices.DeleteFunc(links, func(l plan.Link) bool {
-		to := path.Join(path.Dir(l.Path), l.To)
-		if path.IsAbs(l.To) {
-			to, _ = below(d.tg.Path, path.Clean(l.To), false)
+		to, fold := path.Join(path.Dir(l.Path), l.To), d.tg.Type == "local" && runtime.GOOS == "windows"
+		if transport.IsAbs(l.To) {
+			root, abs := d.tg.Path, l.To
+			if d.tg.Type == "local" { // no Windows o path vem com "\"
+				root, abs = filepath.ToSlash(root), filepath.ToSlash(abs)
+			}
+			to, _ = below(root, transport.Join(abs), fold)
 		}
-		i := slices.IndexFunc(slices.Concat(p.Delete, p.RemoveDir), func(del string) bool { _, ok := below(del, to, false); return ok })
+		i := slices.IndexFunc(slices.Concat(p.Delete, p.RemoveDir), func(del string) bool { _, ok := below(del, to, fold); return ok })
 		if !l.Todo() || i < 0 {
 			return false
 		}

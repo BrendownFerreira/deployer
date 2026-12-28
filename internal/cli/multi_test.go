@@ -163,9 +163,13 @@ func TestPushSelectsProjects(t *testing.T) {
 // --target é dos projetos: no formato com um projeto só, o alvo continua sendo o argumento.
 func TestTargetOptionNeedsProjects(t *testing.T) {
 	f := setup(t, nil)
-	for _, args := range [][]string{{"push", "--target", "local"}, {"push", "local", "outro"}, {"plan"}, {"pull", "local", "--target", "local"}} {
+	for _, args := range [][]string{{"push", "--target", "local"}, {"push", "local", "outro"}, {"plan"}, {"pull", "local", "--target", "local"}, {"plan", "local", "--target", "local"}} {
 		code, _, errs := run(t, false, append(args, "-c", f.cfg)...)
-		if code != 2 || !strings.Contains(errs, "uso: deployer "+args[0]+" <alvo>") {
+		want := "uso: deployer " + args[0] + " <alvo>"
+		if slices.Contains(args, "--target") {
+			want = "--target só vale com projects; " + want
+		}
+		if code != 2 || !strings.Contains(errs, want) {
 			t.Errorf("%v: %d %s", args, code, errs)
 		}
 	}
@@ -499,6 +503,61 @@ func TestMirrorKeepsOtherStateDir(t *testing.T) {
 	}
 }
 
+// Falta a variável que diz onde está o histórico de outro envio: o --mirror não saberia o que poupar.
+func TestMirrorRefusesUnknownOtherStateDir(t *testing.T) {
+	const v = "${DEPLOYER_TESTE_AUSENTE}"
+	for name, c := range map[string]struct {
+		field, state string // state: depois do path do alvo; "=" é o state_dir do próprio alvo
+		code         int
+	}{
+		"state_dir":                   {"state_dir", "", 2},
+		"host, histórico no destino":  {"host", "/b/.st", 2},
+		"port, histórico no destino":  {"port", "/b/.st", 2},
+		"host, histórico em outro":    {"host", "/fora", 0},
+		"host, o mesmo state_dir meu": {"host", "=", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+				s := targets["s"].(map[string]any)
+				s2 := obj{}
+				for k, val := range s {
+					s2[k] = val
+				}
+				if c.state != "=" {
+					s2["state_dir"] = s["path"].(string) + c.state
+				}
+				s2[c.field] = v
+				targets["s2"] = s2
+				p["a"]["targets"] = []string{"s2"}
+			})
+			code, _, errs := runHk(t, x.env, "push", "b", "--mirror", "--yes", "-c", x.cfg)
+			if code != c.code || code == 2 && (x.dials != 0 || !strings.Contains(errs, v+" ("+c.field+") em a → s2")) {
+				t.Errorf("%d, %d conexões: %s", code, x.dials, errs)
+			}
+			if code, _, errs := runHk(t, x.env, "push", "b", "--yes", "-c", x.cfg); code != 0 {
+				t.Errorf("sem --mirror: %d %s", code, errs)
+			}
+		})
+	}
+}
+
+// O outro alvo do mesmo projeto também é outro destino: num CI por ambiente só há as variáveis de um.
+func TestMirrorRefusesUnresolvedTargetOfSameProject(t *testing.T) {
+	x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+		s2 := obj{}
+		for k, val := range targets["s"].(map[string]any) {
+			s2[k] = val
+		}
+		s2["path"] = "${DEPLOYER_TESTE_AUSENTE}"
+		targets["s2"] = s2
+		p["a"]["targets"] = []string{"s", "s2"}
+	})
+	code, _, errs := runHk(t, x.env, "push", "a", "--target", "s", "--mirror", "--yes", "-c", x.cfg)
+	if code != 2 || !strings.Contains(errs, "(path) em a → s2") {
+		t.Errorf("%d %s", code, errs)
+	}
+}
+
 // Entre o plano e a vez de um projeto passa o envio inteiro dos anteriores: a trava é relida antes de começar.
 func TestLostLockBeforeNextProject(t *testing.T) {
 	x := multiFx(t, func(p map[string]obj, _ map[string]any) { p["b"]["hooks"] = hk("remote", "after", "assume") })
@@ -564,5 +623,90 @@ func TestUsageErrorInJSON(t *testing.T) {
 	_, out, _ := run(t, false, "push", "local", "outro", "--dry-run", "--json", "-c", f.cfg)
 	if j := jsonOf(t, out); j["command"] != "push" || j["target"] != "" {
 		t.Errorf("%v %v", j["command"], j["target"])
+	}
+}
+
+// Destino que não se sabe qual é, por variável ausente num envio não pedido: o --mirror apagaria a pasta dele.
+func TestMirrorRefusesUnresolvedDestination(t *testing.T) {
+	const v = "${DEPLOYER_TESTE_AUSENTE}"
+	for name, c := range map[string]struct {
+		set  obj    // o que muda na cópia s2 do alvo, usada só pelo projeto c
+		to   string // o "to" de c
+		in   string // "": a, b e c em pastas irmãs; senão, "a" ou "c" é o projeto de fora, com esse exclude
+		ex   string
+		code int
+		vars string // o que a mensagem cita
+	}{
+		"host":                           {set: obj{"host": v}, to: "a", code: 2, vars: v + " (host)"},
+		"user":                           {set: obj{"user": v}, to: "a", code: 2, vars: v + " (user)"},
+		"porta":                          {set: obj{"port": v}, to: "a", code: 2, vars: v + " (port)"},
+		"path":                           {set: obj{"path": v}, to: "c", code: 2, vars: v + " (path)"},
+		"porta definida, falta o user":   {set: obj{"port": "${DEPLOYER_TESTE_PORTA}", "user": v}, to: "a", code: 2, vars: v + " (user)"},
+		"host e outra pasta":             {set: obj{"host": v}, to: "c"},
+		"outro host":                     {set: obj{"host": "outro.example", "path": v}, to: "a"},
+		"outra porta":                    {set: obj{"port": 23, "path": v}, to: "a"},
+		"outro usuário":                  {set: obj{"user": "outro", "path": v}, to: "a"},
+		"outro tipo":                     {set: obj{"type": "ftp", "path": v}, to: "a"},
+		"dentro, excluído":               {set: obj{"host": v}, to: "c", in: "a", ex: "/c/"},
+		"dentro, sem excluir":            {set: obj{"host": v}, to: "c", in: "a", ex: "/x/", code: 2, vars: v + " (host)"},
+		"em volta, excluindo o pedido":   {set: obj{"host": v}, to: "a", in: "c", ex: "/a/"},
+		"em volta, sem excluir o pedido": {set: obj{"host": v}, to: "a", in: "c", ex: "/x/", code: 2, vars: v + " (host)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DEPLOYER_TESTE_PORTA", "2222")
+			x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+				s := targets["s"].(map[string]any)
+				s["port"] = 2222
+				if name == "outra porta" {
+					s["port"] = 22
+				}
+				s2 := obj{}
+				for k, val := range s {
+					s2[k] = val
+				}
+				for k, val := range c.set {
+					s2[k] = val
+				}
+				targets["s2"] = s2
+				p["c"]["targets"], p["c"]["to"] = []string{"s2"}, c.to
+				if c.in != "" {
+					delete(p[c.in], "to")
+					p[c.in]["exclude"] = []string{c.ex}
+				}
+				if c.in == "c" { // b não pode ficar dentro de c sem ser excluído
+					delete(p, "b")
+				}
+				if c.in == "a" {
+					p["a"]["exclude"] = []string{c.ex, "/b/"}
+				}
+			})
+			code, _, errs := runHk(t, x.env, "push", "a", "--mirror", "--yes", "-c", x.cfg)
+			if code != c.code {
+				t.Fatalf("saída %d, queria %d: %s", code, c.code, errs)
+			}
+			if c.code == 2 {
+				wantAll(t, errs, "--mirror recusado", "c → s2", c.vars, "a → s")
+				if x.dials != 0 || x.has("") || strings.Contains(errs, "2222") || strings.Contains(errs, "h.example") {
+					t.Errorf("conexões %d: %s", x.dials, errs)
+				}
+				if code, _, errs := runHk(t, x.env, "plan", "a", "-c", x.cfg); code != 0 { // sem --mirror nada muda
+					t.Errorf("sem --mirror: %d %s", code, errs)
+				}
+			}
+		})
+	}
+}
+
+// Em alvo local o path ausente pode ser qualquer pasta desta máquina.
+func TestMirrorRefusesUnresolvedLocalPath(t *testing.T) {
+	x := multiFx(t, func(p map[string]obj, targets map[string]any) {
+		targets["s"], targets["l"] = localTarget("../saida"), localTarget("${DEPLOYER_TESTE_AUSENTE}")
+		p["c"]["targets"] = []string{"l"}
+	})
+	if code, _, errs := runHk(t, x.env, "push", "a", "--mirror", "--yes", "-c", x.cfg); code != 2 || !strings.Contains(errs, "c → l") {
+		t.Errorf("%d %s", code, errs)
+	}
+	if code, _, errs := runHk(t, x.env, "push", "a", "--yes", "-c", x.cfg); code != 0 {
+		t.Errorf("%d %s", code, errs)
 	}
 }

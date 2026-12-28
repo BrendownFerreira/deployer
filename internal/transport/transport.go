@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -122,6 +123,9 @@ func TempName(p string) string {
 	rand.Read(rnd[:]) // nunca devolve erro
 	return p + "." + hex.EncodeToString(rnd[:]) + ".deployer-tmp"
 }
+
+// IsAbs diz se p é absoluto no destino ou nesta máquina: num alvo local no Windows, "C:/x" não passa em path.IsAbs.
+func IsAbs(p string) bool { return path.IsAbs(p) || filepath.IsAbs(filepath.FromSlash(p)) }
 
 // Join une elementos de caminho de transporte (sempre "/"). Um "//" inicial (e não "///") fica:
 // é a raiz UNC de um alvo local no Windows (//nas/share), que path.Join reduziria a "/".

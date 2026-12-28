@@ -444,7 +444,9 @@ func (a *app) confirm(ctx context.Context, o opts) error {
 // check confere as regras e a origem de files, sem conectar nem rodar nada.
 func (d *deploy) check() (err error) {
 	cfg, tg := d.cfg, d.tg
-	if err := cfg.LostPrivate(); err != nil {
+	warnings, err := cfg.LostPrivate()
+	d.warn(warnings...)
+	if err != nil {
 		return err
 	}
 	if d.m, d.r, err = compileRules(cfg, tg, d.o.config, true); err != nil {
@@ -528,6 +530,10 @@ func (d *deploy) plan() error {
 			g, u := newStateGuard(ctx, t, tg, state.Location{Dir: transport.Join(o.StateDir, state.TargetID(o)), Remote: true})
 			guard.rels = append(guard.rels, g.rels...)
 			undecided = undecided || u && d.cfg.Project != ""
+		}
+		// com projects, checkDestinations já recusou; sem ele, versões publicadas aceitavam, e só avisa
+		if d.cfg.Project == "" && d.o.cmd == "push" && d.o.mirror && stateAtRisk(tg, j.Target) {
+			d.warn(fmt.Sprintf("falta valor para %s em %s, e o --mirror pode apagar o histórico desse alvo", missing(j.Target), jobLabel(j)))
 		}
 	}
 	if undecided {
@@ -808,7 +814,7 @@ func (d *deploy) apply() error {
 
 func (d *deploy) params() apply.Params {
 	return apply.Params{T: d.t, Root: d.tg.Path, Src: d.cfg.Source, Plan: d.p, Local: d.entries, Prev: d.prev, Remote: d.remote,
-		Files: d.fsrc, Keep: d.cfg.KeepFiles, Concurrency: d.tg.Concurrency, OwnerRules: d.ownerRules()}
+		Files: d.fsrc, FilesKey: d.cfg.FilesKey(), Keep: d.cfg.KeepFiles, Concurrency: d.tg.Concurrency, OwnerRules: d.ownerRules()}
 }
 
 func (d *deploy) save(man *manifest.Manifest) error {
@@ -882,13 +888,12 @@ func newStateGuard(ctx context.Context, t transport.Transport, tg *config.Target
 			g.fold = strings.ToLower
 		}
 	}
-	isAbs := func(p string) bool { return path.IsAbs(p) || filepath.IsAbs(filepath.FromSlash(p)) }
-	if isAbs(root) != isAbs(dir) {
+	if transport.IsAbs(root) != transport.IsAbs(dir) {
 		home, err := t.Home(ctx)
 		if err != nil {
 			return g, true
 		}
-		if isAbs(root) {
+		if transport.IsAbs(root) {
 			dir = path.Join(home, dir)
 		} else {
 			root = path.Join(home, root)

@@ -46,6 +46,7 @@ type Params struct {
 	Root        string            // tg.Path
 	Src         string            // origem absoluta
 	Files       map[string]string // destino -> origem local absoluta (entradas de "files")
+	FilesKey    string            // files ou send_as, a chave do config que as mensagens citam
 	Keep        map[string]bool   // destinos com if_exists "keep"; fora de Local quando já existiam no plano
 	Plan        plan.Plan
 	Local       []manifest.Entry // com Mode já resolvido por perm
@@ -343,10 +344,11 @@ func (r *runner) linkOrder() (out []plan.Link) {
 	for len(left) > 0 {
 		next := max(0, slices.IndexFunc(left, func(l plan.Link) bool { // -1: um aponta para o outro, e a ordem não importa
 			to := l.To
-			if !path.IsAbs(to) {
+			if !transport.IsAbs(to) {
 				to = transport.Join(path.Dir(r.remote(l.Path)), to)
 			}
-			return !slices.ContainsFunc(left, func(o plan.Link) bool { return strings.HasPrefix(to+"/", r.remote(o.Path)+"/") })
+			to = filepath.ToSlash(to) // num destino local no Windows a raiz vem com "\" e o alvo absoluto, com "/"
+			return !slices.ContainsFunc(left, func(o plan.Link) bool { return strings.HasPrefix(to+"/", filepath.ToSlash(r.remote(o.Path))+"/") })
 		}))
 		out = append(out, left[next])
 		left = slices.Delete(left, next, next+1)
@@ -497,7 +499,7 @@ func (r *runner) uploadOne(ctx context.Context, p string, e manifest.Entry) {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		if pe, ok := errors.AsType[*fs.PathError](err); fromFiles && ok { // o caminho local não pode sair
-			err = fmt.Errorf("arquivo de files para %q: %w", p, pe.Err)
+			err = fmt.Errorf("arquivo de %s para %q: %w", r.FilesKey, p, pe.Err)
 		}
 		r.fail(p, opUpload, err)
 		return
